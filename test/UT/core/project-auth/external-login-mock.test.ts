@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
-import { createAccountsController } from '../../../../apps/server/src/controllers/accounts';
+import { createAccountsController } from '../../../../apps/server/src/controllers/project-auth/accounts';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import { createAccountSessionMock } from '../../../../packages/core/project-auth/adapters/credentials/account-session-mock';
 import { createExternalLoginFixture } from '../../../../packages/core/project-auth/adapters/credentials/external-login-mock';

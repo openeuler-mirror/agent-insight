@@ -64,6 +64,17 @@ test('Benchmark socket fences owner, device, attempt and upload receipts across 
   const experiment = await a.create(owner, { name: 'Test case', plan: { ...selection, mode: 'benchmark',
     adapterKey: manifest.adapterKey, evaluatorKey: manifest.evaluatorKey, dataset: { id: asset.id, revision: asset.revision, digest: asset.digest },
     environment: { taskId: preparation.taskId, contextDigest: preparation.contextDigest } } }, 'create');
+  assert.deepEqual((await b.listExperiments(owner)).map(item => item.id), [experiment.id]);
+  const skill = { name: 'triage', version: 2 };
+  assert.deepEqual(await b.listExperiments(owner, undefined, skill), []);
+  const records = createBenchmarkRecords(first);
+  const pinned = await records.getExperiment(owner, experiment.id);
+  pinned.experiment.id = 'benchmark-native-pinned';
+  pinned.experiment.plan.agentSkill = { ...skill, compare: true };
+  await records.create(owner, pinned, 'create-skill', 'digest', []);
+  assert.deepEqual((await b.listExperiments(owner, undefined, skill)).map(item => item.id), [pinned.experiment.id]);
+  assert.deepEqual(await b.listExperiments(owner, undefined, { ...skill, version: 3 }), []);
+  assert.deepEqual(await b.listExperiments(owner, undefined, { ...skill, name: 'another' }), []);
   await a.start(owner, experiment.id, 'start');
   assert.equal(notified.at(-1), 'device-execution');
   assert.deepEqual(await peer.readyClients(owner, ['stranger', 'device-1']), ['device-1']);

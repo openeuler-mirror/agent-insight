@@ -2,6 +2,15 @@ import { ApplicationError } from '../common/errors/runtime';
 import type { ErrorCategory } from '../common/errors/error-code';
 import type { ModelConnection, ModelForwardRequest, ModelPrice, ModelSettingsChange } from './model-configuration-service';
 
+export const defaultModelRequestBytes = 256 * 1024;
+export const diagnosticModelRequestBytes = 2 * 1024 * 1024;
+
+/** Diagnosis and experiment judging carry accumulated evidence, so they keep the documented larger bound. */
+export function modelRequestByteLimit(operation?: string) {
+  return operation === 'diagnosis' || operation === 'experiment-judge'
+    ? diagnosticModelRequestBytes : defaultModelRequestBytes;
+}
+
 export function modelConfigError(code: string, category: ErrorCategory, safeMessage: string, retryable = false) {
   return new ApplicationError({ code, category, safeMessage, retryable });
 }

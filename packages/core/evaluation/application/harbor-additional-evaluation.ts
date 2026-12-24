@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { EvaluatorRef, EvaluatorRegistry } from '../interfaces/evaluation-service';
+import type { Evaluator, EvaluatorRef, EvaluatorRegistry } from '../interfaces/evaluation-service';
 import type { CaseResult } from '../interfaces/experiment-service';
 import type { BenchmarkPlan } from '../interfaces/benchmark-service';
 import { evaluateExperimentCase } from './experiments';
 import type { NativeBenchmarkCase, NativeBenchmarkRecords } from '../interfaces/internal/benchmark-native-records';
+import { bindCustomGrader, isolateDirectFailure } from './sandbox-scoring';
 import { pinnedCustomEvaluator } from './experiment-custom-evaluators';
 import type { HarborAdditionalEvaluation } from '../interfaces/internal/benchmark-native';
 import { runWithHarborLease } from './harbor-work-lease';
@@ -12,11 +13,11 @@ import { runWithHarborLease } from './harbor-work-lease';
 const traceWaitMs = 120_000;
 const tracePollMs = 2_000;
 const traceReadTimeoutMs = 10_000;
-const evaluationTimeoutMs = 90_000;
+const evaluationBudgetPerItemMs = 90_000;
 
 export function queueHarborAdditionalEvaluation(row: NativeBenchmarkCase, plan: BenchmarkPlan, now: number) {
   if (row.harborAnchorId && (plan.additionalEvaluators?.length || row.enterpriseTrace) && !row.additionalEvaluation) {
-    row.additionalEvaluation = { state: 'pending', traceDeadline: now + traceWaitMs, results: [], traceOnly: !plan.additionalEvaluators?.length };
+    row.additionalEvaluation = { state: 'pending', startedAt: now, traceDeadline: now + traceWaitMs, results: [], traceOnly: !plan.additionalEvaluators?.length };
     row.availableAt = now;
   }
 }
@@ -28,6 +29,12 @@ export function resumeHarborTraceEvaluation(row: NativeBenchmarkCase, now: numbe
     !['BENCHMARK_ADDITIONAL_TRACE_MISSING', 'BENCHMARK_ADDITIONAL_TRACE_NOT_READY'].includes(result.reason));
   if (work.state !== 'pending' && work.results.length === results.length) return;
   work.results = results;
+  restartHarborAdditionalEvaluation(row, work, now);
+}
+
+export function restartHarborAdditionalEvaluation(row: NativeBenchmarkCase, work: NonNullable<NativeBenchmarkCase['additionalEvaluation']>, now: number) {
+  if (work.state !== 'pending') work.startedAt = now;
+  work.finishedAt = undefined;
   work.state = 'pending';
   work.ticket = undefined;
   work.traceDeadline = now + traceWaitMs;
@@ -61,23 +68,25 @@ export function createHarborAdditionalWorker(records: NativeBenchmarkRecords, op
       if (work?.state !== 'pending' || row.availableAt > at || row.superseded) return;
       if (record.cancelled) {
         work.state = 'cancelled';
+        work.finishedAt = at;
         return;
       }
       const remaining = work.traceOnly ? [] : (plan.additionalEvaluators ?? []).filter(ref => !work.results.some(result => sameEvaluator(ref, result.evaluator)));
       if (!remaining.length && (!row.enterpriseTrace || row.result.execution.traceId)) {
         work.state = 'completed';
+        work.finishedAt = at;
         return;
       }
       work.ticket = ticket;
       row.availableAt = at + leaseMs;
-      return { remaining, caseId: row.result.caseId, traceId: row.result.execution.traceId ?? undefined,
+      return { remaining, caseId: row.result.caseId, datasetCaseId: row.datasetCaseId ?? row.result.caseId,
+        traceId: row.result.execution.traceId ?? undefined,
         enterpriseTrace: row.enterpriseTrace, traceQueued: row.result.traceStatus === 'queued',
         evidence: work.evidence, traceWaitMs: work.traceDeadline - at };
     });
     if (!claim) return true;
     const { caseId, remaining, enterpriseTrace } = claim;
     let { traceId } = claim;
-    const evaluator = remaining[0];
     const traceDeadline = performance.now() + claim.traceWaitMs;
     function owned(row: NativeBenchmarkCase, at: number) {
       const work = row.additionalEvaluation;
@@ -91,7 +100,10 @@ export function createHarborAdditionalWorker(records: NativeBenchmarkRecords, op
         if (evidence) work.evidence = evidence;
         if (traceId && !row.result.execution.traceId) row.result.execution.traceId = traceId;
         work.results.push(...results);
-        if (complete) work.state = 'completed';
+        if (complete) {
+          work.state = 'completed';
+          work.finishedAt = at;
+        }
         work.ticket = undefined;
         row.availableAt = at + (results.length ? 0 : tracePollMs);
       });
@@ -128,7 +140,7 @@ export function createHarborAdditionalWorker(records: NativeBenchmarkRecords, op
           return;
         }
       }
-      if (!evaluator || !traceId) { await save([]); return; }
+      if (!remaining.length || !traceId) { await save([]); return; }
       let evidence = claim.evidence;
       if (!evidence) {
         const remainingMs = Math.ceil(traceDeadline - performance.now());
@@ -150,21 +162,47 @@ export function createHarborAdditionalWorker(records: NativeBenchmarkRecords, op
         });
         if (!retained) return;
       }
-      const pinned = record.pinnedAdditionalEvaluators?.find(item => item.id === evaluator.key && item.version === evaluator.version);
-      const scorer = pinned && options.custom ? pinnedCustomEvaluator(pinned, options.custom, true) : options.evaluators.get(evaluator);
-      const source = record.manifest.cases.find(item => item.id === caseId);
-      let results: CaseResult[];
+      // Skill pairs share the prompt, but each run owns its scores, output and Trace.
+      const source = record.manifest.cases.find(item => item.id === claim.datasetCaseId);
+      if (!source) {
+        await save(unscored(remaining, 'BENCHMARK_ADDITIONAL_EVALUATOR_UNAVAILABLE'));
+        return;
+      }
+      const scorers: Evaluator[] = [];
+      for (const ref of remaining) {
+        const pinned = record.pinnedAdditionalEvaluators?.find(item => item.id === ref.key && item.version === ref.version);
+        let scorer: Evaluator | undefined;
+        try {
+          if (pinned) {
+            if (!options.custom) continue;
+            scorer = bindCustomGrader(options.evaluators, pinnedCustomEvaluator(pinned, options.custom, true), pinned, true);
+          } else {
+            scorer = options.evaluators.get(ref);
+          }
+        } catch (error) {
+          report?.(error);
+          continue;
+        }
+        if (!scorer) continue;
+        scorers.push(isolateDirectFailure(scorer, error => {
+          report?.(error);
+          return unavailableHarborResult(caseId, ref, 'BENCHMARK_ADDITIONAL_EVALUATION_FAILED', traceId);
+        }));
+      }
+      let graded: CaseResult[] = [];
       try {
-        results = scorer && source
-          ? await evaluateExperimentCase(withTimeout(evaluationTimeoutMs), locator.id, {
+        if (scorers.length) {
+          graded = await evaluateExperimentCase(withTimeout(evaluationBudgetPerItemMs * scorers.length), locator.id, {
             id: caseId, input: source.input, datasetInput: source.input, reference: '', output: evidence.output, artifact: evidence.artifact, traceId,
-          }, [scorer], undefined, undefined, options.readTrajectory)
-          : unscored([evaluator], 'BENCHMARK_ADDITIONAL_EVALUATOR_UNAVAILABLE');
+          }, scorers, undefined, undefined, options.readTrajectory);
+        }
       } catch (error) {
         if (signal.aborted) return;
         report?.(error);
-        results = unscored([evaluator], 'BENCHMARK_ADDITIONAL_EVALUATION_FAILED');
       }
+      const results = remaining.map(ref => graded.find(row => sameEvaluator(row.evaluator, ref)) ??
+        unavailableHarborResult(caseId, ref, scorers.some(scorer => sameEvaluator(scorer, ref))
+          ? 'BENCHMARK_ADDITIONAL_EVALUATION_FAILED' : 'BENCHMARK_ADDITIONAL_EVALUATOR_UNAVAILABLE', traceId));
       if (!signal.aborted) await save(results, evidence);
     });
     return true;

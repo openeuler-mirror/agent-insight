@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { skillVersionFileTree } from '../../../../../apps/web/src/components/skills/skill-version-file-tree';
+import { skillVersionFileTree } from '../../../../../apps/web/src/lib/modules/optimization/skill-version-file-tree';
 
 test('version files keep the real nested paths with folders ordered before files', () => {
   assert.deepEqual(skillVersionFileTree([

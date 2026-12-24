@@ -37,6 +37,8 @@ interface Message {
   system_prompt_modelID?: string; system_prompt_providerID?: string;
   usage?: { input?: number; output?: number; reasoning?: number; cache?: { read?: number; write?: number } };
   finish?: string;
+  inputMessages?: readonly unknown[];
+  outputMessages?: readonly unknown[];
   inference_call_ids?: string[];
   inference_attempts?: InferenceAttempt[];
   inference_upstream_request_ids?: { call_id: string; request_id: string; source: string }[];
@@ -208,6 +210,8 @@ function encodeTurn(run: OpenCodeRun, session?: { traceId: string; root: string 
       add(call, 'chat ' + (message.modelID || 'opencode'), start, end, {
         ...task, 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': message.modelID,
         'gen_ai.message.id': message.messageID,
+        'gen_ai.input.messages': json(message.inputMessages),
+        'gen_ai.output.messages': json(message.outputMessages),
         'agent_insight.inference.call_ids': message.inference_call_ids?.length ? json(message.inference_call_ids) : undefined,
         'agent_insight.inference.attempts': message.inference_attempts?.length ? json(message.inference_attempts) : undefined,
         'agent_insight.inference.upstream_request_ids': message.inference_upstream_request_ids?.length ? json(message.inference_upstream_request_ids) : undefined,

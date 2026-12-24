@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createCollaborationsClient } from '../../../../../apps/web/src/lib/api/collaborations';
-import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
+import { createCollaborationsClient } from '../../../../../apps/web/src/lib/api/modules/observation/collaborations';
+import { ApiRequestError } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
 
 test('uses the collaboration list cursor and detail offset with project session', async () => {
   const signal = new AbortController().signal;

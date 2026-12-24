@@ -23,6 +23,7 @@ HARBOR_DIR = Path(__file__).resolve().parents[5] / "extensions" / "evaluation" /
 sys.path.insert(0, str(HARBOR_DIR))
 
 import benchmark
+import benchmark_skill as skills
 import harness_cache
 import opencode_profile
 from swe_raw import sitecustomize
@@ -117,6 +118,164 @@ class HarborBenchmarkTest(unittest.TestCase):
                 benchmark.answer(self.root / "outbox" / request["runId"], client_dir,
                                  prepared=({"env": {}, "dataset": {}}, None), agent_timeout_seconds=600)
         cli.assert_called_once()
+
+    @unittest.skipUnless(find_spec("harbor"), "requires the Harbor runtime")
+    def test_skill_pair_uses_harbor_trial_sources_and_verifies_each_receipt(self):
+        for pair in (None, (3, 4), (3, None), (None, 4)):
+            with self.subTest(pair=pair), tempfile.TemporaryDirectory() as work:
+                self.check_skill_pair(pair, Path(work))
+
+    def check_skill_pair(self, pair, base):
+        from harbor.models.trial.config import AgentConfig, EnvironmentConfig, VerifierConfig
+        from harbor.trial.trial import Trial
+        from opencode_v2 import OpenCodeMounted
+        from xiaoo_agent import XiaoO
+        from jiuwen_agent import JiuwenSwarm
+        from jiuwen_enterprise_agent import JiuwenEnterprise
+        from job import build_bundle, execute_bundle
+
+        version = benchmark.import_dataset(self.task, self.store)["datasetVersion"]
+        selected = [{"runId": group, "taskId": "task-a"} for group in ("control", "skill")]
+        cases = [item | {"agent": "opencode-host.build", "model": "mock/model", "skillGroup": item["runId"]}
+                 for item in benchmark.dataset_task_specs(self.store, {"datasetVersion": version, "cases": selected})]
+        markdown = "---\nname: demo\ndescription: helper\n---\nUse the helper."
+        snapshot = {"name": "demo", "version": 2, "files": {"SKILL.md": markdown, "scripts/a.sh": "echo test"}}
+        groups = {"control": None, "skill": snapshot}
+        if pair:
+            groups = {group: {"name": "demo", "version": number, "files": {
+                "SKILL.md": markdown + str(number), "scripts/a.sh": f"echo {number}",
+            }} if number is not None else None for group, number in zip(groups, pair)}
+        plan = {"source": "snapshot", "cases": cases, "executionConcurrency": 2,
+                "agentSkill": {"groups": groups} if pair else snapshot}
+        archive = base / "bundle.zip"
+        build_bundle(self.store, archive, plan)
+        work = base / "work"
+        work.mkdir()
+        with patch("job.run_dataset_job") as run:
+            execute_bundle(archive, work, "harbor", self.root / "cache")
+        path = run.call_args.args[0]
+        local = benchmark.read_json(path)
+        tasks = benchmark.stage_job_snapshots(work, cases, benchmark.DEFAULT_TASK_EXTRACTION_LIMIT,
+                                               bundle_layout=local["bundleLayout"])
+        common = AgentConfig(import_path=benchmark.OPENCODE_MOUNTED_IMPORT, model_name="mock/model")
+        trials = [SimpleNamespace(agent=common, trial_name=f"trial-{i}", task=SimpleNamespace(path=task),
+                                  environment=EnvironmentConfig(), verifier=VerifierConfig()) for i, task in enumerate(tasks)]
+        job = Mock(_metrics={}, _remaining_trial_configs=trials)
+        with patch.object(benchmark, "prepare_task_runtime", return_value=([], {}, None)), \
+                patch.object(benchmark, "trial_mirror_arguments", return_value=[]):
+            asyncio.run(benchmark.HarborDatasetRuntime(path).on_job_start(job))
+        self.assertFalse(common.skills)
+        self.assertNotIn("benchmark_skill", common.kwargs)
+        for trial, case in zip(trials, cases):
+            Trial._resolve_agent_skills(trial)
+            resolved = Trial._resolve_injected_skills(SimpleNamespace(config=trial))
+            selected_snapshot = groups[case["skillGroup"]]
+            enabled = selected_snapshot is not None
+            self.assertEqual([skill.name for skill in resolved], ["demo"] if enabled else [])
+            if enabled:
+                for name, expected in selected_snapshot["files"].items():
+                    self.assertEqual((resolved[0].source / name).read_text(), expected)
+            binding = trial.agent.kwargs["benchmark_skill"]
+            for harness in (OpenCodeMounted, XiaoO, JiuwenSwarm, JiuwenEnterprise):
+                self.assertTrue(harness.capabilities.skills)
+                self.assertIn("benchmark_skill", harness.options_model.model_fields)
+            folder = work / "job" / trial.trial_name
+            (folder / "verifier").mkdir(parents=True)
+            (folder / "verifier/reward.txt").write_text("1")
+            benchmark.write_json(folder / "result.json", {
+                "id": trial.trial_name, "task_name": "task-a", "finished_at": "done",
+                "agent_execution": {"finished_at": "done"},
+                "config": {"agent": {"import_path": benchmark.OPENCODE_MOUNTED_IMPORT, "model_name": "mock/model",
+                                     "kwargs": {"native_agent": "build"}}},
+                "agent_info": {"name": "opencode-mounted"}, "verifier_result": {"rewards": {"reward": 1}},
+            })
+            agent = SimpleNamespace(logs_dir=folder / "agent", options=SimpleNamespace(benchmark_skill=binding))
+            with self.assertRaises(ValueError):
+                skills.attest(agent, not enabled)
+            skills.attest(agent, enabled)
+            benchmark.stage_dataset_trial(case, folder, work / "ready")
+            artifact = work / "ready" / (case["runId"] + ".json")
+            ref = {"name": "demo", "version": 2, "contentSha256": skills.digest(markdown)}
+            if pair:
+                ref = {"name": "demo", "version": selected_snapshot["version"], "loaded": True,
+                       "contentSha256": skills.digest(selected_snapshot["files"]["SKILL.md"])} if enabled else None
+            request = {**case, "expectedSkill": ref}
+            result = benchmark.validate_dataset_trial(artifact, request, work / case["runId"])
+            self.assertEqual(result["rewards"], {"reward": 1})
+            for altered in ({"expectedSkill": dict(ref or {}, version=99)},
+                            {"skillGroup": "skill" if case["skillGroup"] == "control" else "control"}):
+                with self.assertRaisesRegex(ValueError, "Skill evidence"):
+                    benchmark.validate_dataset_trial(artifact, {**request, **altered}, work)
+        next(item for item in groups.values() if item)["files"]["../escape"] = "forbidden"
+        with self.assertRaisesRegex(ValueError, "Skill"):
+            skills.stage_snapshot(base, plan)
+        self.assertFalse(list(base.rglob("escape")))
+
+    def test_skill_profiles_exclude_personal_skills_without_changing_the_host(self):
+        config = self.root / "settings"
+        entry = config / "skills/demo/SKILL.md"
+        entry.parent.mkdir(parents=True)
+        entry.write_text("personal")
+        local = {"profile": {"settings": {"skills": [str(entry.parent)]},
+                             "plugins": [], "directories": [str(config)], "cwd": str(config)}}
+        profile = self.root / "opencode"
+        opencode_profile.stage_opencode_profile(local, profile, isolate_skills=True)
+        self.assertFalse(list(profile.rglob("SKILL.md")))
+        self.assertNotIn("skills", benchmark.read_json(profile / "settings.json"))
+        personal = self.root / "agent/workspace/skills/demo/SKILL.md"
+        personal.parent.mkdir(parents=True)
+        personal.write_text("private")
+        profile = self.root / "jiuwen"
+        with patch.dict(os.environ, JIUWENSWARM_DATA_DIR=str(self.root)):
+            harness_cache.stage_jiuwen_profile(profile, SimpleNamespace(container=None), isolate_skills=True)
+        self.assertFalse(list(profile.rglob("SKILL.md")))
+        self.assertEqual(personal.read_text(), "private")
+        self.assertEqual(entry.read_text(), "personal")
+
+    def test_skill_load_evidence_requires_matching_tools_paths_and_contents(self):
+        markdown = "---\nname: demo\ndescription: helper\n---\nUse this."
+        entry = self.root / "demo" / "SKILL.md"
+        entry.parent.mkdir()
+        entry.write_text(markdown)
+        path = str(entry)
+        output = (f'<skill_content name="demo">\n# Skill: demo\n\nUse this.\n\nBase directory for this skill: {entry.parent}'
+                  '\nRelative paths in this skill start here.</skill_content>')
+        events = json.dumps({"type": "tool_use", "part": {"tool": "skill", "state": {
+            "status": "completed", "input": {"id": "demo"}, "output": output,
+            "metadata": {"metadata": {"name": "demo", "directory": str(entry.parent), "truncated": False}}}}})
+        self.assertTrue(skills.opencode_loaded(events, path, markdown))
+        self.assertFalse(skills.opencode_loaded('{"type":"text"}', None, None))
+        fields = {"tool.status": "success", "tool.name": "skill", "tool.arguments": '{"skill":"demo"}',
+                  "agent_insight.skill.output_sha256": skills.digest("Use this.")}
+        span = {"attributes": [{"key": k, "value": {"stringValue": v}} for k, v in fields.items()]}
+        trace = json.dumps({"resourceSpans": [{"scopeSpans": [{"spans": [span]}]}]})
+        self.assertTrue(skills.xiaoo_loaded(trace, path, markdown))
+        def reread_trace(*, first=False, file=path, body=markdown):
+            attrs = {"tool.name": "file_read", "tool.status": "success",
+                     "tool.arguments": json.dumps({"file_path": file}),
+                     "output.value": json.dumps({"filePath": file, "content": body})}
+            read = {"attributes": [{"key": k, "value": {"stringValue": v}} for k, v in attrs.items()]}
+            spans = [read, span] if first else [span, read]
+            return json.dumps({"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]})
+
+        self.assertTrue(skills.xiaoo_loaded(reread_trace(), path, markdown))
+        for invalid in (reread_trace(first=True), reread_trace(file="/other/SKILL.md"), reread_trace(body="changed")):
+            with self.assertRaises(ValueError):
+                skills.xiaoo_loaded(invalid, path, markdown)
+        for verify, raw in ((skills.opencode_loaded, events), (skills.xiaoo_loaded, trace)):
+            with self.assertRaises(ValueError):
+                verify(raw, path, "wrong")
+            with self.assertRaises(ValueError):
+                verify(raw, None, None)
+        reads = skills.SessionReads({"path": path, "contentSha256": skills.digest(markdown)})
+        reads.observe("chat.tool_call", {"name": "read_file", "arguments": {"file_path": path}, "id": "a"})
+        with self.assertRaises(ValueError):
+            reads.result()
+        reads.observe("chat.tool_result", {"tool_call_id": "a", "tool_name": "read_file", "result": markdown})
+        self.assertTrue(reads.result())
+        self.assertTrue(skills.check_read("read_file", path, path, markdown, markdown))
+        with self.assertRaises(ValueError):
+            skills.check_read("read_file", path, path, "partial", markdown)
 
     def test_dataset_job_stages_individual_trial_results_before_exit(self):
         hub = "demo/benchmark"
@@ -217,6 +376,117 @@ class HarborBenchmarkTest(unittest.TestCase):
                 out,
                 benchmark.DEFAULT_TASK_EXTRACTION_LIMIT,
             )
+
+    @unittest.skipUnless(find_spec("harbor"), "requires the Harbor runtime")
+    def test_native_environment_scopes_transfers_and_rejects_shell_or_unsupported_isolation(self):
+        from harbor.models.task.config import EnvironmentConfig, NetworkMode, NetworkPolicy
+        from harbor.models.trial.paths import TrialPaths
+        from insight_native import NativeEnvironment
+
+        paths = TrialPaths(trial_dir=self.root / "trial")
+        paths.mkdir()
+        args = dict(environment_dir=self.task, environment_name="native", session_id="native-1",
+                    trial_paths=paths, task_env_config=EnvironmentConfig())
+        with self.assertRaises(ValueError):
+            NativeEnvironment(**args, network_policy=NetworkPolicy(network_mode=NetworkMode.NO_NETWORK))
+        with self.assertRaises(ValueError):
+            NativeEnvironment(**args, mounts=[{"type": "bind", "source": "/tmp", "target": "/data"}])
+
+        async def check():
+            first, second = NativeEnvironment(**args), NativeEnvironment(**args)
+            await first.start(False)
+            await second.start(False)
+            try:
+                await first.upload_dir(self.task, "/workspace/input")
+                self.assertTrue(await first.is_dir("/workspace/input"))
+                self.assertTrue(await first.is_file("/workspace/input/instruction.md"))
+                self.assertFalse(await second.is_file("/workspace/input/instruction.md"))
+                await first.download_dir("/workspace/input", self.root / "copy")
+                self.assertEqual((self.root / "copy/instruction.md").read_text(), "public question")
+                await first.upload_file(self.task / "instruction.md", "/tmp/answer.txt")
+                await first.download_file("/tmp/answer.txt", self.root / "answer")
+                self.assertEqual((self.root / "answer").read_text(), "public question")
+                for path in ("relative", "/../tmp/answer.txt", "/workspace/../../outside", "//tmp"):
+                    with self.assertRaises(ValueError):
+                        await first.is_file(path)
+                (first._root / "link").symlink_to(self.root)
+                with self.assertRaises(ValueError):
+                    await first.download_file("/link/answer", self.root / "rejected")
+                for unsafe in ("/", "/workspace/../outside", "/link/answer"):
+                    with self.assertRaises(ValueError):
+                        await first.empty_dirs([unsafe], chmod=False)
+                target = "/runtime/skills/login-review"
+                skill = self.root / "login-review"
+                (skill / "scripts").mkdir(parents=True)
+                (skill / "SKILL.md").write_text("pinned")
+                script = skill / "scripts/check.sh"
+                script.write_text("exit 0")
+                script.chmod(0o700)
+                await first.empty_dirs([target], chmod=False)
+                dest = first._path(target)
+                (dest / "old").symlink_to(self.root, target_is_directory=True)
+                await first.empty_dirs([target], chmod=False)
+                self.assertFalse((dest / "old").is_symlink())
+                await first.upload_dir(skill, target)
+                self.assertEqual((dest / "SKILL.md").read_text(), "pinned")
+                self.assertEqual((dest / "scripts/check.sh").stat().st_mode & 0o777, 0o700)
+                self.assertFalse(await second.is_dir(target))
+                command = "chmod -R a+rX " + target
+                with self.assertRaises(ValueError):
+                    await first.exec(command + " /workspace", user="root")
+                self.assertEqual((await first.exec(command, user="root")).return_code, 0)
+                self.assertEqual((dest / "SKILL.md").stat().st_mode & 0o777, 0o600)
+                with self.assertRaises(ValueError):
+                    await first.exec(command, user="root")
+                with self.assertRaises(ValueError):
+                    await first.exec("echo unexpected")
+                with self.assertRaises(ValueError):
+                    await first.exec("{}", user="root")
+                with self.assertRaisesRegex(RuntimeError, "paired client"):
+                    await first.exec(json.dumps({"operation": "probe", "args": ["--version"], "stdin": ""}))
+                with patch("insight_native.MAX_BYTES", 2), self.assertRaises(ValueError):
+                    await first.upload_file(self.root / "answer", "/tmp/oversized")
+                tree = first._root
+            finally:
+                await first.stop(True)
+                await second.stop(True)
+            self.assertFalse(tree.exists())
+            self.assertTrue((self.root / "answer").exists())
+
+        asyncio.run(check())
+
+    def test_opencode_bundle_id_never_launches_a_default_agent(self):
+        request = {"agent": "opencode-v2", "model": "demo/model"}
+        for mounted in (False, True):
+            with self.subTest(mounted=mounted), self.assertRaisesRegex(ValueError, "挂载配置"):
+                benchmark.agent_run_options(request, mounted=mounted)
+        with self.assertRaisesRegex(ValueError, "挂载配置"):
+            benchmark.prepare_task_runtime(request, self.task, self.root, self.root)
+        with self.assertRaisesRegex(ValueError, "客户端选定的版本"):
+            harness_cache.cached_binary(self.root, "opencode-v2", "amd64")
+        self.assertEqual(harness_cache.harness_arguments(self.root, self.task, "opencode-v2",
+                                                        image_platform="linux/amd64"), [])
+
+    def test_opencode_mount_matches_the_client_version_across_platforms(self):
+        executable = self.root / "opencode"
+        executable.touch()
+        local = {"version": "2.0.32", "executable": str(executable)}
+        release = self.root / "linux-release"
+        for compatible in (True, False):
+            with (self.subTest(compatible=compatible),
+                  patch.object(harness_cache, "matching_linux_executable", return_value=compatible),
+                  patch.object(harness_cache, "cached_binary", return_value=release) as cached):
+                args = harness_cache.mounted_opencode_arguments(self.root, self.task, local, self.root,
+                                                               image_platform="linux/arm64")
+                self.assertIn("version=2.0.32", args)
+                self.assertIn("binary_source=" + ("client-installation" if compatible else "linux-release"), args)
+                binary, profile = json.loads(args[args.index("--mounts") + 1])
+                self.assertEqual(binary["source"], str(executable.resolve() if compatible else release))
+                self.assertTrue(binary["read_only"] and profile["read_only"])
+                if compatible:
+                    cached.assert_not_called()
+                else:
+                    cached.assert_called_once_with(self.root.resolve(), "opencode-v2", "arm64", local["version"])
 
     def test_job_reuses_open_code_mounts_and_checks_each_image_once(self):
         work = self.root / "open-code-job"
@@ -387,9 +657,16 @@ class HarborBenchmarkTest(unittest.TestCase):
             self.assertEqual((overlay / "lib").readlink(), original / "lib")
             self.assertEqual((prefix / "bin/python").readlink(), Path("python3"))
             self.assertIn(f"{overlay}:{prefix}:ro", docker.call_args.args)
+            conda = "/opt/miniconda3/bin/python3.11"
+            docker.side_effect = ["", conda, success]
+            args = prepare()
+            self.assertIn("runtime_source=client-installation", args)
+            overlay = next(Path(m["source"]) for m in json.loads(args[1]) if m["target"] == str(prefix))
+            self.assertEqual((overlay / "bin/python").readlink(), Path(conda))
             fallback.assert_not_called()
 
-            for responses in (["", ""], ["", image_python, ""], ["", image_python, success.replace("3.11", "3.12")]):
+            for responses in (["", ""], ["", "/opt/miniconda3/bin/python3.10"], ["", conda, ""],
+                              ["", image_python, ""], ["", image_python, success.replace("3.11", "3.12")]):
                 docker.side_effect = responses
                 self.assertIn("runtime_source=linux-cache", prepare())
                 fallback.assert_called_once_with(self.root.resolve(), "amd64", "0.2.8", "3.11")
@@ -432,9 +709,12 @@ class HarborBenchmarkTest(unittest.TestCase):
     def test_jiuwen_cold_cache_builds_with_docker_only_and_reuses_the_runtime(self):
         def docker_command(command, **kwargs):
             self.assertEqual(command[0], "docker")
-            if command[1] == "cp":
+            if command[1] == "create":
+                self.assertIn("--pull=missing", command)
+                self.assertIn(harness_cache.JIUWEN_UV_IMAGE, command)
+            elif command[1] == "cp":
                 Path(command[-1]).write_bytes(b"uv")
-            elif command[1] == "run":
+            elif command[1] == "run" and "--network=none" not in command:
                 self.assertIn(harness_cache.JIUWEN_BUILD_IMAGE, command)
                 self.assertEqual(command[-3:], ["0.2.10", "3.12", harness_cache.JIUWEN_VERSION])
                 with tarfile.open(fileobj=kwargs["stdout"], mode="w") as archive:
@@ -443,11 +723,63 @@ class HarborBenchmarkTest(unittest.TestCase):
                     archive.addfile(member)
             return subprocess.CompletedProcess(command, 0)
 
-        with patch.object(harness_cache.subprocess, "run", side_effect=docker_command) as invoke:
+        with (
+            patch.object(harness_cache.shutil, "which", return_value=None),
+            patch.object(harness_cache, "docker_output", return_value=""),
+            patch.object(harness_cache.subprocess, "run", side_effect=docker_command) as invoke,
+        ):
             runtime = harness_cache.cached_jiuwen_runtime(self.root, "amd64", "0.2.10", "3.12")
-            self.assertEqual([c.args[0][1] for c in invoke.call_args_list], ["create", "cp", "run", "rm"])
+            self.assertEqual([c.args[0][1] for c in invoke.call_args_list], ["create", "cp", "run", "run", "rm"])
             self.assertEqual(harness_cache.cached_jiuwen_runtime(self.root, "amd64", "0.2.10", "3.12"), runtime)
-            self.assertEqual(invoke.call_count, 4)
+            self.assertEqual(invoke.call_count, 5)
+
+    def test_jiuwen_uv_prefers_host_then_trusted_cached_image_before_download(self):
+        local = self.root / "local-uv"
+        local.write_bytes(b"\x7fELF\x02\x01" + bytes(12) + b"\x3e\x00")
+        local.chmod(0o755)
+        digest = "sha256:" + "a" * 64
+        other = "sha256:" + "b" * 64
+        repo = "ghcr.io/astral-sh/uv"
+
+        def docker(*args, **kwargs):
+            if args[:2] == ("image", "ls"):
+                return f"other/uv {digest}\n{repo} <none>\n{repo} {other}\n{repo} {digest}"
+            if args[:2] == ("image", "inspect"):
+                return "linux/arm64" if args[-1].endswith(other) else "linux/amd64"
+            return ""
+
+        def run(command, **kwargs):
+            if command[1] == "create":
+                self.assertIn("--pull=never", command)
+                self.assertIn(repo + "@" + digest, command)
+            if command[1] == "cp":
+                Path(command[-1]).write_bytes(b"cached")
+            if command[1] == "run":
+                self.assertIn("--network=none", command)
+                self.assertIn(harness_cache.JIUWEN_BUILD_IMAGE, command)
+                if (self.root / "uv").read_bytes() == local.read_bytes():
+                    return subprocess.CompletedProcess(command, host_exit)
+            return subprocess.CompletedProcess(command, 0)
+
+        with (
+            patch.object(harness_cache.platform, "system", return_value="Linux"),
+            patch.object(harness_cache.shutil, "which", return_value=str(local)),
+            patch.object(harness_cache, "docker_output", side_effect=docker) as output,
+            patch.object(harness_cache.subprocess, "run", side_effect=run),
+        ):
+            host_exit = 0
+            harness_cache.prepare_jiuwen_uv(self.root, "amd64")
+            output.assert_not_called()
+            self.assertEqual((self.root / "uv").read_bytes(), local.read_bytes())
+            host_exit = 125
+            with self.assertRaises(subprocess.CalledProcessError):
+                harness_cache.prepare_jiuwen_uv(self.root, "amd64")
+            output.assert_not_called()
+            host_exit = 42
+            harness_cache.prepare_jiuwen_uv(self.root, "amd64")
+            self.assertEqual((self.root / "uv").read_bytes(), b"cached")
+            self.assertEqual(list(harness_cache.jiuwen_uv_sources("arm64")),
+                             [repo + "@" + other, harness_cache.JIUWEN_UV_IMAGE])
 
     def test_verified_zero_distinguishes_dependency_timeout_from_scored_failure(self):
         version = benchmark.import_dataset(self.task, self.store)["datasetVersion"]
@@ -614,6 +946,53 @@ class HarborBenchmarkTest(unittest.TestCase):
         self.assertEqual(mounts[str(key.resolve())], f"{xiaoo_agent.PROFILE_MOUNT}/.llm_secrets.json.key")
         self.assertTrue((profile / "llm_secrets.json").is_file())
         self.assertTrue((profile / ".llm_secrets.json.key").is_file())
+
+    def test_xiaoo_trace_root_exposes_only_the_final_answer_for_result_evaluators(self):
+        with patch.object(sys, "path", [str(HARBOR_DIR / "xiaoo-trace-collector"), *sys.path]):
+            from otel_spans import SessionSpanBuffer
+
+        def root_output(buffer):
+            # The lifecycle hook reloads earlier hooks' turns from disk.
+            restored = SessionSpanBuffer.from_dict(buffer.to_dict())
+            spans = restored.build_resource_spans()["resourceSpans"][0]["scopeSpans"][0]["spans"]
+            root = next(span for span in spans if not span["parentSpanId"])
+            return next((item["value"]["stringValue"] for item in root["attributes"]
+                         if item["key"] == "output.value"), None)
+
+        buf = SessionSpanBuffer("xiaoo:abc")
+        buf.on_llm_completion("Checking the table", {}, has_tools=True)
+        self.assertIsNone(root_output(buf))
+        buf.on_tool(name="skill", arguments={"skill": "guide"}, output="table")
+        self.assertIsNone(root_output(buf))
+        buf.on_assistant_text("thinking", channel="llm_reasoning")
+        self.assertIsNone(root_output(buf))
+        buf.on_llm_completion("final code", {}, has_tools=False)
+        self.assertEqual(root_output(buf), "final code")
+
+    def test_xiaoo_hooks_recover_only_the_same_linux_process_session_without_ps(self):
+        with patch.object(sys, "path", [str(HARBOR_DIR / "xiaoo-trace-collector"), *sys.path]):
+            import hooker_main as hooks
+
+        self.addCleanup(hooks._process_scope.cache_clear)
+
+        def parent(name, start):
+            # Each CLI hook is a new process. Simulate its parent /proc/42/stat.
+            hooks._process_scope.cache_clear()
+            stat = f"42 ({name}) S " + "0 " * 18 + str(start)
+            with patch.object(Path, "read_text", return_value=stat):
+                hooks._process_scope()
+
+        with (patch.object(sys, "platform", "linux"), patch.object(os, "getppid", return_value=42),
+              patch.object(hooks, "_buf_root", return_value=self.root),
+              patch.object(subprocess, "check_output", side_effect=AssertionError("ps unavailable"))):
+            parent("xiaoo", 123)
+            self.assertEqual(hooks.resolve_session_key({"session_id": "first"}), "xiaoo:first")
+            parent("xiaoo", 123)
+            self.assertEqual(hooks.resolve_session_key({}, allow_sticky=True), "xiaoo:first")
+            parent("xiaoo", 124)
+            self.assertIsNone(hooks.resolve_session_key({}, allow_sticky=True))
+            parent("other", 123)
+            self.assertIsNone(hooks.resolve_session_key({}, allow_sticky=True))
 
     def test_xiaoo_receives_the_benchmark_instruction_as_a_single_prompt_argument_and_logs_stderr(self):
         import xiaoo_agent

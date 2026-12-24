@@ -43,6 +43,7 @@ export async function trackOrdinaryCase(refs: readonly EvaluatorRef[], agentRuns
   let progress: OrdinaryCaseExecution = {
     startedAt: saved?.startedAt ?? updatedAt, updatedAt,
     phase: agentRuns && saved?.actualOutput === undefined ? 'agent' : 'evaluation',
+    ...(saved?.sourceTrial && { sourceTrial: saved.sourceTrial, traceUnavailable: saved.traceUnavailable }),
     ...(saved?.traceId && { traceId: saved.traceId }),
     ...(saved?.actualOutput !== undefined && { actualOutput: saved.actualOutput }),
     ...(partialResults.length && { partialResults }),
@@ -52,8 +53,9 @@ export async function trackOrdinaryCase(refs: readonly EvaluatorRef[], agentRuns
     }),
   };
   await save(progress);
-  const update: CaseProgressUpdate = async ({ phase, traceId, actualOutput, evaluator, state, result }) => {
+  const update: CaseProgressUpdate = async ({ phase, traceId, actualOutput, sourceTrial, traceUnavailable, evaluator, state, result }) => {
     progress = { ...progress, updatedAt: new Date().toISOString(), ...(phase && { phase }), ...(traceId && { traceId }),
+      ...(sourceTrial && { sourceTrial, traceUnavailable }),
       ...(actualOutput !== undefined && { actualOutput }),
       ...(result && { partialResults: [...(progress.partialResults ?? []), result] }),
       ...(evaluator && state && { evaluators: progress.evaluators.map(ref =>
@@ -74,4 +76,29 @@ export async function trackOrdinaryCase(refs: readonly EvaluatorRef[], agentRuns
       ...(error instanceof ApplicationError && { failure: { code: error.definition.code, message: error.definition.safeMessage } }) });
     throw error;
   }
+}
+
+export async function runCasePool<T>(pending: readonly T[], width: number, signal: AbortSignal | undefined,
+  processCase: (item: T, onAnswered: () => void) => Promise<void>) {
+  let firstFailure: PromiseRejectedResult | undefined;
+  const tasks: Promise<void>[] = [];
+  const queue = pending.values();
+
+  // Each producer owns one answer slot. Upload, Trace and grading stay under the
+  // same renewable job lease, but no longer hold that slot or impose a batch barrier.
+  async function produce() {
+    while (!signal?.aborted) {
+      const next = queue.next();
+      if (next.done) return;
+      await new Promise<void>(release => {
+        tasks.push(processCase(next.value, release).catch(reason => {
+          firstFailure ??= { status: 'rejected', reason };
+        }).finally(release));
+      });
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(width, pending.length) }, produce));
+  await Promise.all(tasks);
+  signal?.throwIfAborted();
+  if (firstFailure) throw firstFailure.reason;
 }

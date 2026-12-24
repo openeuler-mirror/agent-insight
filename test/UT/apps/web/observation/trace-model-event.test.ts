@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ObservationSpan } from '../../../../../apps/web/src/lib/api/observation';
-import { defaultTraceBranches, indexTraceSpans, traceSpanKind, traceSpanName } from '../../../../../apps/web/src/lib/observation/trace-detail';
-import { traceModelEvent, traceModelSummary } from '../../../../../apps/web/src/lib/observation/trace-model-event';
-import { traceInferenceCalls, resolveInferenceAnalysisOrigin, inferenceAnalysisUrl } from '../../../../../apps/web/src/lib/observation/trace-inference';
+import type { ObservationSpan } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
+import { defaultTraceBranches, indexTraceSpans, traceSpanKind, traceSpanName } from '../../../../../apps/web/src/lib/modules/observation/trace-detail';
+import { traceModelEvent, traceModelSummary } from '../../../../../apps/web/src/lib/modules/observation/trace-model-event';
+import { traceInferenceCalls, resolveInferenceAnalysisOrigin, inferenceAnalysisUrl } from '../../../../../apps/web/src/lib/modules/observation/trace-inference';
 
 const traceId = 'a'.repeat(32);
 const agent = '1000000000000000';
@@ -284,4 +284,24 @@ test('Langfuse request history includes previous assistant tool calls and groups
   assert.deepEqual(event.history.map(item => item.role), ['system', 'user', 'user', 'assistant']);
   assert.deepEqual(event.currentInput.map(item => item.role), ['tool']);
   assert.equal(event.currentInput[0].toolCallId, 'call-1');
+});
+
+test('preset judges show their actual stage and separate timed-only history from captured messages', () => {
+  const root = span(agent, 0, { 'agent.framework': 'evaluator', 'agent.name': 'preset-result-answer', output: '80' }, '');
+  const old = span(firstCall, 1, { kind: 'llm', 'gen_ai.operation.name': 'chat' });
+  const fresh = span(secondCall, 2, { kind: 'llm', 'gen_ai.operation.name': 'chat', 'evaluation.judge.stage': 'relevance-verdict',
+    'gen_ai.input.messages': JSON.stringify([{ role: 'system', content: 'Check relevance' }, { role: 'user', content: 'Answer' }]),
+    'gen_ai.output.messages': JSON.stringify([{ role: 'assistant', content: '{"verdict":true}' }]),
+    'gen_ai.request.model': 'judge-model', 'gen_ai.usage.total_tokens': 15 });
+  const spans = [root, old, fresh];
+  assert.equal(traceModelEvent(old, spans).evaluatorTimingOnly, true);
+  assert.equal(traceModelEvent(old).evaluatorTimingOnly, undefined);
+  assert.equal(traceModelSummary(fresh, [], () => ''), 'relevance-verdict');
+  const event = traceModelEvent(fresh, spans);
+  assert.equal(event.evaluatorTimingOnly, undefined);
+  assert.equal(event.history[0].content, 'Check relevance');
+  assert.equal(event.currentInput[0].content, 'Answer');
+  assert.equal(event.output?.content, '{"verdict":true}');
+  assert.equal(event.model, 'judge-model');
+  assert.equal(event.usage.total, 15);
 });

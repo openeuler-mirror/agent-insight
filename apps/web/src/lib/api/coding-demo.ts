@@ -1,5 +1,5 @@
 import type { DemoAction, DemoView } from '../../../../../packages/core/coding-demo/interfaces/coding-demo-service';
-import { requestResponse } from './json-request';
+import { requestResponse } from './shared/json-request';
 
 export type { DemoAction, DemoView };
 export type { DemoStep, DemoRunView } from '../../../../../packages/core/coding-demo/interfaces/types';

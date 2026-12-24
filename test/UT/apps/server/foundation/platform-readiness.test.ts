@@ -3,9 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
-import { createReadinessController } from '../../../../../apps/server/src/controllers/readiness';
+import { createReadinessController } from '../../../../../apps/server/src/controllers/foundation/storage/readiness';
 import { createErrorReporter } from '../../../../../packages/core/foundation/common/errors/runtime';
-import { json } from '../../../../../apps/server/src/http/project-request';
+import { json } from '../../../../../apps/server/src/http/shared/project-request';
 
 test('dependency probe coalesces schema checks, reports bounded failures and exposes recovery', async () => {
   let now = 0;

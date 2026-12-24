@@ -1,5 +1,5 @@
 import { getServerI18n } from '@/i18n/server';
-import { QuickstartGuide } from '@/components/platform/QuickstartGuide';
+import { QuickstartGuide } from '@/components/modules/platform/QuickstartGuide';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata() {

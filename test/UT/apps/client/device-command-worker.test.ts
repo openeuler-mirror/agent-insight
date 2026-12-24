@@ -92,3 +92,63 @@ test('a cancellation replay overrides a saved result before the server accepts i
   }]);
   assert.equal(await worker.work(), true);
 });
+
+test('serial Harbor answers continue during upload and a dropped receipt replays only the stored result',
+  { timeout: 5000 }, async t => {
+    const home = await mkdtemp(join(tmpdir(), 'insight-answer-'));
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const spool = await openDeviceCommandSpool(home, 'test');
+    const pending = Promise.withResolvers<void>();
+    const uploaded = Promise.withResolvers<void>();
+    const executions: string[] = [];
+    const reported: string[] = [];
+    const errors: unknown[] = [];
+    let next = 0;
+    let disconnected = true;
+    const capability = { type: 'evaluation.execute', version: '5' };
+    const channel = {
+      async receive() {
+        return { ...fault, ...capability, messageId: 'case-' + ++next, input: { reportAnswerSaved: true } };
+      },
+      cancelSignal() { return new AbortController().signal; },
+      async ack() { return 'received' as const; },
+      async progress({ messageId }: DeviceSocketCommand, progress: unknown) {
+        if (progress === 'answer_saved' && (await spool.read(messageId))?.result === messageId) reported.push(messageId);
+        if (messageId === 'case-2') throw new Error('lost progress');
+        return 'received' as const;
+      },
+      async upload({ messageId }: DeviceSocketCommand, result: unknown) {
+        assert.equal(result, messageId);
+        if (messageId === 'case-1' && disconnected) {
+          await pending.promise;
+          throw new Error('lost upload');
+        }
+        if (messageId === 'case-3') uploaded.resolve();
+        return 'processed' as const;
+      },
+    };
+    const handler = { capability, async execute({ messageId }: DeviceSocketCommand) {
+      executions.push(messageId);
+      return messageId;
+    }, cancelled: () => ({ stopped: true }) };
+    const worker = createDeviceCommandWorker(spool, channel, [handler]);
+    const signal = new AbortController().signal;
+    const work = () => worker.work(signal, 'standard', signal, error => { errors.push(error); return false; });
+    try {
+      await work();
+      await work();
+      await work();
+      await uploaded.promise;
+      assert.deepEqual(executions, ['case-1', 'case-2', 'case-3']);
+      assert.deepEqual(reported.sort(), executions);
+      assert.equal((await spool.read('case-1'))?.result, 'case-1');
+    } finally {
+      pending.resolve();
+      await worker.waitForIdle();
+    }
+    assert.deepEqual(errors.map(String), ['Error: lost upload']);
+    disconnected = false;
+    await createDeviceCommandWorker(spool, channel, [handler]).work();
+    assert.deepEqual(executions, ['case-1', 'case-2', 'case-3']);
+    assert.deepEqual(await spool.pending(), []);
+  });

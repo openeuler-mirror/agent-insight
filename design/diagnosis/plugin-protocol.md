@@ -38,7 +38,7 @@ options 使用有界 JSON Schema 子集：type、properties、required、additio
 
 ## 统一任务 REST
 
-前缀为 `/v1/projects/{projectId}/diagnosis`，精确请求、响应、鉴权和 ApiError 见[OpenAPI](../../apps/server/rest-interfaces/diagnosis.openapi.json)。
+前缀为 `/v1/projects/{projectId}/diagnosis`，精确请求、响应、鉴权和 ApiError 见[OpenAPI](../../apps/server/rest-interfaces/diagnosis/diagnosis.openapi.json)。
 
 | 方法与路径 | 语义 |
 | --- | --- |

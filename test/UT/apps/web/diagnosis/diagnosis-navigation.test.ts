@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { diagnosisWorkspaceHref, diagnosisReportHref, safeDiagnosisReturnTo, diagnosisSearchValue } from '../../../../../apps/web/src/lib/diagnosis-navigation';
+import { diagnosisWorkspaceHref, diagnosisReportHref, safeDiagnosisReturnTo, diagnosisSearchValue } from '../../../../../apps/web/src/lib/modules/diagnosis/diagnosis-navigation';
 const trace='0123456789abcdef0123456789abcdef';
 test('all new diagnosis links use the current workspace and preserve their execution',()=>{
  const href=new URL(diagnosisWorkspaceHref(trace,'/trace'),'https://example.test');

@@ -16,9 +16,14 @@ if [[ -L "$target" ]]; then
 fi
 
 key_name=PLATFORM_SETTINGS_ENCRYPTION_KEY
+signing_name=EVALUATION_BENCHMARK_SIGNING_KEY
+
+random_secret() {
+  od -An -v -N "${1:-24}" -tx1 /dev/urandom | tr -d '[:space:]'
+}
 
 key_line() {
-  awk -v key="$key_name" '
+  awk -v key="$2" '
     BEGIN { assignment = "^[[:space:]]*(export[[:space:]]+)?" key "[[:space:]]*=[[:space:]]*" }
     $0 ~ assignment {
       value = $0
@@ -31,7 +36,7 @@ key_line() {
 }
 
 is_current() {
-  [[ -f "$target" && $(key_line "$target") == -1 ]] &&
+  [[ -f "$target" && $(key_line "$target" "$key_name") == -1 && $(key_line "$target" "$signing_name") == -1 ]] &&
     ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?(OBS_[A-Z_]+|WEB_BIND_HOST|PLATFORM_LOCAL_ACCOUNT_ORIGIN)[[:space:]]*=' "$target"
 }
 
@@ -66,7 +71,12 @@ input="$template"
 if [[ -f "$target" ]]; then
   input="$target"
 fi
-replacement_line=$(key_line "$input")
+replacement_line=$(key_line "$input" "$key_name")
+signing_line=$(key_line "$input" "$signing_name")
+if [[ "$signing_line" != -1 ]]; then
+  signing_key=$(random_secret 32)
+  [[ "$signing_key" =~ ^[0-9a-f]{64}$ ]] || exit 1
+fi
 
 if [[ "$replacement_line" != -1 ]]; then
   encryption_key=${PLATFORM_SETTINGS_ENCRYPTION_KEY:-$(head -c 32 /dev/urandom | base64 | tr -d '\n')}
@@ -81,7 +91,8 @@ temporary=$(mktemp "$target.XXXXXX")
 if [[ -f "$target" ]]; then
   cp -p -- "$target" "$temporary"
   # Rewrite assignments under the same lock as key initialization, without evaluating the file.
-  NEW_KEY=${encryption_key:-} awk -v key="$key_name" -v keyline="$replacement_line" '
+  NEW_KEY=${encryption_key:-} SIGNING_KEY=${signing_key:-} awk -v key="$key_name" -v keyline="$replacement_line" \
+    -v signing="$signing_name" -v signingline="$signing_line" '
   BEGIN {
     rename["OBS_PORT"] = "API_PORT"
     rename["OBS_HOST"] = "API_HOST"
@@ -140,6 +151,7 @@ if [[ -f "$target" ]]; then
       name = names[i]
       line = lines[i]
       if (i == keyline) line = key "=" ENVIRON["NEW_KEY"]
+      if (i == signingline) line = signing "=" ENVIRON["SIGNING_KEY"]
       if (name in rename) {
         if (!(rename[name] in replace)) continue
         sub(name, rename[name], line)
@@ -147,6 +159,7 @@ if [[ -f "$target" ]]; then
       print line
     }
     if (keyline == 0) print key "=" ENVIRON["NEW_KEY"]
+    if (signingline == 0) print signing "=" ENVIRON["SIGNING_KEY"]
   }' "$target" > "$temporary"
   if ! cmp -s "$target" "$temporary"; then
     mv -- "$temporary" "$target"
@@ -155,10 +168,6 @@ if [[ -f "$target" ]]; then
   fi
   exit 0
 fi
-
-random_secret() {
-  od -An -N24 -tx1 /dev/urandom | tr -d '[:space:]'
-}
 
 offline_db=''
 if grep -q '^DB_ADMIN_PASSWORD=$' "$template"; then
@@ -181,6 +190,10 @@ fi
     number=$((number + 1))
     if [[ "$number" == "$replacement_line" ]]; then
       printf '%s=%s\n' "$key_name" "$encryption_key"
+      continue
+    fi
+    if [[ "$number" == "$signing_line" ]]; then
+      printf '%s=%s\n' "$signing_name" "$signing_key"
       continue
     fi
     case "$line" in
@@ -209,10 +222,13 @@ fi
   if [[ "$replacement_line" == 0 ]]; then
     printf '%s=%s\n' "$key_name" "$encryption_key"
   fi
+  if [[ "$signing_line" == 0 ]]; then
+    printf '%s=%s\n' "$signing_name" "$signing_key"
+  fi
 } > "$temporary"
 
 if ln -- "$temporary" "$target"; then
   printf 'Created %s with deployment settings and initial administrator credentials.\n' "$target"
-elif [[ ! -f "$target" || $(key_line "$target") != -1 ]]; then
+elif ! is_current; then
   exit 1
 fi

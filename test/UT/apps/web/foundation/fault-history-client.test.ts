@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createFaultHistoryClient } from '../../../../../apps/web/src/lib/api/fault-history';
-import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
+import { createFaultHistoryClient } from '../../../../../apps/web/src/lib/api/modules/observation/fault-history';
+import { ApiRequestError } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
 
 test('reads observation lists, single executions and diagnosis sessions within the project', async () => {
   const paths: string[] = [];

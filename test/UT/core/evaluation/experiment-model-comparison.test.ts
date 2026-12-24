@@ -32,8 +32,8 @@ test('pairs the newest permitted traces for one agent and distinguishes unavaila
 
 test('pairs compatible xiaoO aliases and excludes the same names under another harness', () => {
   const a = trace(1, 'model-a', 'Test', { framework: 'xiaoo', 'agent.name': 'defaultagent' });
-  const b = trace(2, 'model-b', 'Test', { framework: 'xiaoo', 'agent.name': 'xiaoo' });
-  const unrelated = trace(3, 'model-b', 'Test', { framework: 'opencode', 'agent.name': 'xiaoo' });
+  const b = trace(2, 'model-b', 'Test', { framework: 'xiaoo', 'agent.name': 'main' });
+  const unrelated = trace(3, 'model-b', 'Test', { framework: 'opencode', 'agent.name': 'main' });
   const paired = buildModelComparison({ agentName: 'xiaoo', agentHarness: 'xiaoo', modelA: 'model-a', modelB: 'model-b' },
     [a, b, unrelated]);
   assert.deepEqual(paired.evidence.map(item => item.traceId), [a.traceId, b.traceId]);

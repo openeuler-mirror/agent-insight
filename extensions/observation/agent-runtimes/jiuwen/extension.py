@@ -30,12 +30,15 @@ jiuwenswarm 的 ExtensionLoader 在 **agentserver 启动时**（``app_agentserve
 就能把 OtelCallbackHandler 挂到 ``Runner.callback_framework`` 上，覆盖之后所有 run。
 
 安装器将项目 OTLP 地址和个人 Key 保存到扩展的 capture.json。
-仅在构建原生导出器期间注入对应的 Authorization header。
+企业实验按已注册的会话路由上报，其余会话从 capture.json 读取地址和凭据。已开始的会话保持原目标。
 手动部署中缺少此文件时，仍可按宿主原有 telemetry 配置接入。
 """
 from __future__ import annotations
 
 import hashlib
+import hmac
+import stat
+import sys
 import json
 import os
 import re
@@ -92,13 +95,48 @@ def _format_headers(headers: dict) -> str:
             parts.append(f"{key}={value}")
     return ",".join(parts)
 
-def _read_capture() -> Optional[dict]:
+def _private_record(path):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_size > 16384:
+        raise ValueError("Invalid Trace route file")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _route_state():
+    return Path(__file__).resolve().parent.parent.parent / "insight-harbor-rail"
+
+
+def _session_capture(session):
+    state = _route_state()
+    path = state / "sessions" / ("trace-" + hashlib.sha256(session.encode()).hexdigest())
     try:
-        capture = json.loads(Path(__file__).with_name("capture.json").read_text(encoding="utf-8"))
+        marker = _private_record(path)
+    except FileNotFoundError:
+        return None  # No experiment binding: retain the existing collector.
+    route = marker["route"]
+    if not re.fullmatch(r"[a-f0-9]{64}", route):
+        raise ValueError("Invalid Trace route")
+    try:
+        target = _private_record(state / f"trace-target-{route}.json")
+    except FileNotFoundError:
+        raise ValueError("Missing Trace destination") from None
+    key = hmac.new(target["token"].encode(), ("jiuwen-trace-v1\n" + target["project"]).encode(), hashlib.sha256).hexdigest()
+    proof = hmac.new(key.encode(), session.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(hashlib.sha256(key.encode()).hexdigest(), route) or not hmac.compare_digest(proof, marker["proof"]):
+        raise ValueError("Trace route does not match session")
+    return target
+
+
+def _read_capture(session=None) -> Optional[dict]:
+    try:
+        capture = _session_capture(session) if session else None
+        if capture is None:
+            capture = json.loads(Path(__file__).with_name("capture.json").read_text(encoding="utf-8"))
         endpoint, token = capture["endpoint"], capture["token"]
         if not isinstance(endpoint, str) or not isinstance(token, str):
             raise ValueError("Invalid capture settings")
         address = urlsplit(endpoint)
+        _ = address.port  # Reject malformed ports before creating an exporter.
         if (
             address.scheme not in ("http", "https") or not address.hostname or address.username is not None
             or address.password is not None or address.query or address.fragment
@@ -109,7 +147,7 @@ def _read_capture() -> Optional[dict]:
         return capture
     except FileNotFoundError:
         return None
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         _log("warning", "Invalid Agent Insight capture settings. Rerun the installer.")
         return {}
 
@@ -242,18 +280,19 @@ class _SessionTraces:
                 and isinstance(session, str) and session.strip() and not session.startswith("process_cli_"))
         if turn:
             digest = hashlib.sha256(f"jiuwenswarm:{self.namespace}:{session}".encode()).digest()
-            run = (int.from_bytes(digest[:16], "big"), span.context.span_id)
+            run = (int.from_bytes(digest[:16], "big"), span.context.span_id, session)
         elif not span.parent:
-            return
+            return span.context.trace_id, None
         # HTTP instrumentation can put unrelated requests and multiple turns in one native trace.
         with self.lock:
             if not turn:
                 run = self.runs.get((span.parent.trace_id, span.parent.span_id))
                 if not run:
-                    return
+                    return span.context.trace_id, None
             self.runs[(span.context.trace_id, span.context.span_id)] = run
             if len(self.runs) > 65536:
                 self.runs.popitem(last=False)
+            return run[0], run[2]
 
     def project(self, spans):
         from opentelemetry.sdk.trace import ReadableSpan
@@ -269,7 +308,7 @@ class _SessionTraces:
             if not run:
                 result.append(span)
                 continue
-            trace_id, turn_id = run
+            trace_id, turn_id, _ = run
 
             def context(span_id):
                 return SpanContext(trace_id, span_id, False, original.trace_flags, original.trace_state)
@@ -289,49 +328,108 @@ class _SessionTraces:
         return result
 
 
-def _session_options(config, initialize):
+class _CaptureRoutes:
+    """Pin a complete endpoint/key pair at session start, before the SDK queues spans."""
+
+    def __init__(self):
+        self.lock = Lock()
+        self.routes = OrderedDict()
+        self.current = None
+
+    def bind(self, trace_id, session):
+        with self.lock:
+            if trace_id in self.routes:
+                self.routes.move_to_end(trace_id)
+                return
+            # The installer replaces the file atomically. Never combine fields
+            # from two reads or fall back to an old project on a bad update.
+            capture = _read_capture(session)
+            target = (capture["endpoint"], capture["token"]) if capture else None
+            if target != self.current:
+                self.current = target
+            self.routes[trace_id] = self.current
+            if len(self.routes) > 65536:
+                self.routes.popitem(last=False)
+
+    def group(self, spans):
+        groups = {}
+        with self.lock:
+            for span in spans:
+                target = self.routes.get(span.context.trace_id)
+                if target:
+                    groups.setdefault(target, []).append(span)
+        return groups
+
+
+def _session_options(initialize):
     import inspect
     if not {"span_exporter_override", "additional_span_processors"} <= set(inspect.signature(initialize).parameters):
-        _log("warning", "Jiuwen SDK 缺少导出扩展接口，保留原生逐轮 Trace")
+        _log("warning", "Jiuwen SDK 缺少导出扩展接口，保留原生逐轮 Trace，采集配置更新需重启")
         return {}
-    try:
-        from openjiuwen.extensions.observability.runtime import build_span_exporter
-    except ImportError:
-        _log("warning", "Jiuwen SDK 缺少原生导出器构造接口，保留原生逐轮 Trace")
-        return {}
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
     from opentelemetry.sdk.trace import SpanProcessor
     from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
 
-    traces = _SessionTraces(str(Path(__file__).resolve().parent))
-    native = build_span_exporter(config)
+    traces = _SessionTraces(str(_route_state().parent))
+    routes = _CaptureRoutes()
 
     class SessionExporter(SpanExporter):
+        def __init__(self):
+            self.clients = OrderedDict()
+
         def export(self, spans):
-            return native.export(traces.project(spans))
+            # Only the batch worker touches HTTP clients. Keep the last two
+            # connections for overlapping sessions during a configuration change.
+            result = SpanExportResult.SUCCESS
+            for target, group in routes.group(traces.project(spans)).items():
+                try:
+                    if target not in self.clients:
+                        endpoint, token = target
+                        self.clients[target] = OTLPSpanExporter(
+                            endpoint=endpoint, headers={"Authorization": "Bearer " + token})
+                        if len(self.clients) > 2:
+                            self.clients.popitem(last=False)[1].shutdown()
+                    self.clients.move_to_end(target)
+                    if self.clients[target].export(group) != SpanExportResult.SUCCESS:
+                        result = SpanExportResult.FAILURE
+                except Exception:
+                    _log("warning", "Jiuwen Trace export failed for one capture destination")
+                    result = SpanExportResult.FAILURE
+            return result
 
         def shutdown(self):
-            native.shutdown()
+            for client in self.clients.values():
+                client.shutdown()
+            self.clients.clear()
 
     # Jiuwen calls an override synchronously. Keep network I/O on the SDK batch worker.
     batch = BatchSpanProcessor(SessionExporter())
 
     class QueueExporter(SpanExporter):
+        closed = False
+
         def export(self, spans):
-            for span in spans:
-                batch.on_end(span)
+            if not self.closed:
+                for span in spans:
+                    batch.on_end(span)
             return SpanExportResult.SUCCESS
 
         def shutdown(self):
-            batch.shutdown()
+            if not self.closed:
+                self.closed = True
+                batch.shutdown()
+
+    queue = QueueExporter()
 
     class RunTracker(SpanProcessor):
         def on_start(self, span, parent_context=None):
-            traces.start(span)
+            if not queue.closed:
+                routes.bind(*traces.start(span))
 
         def force_flush(self, timeout_millis=30000):
-            return batch.force_flush(timeout_millis)
+            return queue.closed or batch.force_flush(timeout_millis)
 
-    return {"span_exporter_override": QueueExporter(), "additional_span_processors": (RunTracker(),)}
+    return {"span_exporter_override": queue, "additional_span_processors": (RunTracker(),)}
 
 
 # BaseExtension 仅在 jiuwenswarm 进程内可 import；测试/独立运行时允许缺失。
@@ -348,12 +446,18 @@ class AgentInsightObservabilityExtension(_BaseExtension):
         self._initialized = False
         self._owns_provider = False
         self._release_agent = None
+        self._queue = None
+        self._registration = None
+        self._released = False
 
     async def initialize(self, config: Any) -> None:  # noqa: D401 - 契约方法
         # loader 不调用 initialize（只调 register_extensions）；真正接线在 wire() 完成。
         return None
 
     def wire(self) -> None:
+        if self._initialized or self._registration is not None:
+            return
+        self._released = False
         settings = _resolve_settings()
         if settings is None:
             _log("info", "telemetry 未启用，跳过观测接入")
@@ -368,8 +472,19 @@ class AgentInsightObservabilityExtension(_BaseExtension):
             _log("warning", f"import agent-core observability failed: {exc}")
             return
 
-        self._owns_provider = not is_initialized()
+        # Enterprise can import both extensions/ and application_plugins/ under
+        # different module names. They share one SDK and one data directory.
+        if settings.get("managed"):
+            sdk = sys.modules["openjiuwen.agent_teams.observability"]
+            collectors = vars(sdk).setdefault("_agent_insight_collectors", {})
+            home = _route_state().parent
+            entry = collectors.setdefault(home, {"owner": self, "users": 0})
+            entry["users"] += 1
+            self._registration = collectors, home
+            if entry["owner"] is not self:
+                return
         try:
+            self._owns_provider = not is_initialized()
             config = ObservabilityConfig(
                 enabled=True,
                 exporter=settings["exporter"],
@@ -377,23 +492,28 @@ class AgentInsightObservabilityExtension(_BaseExtension):
                 service_name=settings["service_name"],
                 sample_rate=settings["sample_rate"],
             )
-            with _exporter_headers(settings):
+            options = _session_options(init_observability) if settings.get("managed") else {}
+            if options:
+                self._queue = options["span_exporter_override"]
                 if self._owns_provider:
-                    options = _session_options(config, init_observability) if settings.get("managed") else {}
                     init_observability(config, **options)
                 else:
-                    _log("info", "observability 已初始化，复用已有 provider")
-                try:
-                    from openjiuwen.harness.observability import (
-                        acquire_observability,
-                        release_observability,
-                    )
-                except ImportError:
-                    pass
-                else:
-                    # 新版 SDK 只有 acquire 后才允许宿主创建单 Agent 的 root span。
-                    acquire_observability(config)
-                    self._release_agent = release_observability
+                    # Enterprise can initialize the shared provider before plugins load.
+                    from openjiuwen.extensions.observability.setup import init_observability as attach
+                    attach(config, **options)
+            elif self._owns_provider:
+                with _exporter_headers(settings):
+                    init_observability(config)
+            try:
+                import openjiuwen.harness.observability as harness
+            except ImportError:
+                pass
+            else:
+                # SDK 的单 Agent 开关不计引用次数，不能在卸载时关闭宿主已启用的采集。
+                tracing_enabled = getattr(harness, "is_tracing_enabled", lambda: False)
+                if hasattr(harness, "acquire_observability") and not tracing_enabled():
+                    harness.acquire_observability(config)
+                    self._release_agent = harness.release_observability
         except Exception as exc:
             _log("warning", f"init_observability failed: {exc}")
             # init 先建 provider 再建 exporter 才抛 → 复位，避免 is_initialized() 假阳 +
@@ -405,9 +525,25 @@ class AgentInsightObservabilityExtension(_BaseExtension):
                     shutdown_observability()
             except Exception:
                 pass
+            if self._queue:
+                self._queue.shutdown()
+            if self._registration:
+                collectors.pop(home, None)
+                self._registration = None
             return
 
         self._initialized = True
+        if self._queue:
+            # The installer can update Python files while an old Worker is still running.
+            # Do not allow first use of routed sessions until a compatible exporter has actually loaded.
+            try:
+                state = _route_state()
+                if state.is_dir():
+                    (state / "trace-routing-v1.ready").touch(mode=0o600, exist_ok=False)
+            except FileExistsError:
+                pass
+            except OSError:
+                _log("warning", "Could not confirm enterprise Trace routing support")
         _log(
             "info",
             f"已接入 agent-insight: exporter={settings['exporter']} "
@@ -415,6 +551,21 @@ class AgentInsightObservabilityExtension(_BaseExtension):
         )
 
     async def shutdown(self) -> None:
+        if self._released:
+            return
+        self._released = True
+        owner = self
+        if self._registration:
+            collectors, home = self._registration
+            self._registration = None
+            entry = collectors[home]
+            entry["users"] -= 1
+            if entry["users"]:
+                return
+            owner = collectors.pop(home)["owner"]
+        await owner._shutdown_collector()
+
+    async def _shutdown_collector(self) -> None:
         if not self._initialized:
             return
         try:
@@ -428,6 +579,10 @@ class AgentInsightObservabilityExtension(_BaseExtension):
             self._initialized = False
         except Exception as exc:
             _log("warning", f"shutdown_observability failed: {exc}")
+        finally:
+            if self._queue:
+                self._queue.shutdown()
+                self._queue = None
 
 
 async def register_extensions(registry: Any):

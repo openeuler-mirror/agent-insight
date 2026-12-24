@@ -1,7 +1,7 @@
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
 import { getServerI18n } from '@/i18n/server';
-import { AccessConfigShell } from '@/components/platform/AccessConfigShell';
-import { ClientInstall } from '@/components/platform/ClientInstall';
+import { AccessConfigShell } from '@/components/modules/platform/AccessConfigShell';
+import { ClientInstall } from '@/components/modules/platform/ClientInstall';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata() {

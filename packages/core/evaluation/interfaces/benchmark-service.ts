@@ -34,7 +34,13 @@ export interface BenchmarkAgentOptions {
   values: Record<string, DatasetValue>;
 }
 
+export interface BenchmarkSkillRef {
+  name: string;
+  version: number;
+}
+
 export interface BenchmarkSelection {
+  agentSkill?: BenchmarkSkillRef & { compare: boolean; groups?: { control: number | null; skill: number | null } };
   clientId: string;
   platform: string;
   agent: string;
@@ -87,6 +93,8 @@ export interface BenchmarkExperiment extends BenchmarkDraft {
 }
 
 export interface BenchmarkTarget {
+  supportsAgentSkill?: boolean;
+  supportsSkillGroups?: boolean;
   clientId: string;
   name: string;
   hostname: string | null;
@@ -166,6 +174,7 @@ export interface BenchmarkArtifactContent {
 export interface BenchmarkCaseResult {
   caseId: string;
   datasetCaseId?: string;
+  skillGroup?: 'control' | 'skill';
   externalCaseId: string | null;
   instruction?: string;
   canRerun?: boolean;
@@ -174,6 +183,7 @@ export interface BenchmarkCaseResult {
   reliability?: { condition: string; class: string | null; repeat: number; evidence: ReliabilityEvidence | null } | null;
   trialStarted?: boolean;
   scoringStartedAt?: number;
+  additionalEvaluation?: { state: 'pending' | 'completed' | 'cancelled'; resultCount: number };
   agentIssue?: 'tool_timeout' | 'interrupted';
   cancelledFrom?: BenchmarkCaseState;
   timing?: { startedAt: number; stageStartedAt: number; finishedAt?: number };
@@ -214,6 +224,10 @@ export interface BenchmarkReport {
     averageScore: { value: number | null; count: number };
   };
   reliability?: ReliabilitySummary | null;
+  agentSkill?: { name: string; version: number; contentSha256?: string;
+    groups: { group: 'control' | 'skill'; scored: number; mean: number | null;
+      snapshot?: { version: number; contentSha256: string } | null }[];
+    pairs: number; delta: number | null };
   cases: BenchmarkCaseResult[];
   pagination: { page: number; pageSize: number; total: number };
 }
@@ -241,7 +255,7 @@ export interface BenchmarkService {
   prepare(context: WorkspaceContext, input: BenchmarkPreparation): Promise<BenchmarkEnvironment | { state: 'skipped' }>;
   preparation(context: WorkspaceContext, id: string): Promise<BenchmarkEnvironment>;
   create(context: WorkspaceContext, draft: BenchmarkDraft, key: string): Promise<BenchmarkExperiment>;
-  listExperiments(context: WorkspaceContext, ids?: readonly string[]): Promise<BenchmarkExperiment[]>;
+  listExperiments(context: WorkspaceContext, ids?: readonly string[], skill?: BenchmarkSkillRef): Promise<BenchmarkExperiment[]>;
   start(context: WorkspaceContext, id: string, key: string): Promise<{ id: string }>;
   overview(context: WorkspaceContext, id: string, options?: { readonly includeBaseline?: boolean }): Promise<BenchmarkExperimentOverview>;
   cancel(context: WorkspaceContext, id: string): Promise<BenchmarkExperimentOverview>;

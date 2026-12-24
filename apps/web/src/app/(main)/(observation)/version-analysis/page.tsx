@@ -1,9 +1,9 @@
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
 import { getServerI18n } from '@/i18n/server';
-import { VersionAnalysis } from '@/components/evaluation/VersionAnalysis';
-import { PageContainer } from '@/components/shell/PageContainer';
-import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
-import { VersionWorkspaceTabs } from '@/components/observation/VersionWorkspaceTabs';
+import { VersionAnalysis } from '@/components/modules/evaluation/VersionAnalysis';
+import { PageContainer } from '@/components/shared/layout/PageContainer';
+import { WorkspaceTopBar } from '@/components/shared/layout/WorkspaceShell';
+import { VersionWorkspaceTabs } from '@/components/modules/observation/VersionWorkspaceTabs';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata() {

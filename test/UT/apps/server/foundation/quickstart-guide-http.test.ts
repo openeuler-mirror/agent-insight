@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
-import { createQuickstartGuideController } from '../../../../../apps/server/src/controllers/quickstart-guide';
-import { createProjectAccess, json } from '../../../../../apps/server/src/http/project-request';
+import { createQuickstartGuideController } from '../../../../../apps/server/src/controllers/foundation/quickstart/quickstart-guide';
+import { createProjectAccess, json } from '../../../../../apps/server/src/http/shared/project-request';
 import { createErrorReporter, httpStatusForError } from '../../../../../packages/core/foundation/common/errors/runtime';
 import { createQuickstartGuideMock } from '../../../../../packages/core/foundation/quickstart/adapters/quickstart-guide-mock';
 import { createBootstrapAccess } from '../../../../../packages/core/project-auth/adapters/credentials/bootstrap-token';
-import { createQuickstartGuideApi } from '../../../../../apps/web/src/lib/api/quickstart-guide';
+import { createQuickstartGuideApi } from '../../../../../apps/web/src/lib/api/modules/foundation/quickstart/quickstart-guide';
 
 test('the quick start page can read, mark, pause, resume and reset authenticated progress', async () => {
   const projectId = 'guide-project';

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
-import { createAccountSettingsClient } from '../../../../../apps/web/src/lib/api/account-settings';
+import { ApiRequestError } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
+import { createAccountSettingsClient } from '../../../../../apps/web/src/lib/api/modules/project-auth/account-settings';
 
 test('changes a password through the HTTPS session without a user or token in the request', async () => {
   const client = createAccountSettingsClient(async (path, init) => {

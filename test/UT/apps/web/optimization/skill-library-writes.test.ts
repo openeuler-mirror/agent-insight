@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createSkillLibraryClient } from '../../../../../apps/web/src/lib/api/skill-library';
+import { createSkillLibraryClient } from '../../../../../apps/web/src/lib/api/modules/optimization/skill-library';
 
 test('uploads a Skill directory and carries its paths and target name without supplying an owner', async () => {
   const api = createSkillLibraryClient(async (input, init) => {

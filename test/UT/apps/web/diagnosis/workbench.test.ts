@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createTranslator } from '../../../../../apps/web/src/i18n/messages';
-import strings from '../../../../../apps/web/src/lib/diagnosis/ui-strings.json';
-import { buildDiagnosisWorkbench } from '../../../../../apps/web/src/lib/diagnosis/workbench-profiles';
-import type { DiagnosisRun } from '../../../../../apps/web/src/lib/api/diagnosis';
-import type { Artifacts } from '../../../../../apps/web/src/lib/diagnosis/presentation';
+import strings from '../../../../../apps/web/src/lib/modules/diagnosis/ui-strings.json';
+import { buildDiagnosisWorkbench } from '../../../../../apps/web/src/lib/modules/diagnosis/workbench-profiles';
+import type { DiagnosisRun } from '../../../../../apps/web/src/lib/api/modules/diagnosis/diagnosis';
+import type { Artifacts } from '../../../../../apps/web/src/lib/modules/diagnosis/presentation';
 const t=createTranslator('zh');
 const text={t,label(value:string){const key=(strings as Record<string,string>)[value];return key?t(key):value;}};
 function generic(stageCount:number):DiagnosisRun {

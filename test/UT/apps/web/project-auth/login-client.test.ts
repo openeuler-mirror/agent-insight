@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createLoginClient, formatLoginError, getSafeLoginReturnTo, loginContinuationHref, idaasCallbackError } from '../../../../../apps/web/src/lib/api/login';
+import { createLoginClient, formatLoginError, getSafeLoginReturnTo, loginContinuationHref, idaasCallbackError } from '../../../../../apps/web/src/lib/api/modules/project-auth/login';
 import { createTranslator } from '../../../../../apps/web/src/i18n/messages';
-import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
+import { ApiRequestError } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
 
 test('allows only in-app login continuation and starts OAuth through the same origin', () => {
   assert.equal(getSafeLoginReturnTo('/trace?page=2#selected'), '/trace?page=2#selected');
@@ -93,7 +93,7 @@ test('login errors follow the selected mode and language and retain identifiers'
 });
 
 test('expired sessions return to the current workspace link without login loops', async () => {
-  const { expiredLoginPath } = await import('../../../../../apps/web/src/lib/api/login');
+  const { expiredLoginPath } = await import('../../../../../apps/web/src/lib/api/modules/project-auth/login');
   const location = (path: string) => new URL(path, 'https://platform.example');
   const original = '/trace/abc?spanId=def&page=2#selected';
   const login = location(expiredLoginPath(location(original))!);

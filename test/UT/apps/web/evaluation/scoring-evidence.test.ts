@@ -1,8 +1,8 @@
 import { deepEqual, equal } from 'node:assert/strict';
 import { test } from 'node:test';
 import { createTranslator } from '../../../../../apps/web/src/i18n/messages';
-import { presetEvidenceMarkdown } from '../../../../../apps/web/src/lib/preset-scoring-evidence';
-import { scoringPointEvidence, scoringPoints, scoringSummary, supplementaryScoringEvidence } from '../../../../../apps/web/src/lib/evaluation-scoring-evidence';
+import { presetEvidenceMarkdown } from '../../../../../apps/web/src/lib/modules/evaluation/preset-scoring-evidence';
+import { scoringPointEvidence, scoringPoints, scoringSummary, supplementaryScoringEvidence } from '../../../../../apps/web/src/lib/modules/evaluation/evaluation-scoring-evidence';
 
 test('scoring details retain explicit deductions without calculating missing ones', () => {
   const points = scoringPoints({ points: [

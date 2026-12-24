@@ -6,7 +6,7 @@ This guide covers deployments of the frontend/backend refactor. Importing the ol
 
 ## Before upgrading
 
-1. Record the source revision or API and Web image tags and digests, deployment directory, environment file, databases and volumes. Preserve the Compose project name to avoid switching to empty volumes. Keep a runnable copy of the previous release.
+1. Record the source revision or API, Web and verifier image tags and digests, deployment directory, environment file, databases and volumes. Preserve the Compose project name to avoid switching to empty volumes. Keep a runnable copy of the previous release.
 2. Pause tasks and ingestion. Drain writes and stop every old API instance accessing these databases. Close other processes using the SQLite file. Save a complete pre-upgrade copy following [Backup and restore](backup-and-restore.md).
 3. Review [configuration and privileges](../../reference/platform/configuration.md). Refresh custom client installer directories. For existing Harbor Job deployments, upgrade resident clients on execution devices first.
 
@@ -30,13 +30,15 @@ The runtime reads only the new names. Update variables injected by deployment sy
 
 From the new release root, run the command for your deployment. The examples reuse `/opt/insight/.env`. If you selected a different file, set the original `AGENT_INSIGHT_ENV_FILE` before running the command.
 
+An unset or blank `EVALUATION_HARBOR_VERIFIER_IMAGE` selects the [default repository](../../../../extensions/evaluation/benchmarks/harbor/verifier-image.json) bundled with the target API version. Existing deployments can omit this variable. Configured overrides remain in effect. To keep using a local short name, set the full local tag explicitly. For the default or a custom repository, check that the [verifier image](deploy.md#prepare-the-verifier-image) required by the target API is available before upgrading or rolling back. To keep using Docker’s implicit `:latest` from an older deployment, specify `:latest` explicitly. Check compatibility for any pinned tag or digest.
+
 - Source reinstalls dependencies, builds and starts the services.
 
 ```sh
 bash scripts/start-source.sh /opt/insight
 ```
 
-- For images, pull or load matching API and Web images, then save both tags in the selected file. Preserve volumes. A plain `docker restart` neither reloads settings nor upgrades variables.
+- For image deployments, pull or load the matching API and Web images, save their tags in the selected file and preserve volumes. Reuse a compatible verifier runtime for grading logic changes. Upgrade the API before or alongside the first runtime-only image. When rolling back to an API that expects grading files in the image, restore its previous verifier image too. A plain `docker restart` neither reloads settings nor upgrades variables.
 
 ```sh
 bash scripts/start-image.sh /opt/insight

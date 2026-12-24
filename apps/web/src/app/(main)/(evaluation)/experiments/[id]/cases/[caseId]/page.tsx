@@ -1,12 +1,12 @@
 import { notFound } from 'next/navigation';
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
 import { getServerI18n } from '@/i18n/server';
-import { ExperimentCaseDetail } from '@/components/evaluation/ExperimentCaseDetail';
-import { HarborExperimentCaseDetail } from '@/components/evaluation/HarborExperimentCaseDetail';
-import { experimentCasePage, type ExperimentCasePageQuery } from '@/lib/experiment-case-page';
-import { isNativeBenchmarkExperiment } from '@/lib/harbor-report';
-import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
-import { PageContainer } from '@/components/shell/PageContainer';
+import { ExperimentCaseDetail } from '@/components/modules/evaluation/ExperimentCaseDetail';
+import { HarborExperimentCaseDetail } from '@/components/modules/evaluation/HarborExperimentCaseDetail';
+import { experimentCasePage, type ExperimentCasePageQuery } from '@/lib/modules/evaluation/experiment-case-page';
+import { isNativeBenchmarkExperiment } from '@/lib/modules/evaluation/harbor-report';
+import { WorkspaceTopBar } from '@/components/shared/layout/WorkspaceShell';
+import { PageContainer } from '@/components/shared/layout/PageContainer';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata() {

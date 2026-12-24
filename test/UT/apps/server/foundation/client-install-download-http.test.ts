@@ -1,27 +1,31 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import test, { type TestContext } from 'node:test';
 import { gunzipSync } from 'node:zlib';
-import { createDeviceLifecycleController } from '../../../../../apps/server/src/controllers/device-lifecycle';
+import { createDeviceLifecycleController } from '../../../../../apps/server/src/controllers/foundation/device-management/device-lifecycle';
 import { createDeviceLifecycleMock } from '../../../../../packages/core/foundation/device-management/adapters/device-lifecycle-mock';
-import { createClientInstallDownloadController } from '../../../../../apps/server/src/controllers/client-install-download';
-import { json, type ProjectRequest } from '../../../../../apps/server/src/http/project-request';
-import { createClientInstallApi, installAssets, installerVariants } from '../../../../../apps/web/src/lib/api/client-install';
-import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
+import { createClientInstallDownloadController } from '../../../../../apps/server/src/controllers/foundation/device-management/client-install-download';
+import { json, type ProjectRequest } from '../../../../../apps/server/src/http/shared/project-request';
+import { createClientInstallApi, installAssets, installerVariants } from '../../../../../apps/web/src/lib/api/modules/foundation/device-management/client-install';
+import { ApiRequestError } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
 import { ApplicationError, httpStatusForError } from '../../../../../packages/core/foundation/common/errors/runtime';
 import { createClientInstallDownloadMock } from '../../../../../packages/core/foundation/device-management/adapters/client-install-download-mock';
 import { createPersonalInstallers } from '../../../../../packages/core/foundation/device-management/adapters/personal-installers';
 import { createFilesystemInstallDownloads } from '../../../../../packages/core/foundation/device-management/adapters/install-artifacts';
 import { createAccountCaptureKeys, createAccountDeviceInstallKeys } from '../../../../../packages/core/project-auth/adapters/credentials/account-capture-keys';
 
+const upgradeBundle = execFileSync('node_modules/esbuild/bin/esbuild', ['apps/client/src/install/opencode-upgrade.cjs',
+  '--bundle', '--platform=node', '--target=node20', '--format=cjs']);
 const prefix = '/v1/platform';
 const token = 'local-download-test-credential';
-async function setup(t: TestContext, personal = false, bootstrap = false, now = Date.now, autoOrigin = false) {
+async function setup(t: TestContext, personal = false, bootstrap = false, now = Date.now, autoOrigin = false, release?: string) {
   const authorize: ProjectRequest = async (req, projectId, requestId) => {
     if (req.headers.authorization !== 'Bearer ' + token) {
       throw new ApplicationError({
@@ -36,13 +40,10 @@ async function setup(t: TestContext, personal = false, bootstrap = false, now = 
   const fixtures = { ...mock, async getAsset(...args: Parameters<typeof mock.getAsset>) {
     const key = args[1].key;
     if (key === 'opencode-upgrade') return { filename: key, mediaType: 'application/javascript',
-      bytes: readFileSync('apps/client/src/install/opencode-upgrade.cjs') };
-    const file = await mock.getAsset(...args);
-    if (key !== 'opencode-v1' && key !== 'opencode') return file;
-    const entry = key === 'opencode' ? '{setup(){}}' : 'function(){}';
-    return { ...file, bytes: Buffer.from(file.bytes + 'export default Object.assign(' + entry + ',{insightCheck(){}});') };
+      bytes: upgradeBundle };
+    return mock.getAsset(...args);
   } };
-  const distribution = bootstrap ? {
+  const distribution = release ? createFilesystemInstallDownloads(release, 8) : bootstrap ? {
     ...fixtures,
     async getInstaller(...args: Parameters<typeof fixtures.getInstaller>) {
       if (args[1].variant !== 'ras-client') return fixtures.getInstaller(...args);
@@ -62,21 +63,40 @@ async function setup(t: TestContext, personal = false, bootstrap = false, now = 
   } : undefined, platformOrigin);
   const lifecycle = createDeviceLifecycleController(createDeviceLifecycleMock(now), authorize, 'mock-project',
     64 * 1024, undefined, captureKeys, installKeys);
+  const requests: Promise<void>[] = [];
+  const streamErrors: unknown[] = [];
   const server = createServer((req, res) => {
     const url = new URL(req.url!, 'http://local');
-    void controller(req, res, url, 'download-test').then(async handled => {
+    const request = controller(req, res, url, 'download-test').then(async handled => {
       handled ||= await lifecycle(req, res, url, 'download-test');
       if (!handled) json(res, 404, { code: 'ROUTE_NOT_FOUND' });
     }).catch(error => {
+      if (res.headersSent || res.destroyed) {
+        streamErrors.push(error);
+        res.destroy();
+        return;
+      }
       if (error instanceof ApplicationError) json(res, httpStatusForError(error.definition.category), {
         code: error.definition.code, message: error.definition.safeMessage,
         retryable: error.definition.retryable, error_id: 'fixture-error', request_id: 'download-test',
       });
       else json(res, 500, { code: 'TEST_ERROR', message: error.message });
     });
+    requests.push(request);
   }).listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => { server.close(); server.closeAllConnections(); });
+  t.after(async () => {
+    const closed = once(server, 'close');
+    server.close();
+    // fetch can read Content-Length bytes before the server's pipeline finishes.
+    try {
+      await Promise.all(requests);
+    } finally {
+      server.closeAllConnections();
+      await closed;
+    }
+    if (streamErrors.length) throw new AggregateError(streamErrors, 'Download stream failed');
+  });
   const address = server.address();
   assert.ok(address && typeof address === 'object');
   const origin = 'http://127.0.0.1:' + address.port;
@@ -87,6 +107,29 @@ async function setup(t: TestContext, personal = false, bootstrap = false, now = 
   });
   return { origin, client };
 }
+
+test('streams only authenticated Linux Harbor bundles with the manifest checksum', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'harbor-release-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bytes = Buffer.alloc(1024, 42);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const file = 'linux-amd64.tar.gz';
+  writeFileSync(join(root, file), bytes);
+  writeFileSync(join(root, 'manifest.json'), JSON.stringify({
+    version: 1, installers: [], assets: [{ key: 'harbor-runtime', file, path: file, sha256 }],
+  }));
+  const { origin } = await setup(t, false, false, Date.now, false, root);
+  const url = origin + prefix + '/install-assets/harbor-runtime?file=';
+  const headers = { Authorization: 'Bearer ' + token };
+  assert.equal((await fetch(url + file)).status, 401);
+  assert.equal((await fetch(url + 'macos-arm64.tar.gz', { headers })).status, 404);
+  assert.equal((await fetch(url + 'linux-arm64.tar.gz', { headers })).status, 404);
+  const response = await fetch(url + file, { headers });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-length'), String(bytes.length));
+  assert.equal(response.headers.get('x-checksum-sha256'), sha256);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
+});
 
 test('the short bootstrap is public and embeds only its configured platform origin', async t => {
   const { origin } = await setup(t, false, true);
@@ -270,13 +313,21 @@ test('the published installer switches between single-export OpenCode v1 and v2 
   const config = join(home, 'config');
   const plugins = join(config, 'plugins');
   const plugin = join(plugins, 'opencode-collector.js');
-  const install = (version: string, input = script) => {
+  symlinkSync(process.execPath, join(home, 'node'));
+  const install = (version: string, input = script, env: NodeJS.ProcessEnv = {}) => {
     writeFileSync(join(home, 'opencode'), '#!/bin/sh\ntest "$1" = --version || exit 1\necho "' + version + '"\n', { mode: 0o755 });
-    return spawnSync('bash', [], { input, encoding: 'utf8', env: { HOME: home, PATH: home + ':' + process.env.PATH,
-      OPENCODE_CONFIG_DIR: config, AGENT_INSIGHT_HOME: join(home, 'insight') } });
+    return spawnSync('bash', [], { input, encoding: 'utf8', env: { HOME: home, PATH: home + ':/usr/bin:/bin',
+      OPENCODE_CONFIG_DIR: config, AGENT_INSIGHT_HOME: join(home, 'insight'), ...env } });
   };
+  mkdirSync(config, { recursive: true });
+  writeFileSync(join(config, 'opencode.jsonc'), [
+    '// "ras-judge": {"model":"ignored"}',
+    '{"url":"https://example.org/a/*b*/","agent":{/* "ras-judge": {} */},"other":{"ras-judge":{}},}',
+  ].join('\n'));
+  const legacyConfig = join(config, 'config.json');
+  writeFileSync(legacyConfig, '{"agents":{"ras-judge":{"description":"inactive"}}}');
   for (const [version, expected] of [
-    ['1.18.14', 1], ['opencode v2.0.32', 2], ['opencode v1.19.0', 1], ['2.0.32', 2], ['unknown', 2],
+    ['unknown', 1], ['1.18.14', 1], ['opencode v2.0.32', 2], ['opencode v1.19.0', 1], ['2.0.32', 2], ['unknown', 2],
   ] as const) {
     const result = install(version);
     assert.equal(result.status, 0, result.stderr);
@@ -293,6 +344,69 @@ test('the published installer switches between single-export OpenCode v1 and v2 
     if (expected === 1) assert.equal(typeof exports.default, 'function');
     else assert.equal(typeof exports.default.setup, 'function');
   }
+  for (const major of ['1', '2'] as const) {
+    const forced = (await service.installer(context, { ...selection, opencodeMajor: major }, token)).bytes;
+    const result = install(major === '1' ? '2.0.32' : '1.19.6', forced);
+    assert.equal(result.status, 0, result.stderr);
+    const expected = readFileSync(join(release, major === '1' ? 'opencode-v1-collector.js' : 'opencode-collector.js'));
+    assert.deepEqual(readFileSync(plugin), expected);
+    assert.equal(install('unknown').status, 0);
+    assert.deepEqual(readFileSync(plugin), expected);
+  }
+  // An unusable first PATH entry must not hide later binaries. Unsupported versions still stop the install.
+  const second = join(home, 'second');
+  mkdirSync(second);
+  const secondBinary = join(second, 'opencode');
+  writeFileSync(secondBinary, '#!/bin/sh\necho 1.18.14\n', { mode: 0o700 });
+  const extended = { PATH: home + ':' + second + ':/usr/bin:/bin' };
+  assert.equal(install('2.invalid', script, extended).status, 0);
+  assert.deepEqual(readFileSync(plugin), readFileSync(join(release, 'opencode-v1-collector.js')));
+  assert.equal(install('3.0.0', script, { ...extended, NODE_OPTIONS: '--unhandled-rejections=warn' }).status, 1);
+  assert.equal(install('2.0.32', script, { DEVICE_OPENCODE_BINARY: secondBinary }).status, 0);
+  assert.deepEqual(readFileSync(plugin), readFileSync(join(release, 'opencode-v1-collector.js')));
+  const global = join(home, '.config', 'opencode');
+  mkdirSync(global, { recursive: true });
+  writeFileSync(join(global, 'config.json'), '{"agent":{"ras-judge":{"description":"v1 global"}}}');
+  assert.equal(install('1.18.14').status, 0);
+  const judgeFile = join(config, 'agents', 'ras-judge.md');
+  assert.ok(!existsSync(judgeFile));
+  writeFileSync(join(global, 'opencode.json'), '{"agents":{"ras-judge":{"description":"inactive global"}}}');
+  assert.equal(install('2.0.32').status, 0);
+  assert.ok(existsSync(judgeFile));
+  const managed = readFileSync(judgeFile);
+  const releaseFile = join(home, 'insight', 'opencode-release.json');
+  const assertManaged = () => {
+    assert.ok(existsSync(judgeFile), 'a project-only judge must not displace the global judge');
+    assert.deepEqual(readFileSync(judgeFile), managed);
+    assert.equal(JSON.parse(readFileSync(releaseFile, 'utf8')).judgeDigest, createHash('sha256').update(managed).digest('hex'));
+  };
+  const project = join(home, '.opencode');
+  mkdirSync(project);
+  const projectFile = join(project, 'opencode.json');
+  writeFileSync(projectFile, '{"agents":{"ras-judge":{"description":"project only"}}}');
+  const reinstalled = install('2.0.32');
+  assert.equal(reinstalled.status, 0, reinstalled.stderr);
+  assertManaged();
+  assert.match(reinstalled.stderr, /project.*ras-judge/i);
+  // Explicit selection makes this same document a global source.
+  assert.equal(install('2.0.32', script, { OPENCODE_CONFIG: projectFile }).status, 0);
+  assert.ok(!existsSync(judgeFile));
+  assert.equal(install('2.0.32').status, 0);
+  assertManaged();
+  writeFileSync(projectFile, '{}');
+  mkdirSync(join(project, 'agents'));
+  writeFileSync(join(project, 'agents', 'ras-judge.md'), '---\ndescription: project only\n---\n');
+  const forcedV2 = (await service.installer(context, { ...selection, opencodeMajor: '2' }, token)).bytes;
+  assert.equal(install('unknown', forcedV2).status, 0);
+  assertManaged();
+  const uncertain = install('unknown', script, { OPENCODE_CONFIG: legacyConfig });
+  assert.equal(uncertain.status, 0, uncertain.stderr);
+  assertManaged();
+  assert.match(uncertain.stderr, /kept.*managed ras-judge/i);
+  assert.equal(install('2.0.32', script, { OPENCODE_CONFIG: legacyConfig }).status, 0);
+  assert.ok(!existsSync(judgeFile));
+  assert.equal(install('2.0.32').status, 0);
+  assert.ok(existsSync(judgeFile));
   const previous = readFileSync(plugin);
   assert.equal(install('3.0.0').status, 1);
   assert.deepEqual(readFileSync(plugin), previous);
@@ -351,6 +465,13 @@ test('migrated asset client gets a real gzip archive and typed message fixture',
   assert.equal(samples.message.payload.sizeBytes, Buffer.byteLength(JSON.stringify(samples.examplePayload)));
   const collector = await (await client.downloadAsset('opencode')).text();
   assert.match(collector, /^\/\* Agent Insight Mock/);
+  for (const key of ['opencode', 'opencode-v1'] as const) {
+    const bytes = (await createClientInstallDownloadMock().getAsset(
+      { projectId: 'default', principalId: 'test', requestId: 'test' }, { key })).bytes;
+    const entry = (await import('data:text/javascript;base64,' + bytes.toString('base64'))).default;
+    assert.equal(typeof (key === 'opencode' ? entry.setup : entry), 'function');
+    assert.equal(typeof entry.insightCheck, 'function');
+  }
   const archive = await client.downloadAsset('codex.assets', 'codex-collector-bundle.zip');
   assert.equal(archive.type, 'application/zip');
   const zip = Buffer.from(await archive.arrayBuffer());
@@ -419,6 +540,81 @@ test('require authentication and reject invalid keys, combinations, and file par
   }
 });
 
+function upgradeAsset(text: string) {
+  return { data: Buffer.from(text).toString('base64'), digest: createHash('sha256').update(text).digest('hex') };
+}
+
+function runUpgrade(env: NodeJS.ProcessEnv, release: Record<string, unknown>) {
+  return spawnSync(process.execPath, ['-'], { encoding: 'utf8', env,
+    input: upgradeBundle + '\nmodule.exports(' + JSON.stringify({ origin: 'https://platform.example', ...release }) + ');\n' });
+}
+
+test('OpenCode upgrades retire only owned judges, roll back a retirement and restore the selected policy', t => {
+  const home = mkdtempSync(join(tmpdir(), 'opencode-judge-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const root = join(home, '.agent-insight');
+  const config = join(home, '.config', 'opencode');
+  const judge = join(config, 'agents', 'ras-judge.md');
+  const file = join(config, 'opencode.jsonc');
+  const manifest = join(root, 'opencode-release.json');
+  const plugin = join(config, 'plugins', 'opencode-collector.js');
+  const toast = join(config, 'plugins', 'agent-insight-ras-toast');
+  const snapshot = () => [manifest, plugin, judge, join(root, 'opencode-uploader.cjs'), join(root, '.env'), file].map(f => readFileSync(f));
+  const install = (major: string, fail = false, env: NodeJS.ProcessEnv = {}) => {
+    const check = fail ? `if (live && !fs.existsSync(${JSON.stringify(judge)})) throw Error("failed after retirement")` : '';
+    const v2 = `import fs from "node:fs"; export default {setup(){}, insightCheck({live}){${check}}}`;
+    const result = runUpgrade({ HOME: home, ...env }, {
+      key: 'fixture-' + major, opencodeMajor: major,
+      1: upgradeAsset('export default Object.assign(function(){},{insightCheck(){}})'),
+      2: upgradeAsset(v2), uploader: upgradeAsset('// uploader ' + major),
+    });
+    assert.equal(result.status, fail ? 1 : 0, result.stderr);
+    if (fail) assert.match(result.stderr, /failed after retirement/);
+    return JSON.parse(readFileSync(manifest, 'utf8')).judgeDigest;
+  };
+  const custom = '{"agents":{"ras-judge":{"steps":1,"description":"custom",}},}';
+  const local = join(home, '.opencode');
+  mkdirSync(local);
+  writeFileSync(join(local, 'opencode.jsonc'), custom);
+  assert.equal(install('2', false, { OPENCODE_CONFIG_DIR: local }), undefined);
+  assert.ok(!existsSync(join(local, 'agents', 'ras-judge.md')));
+  const managedV2 = install('2');
+  assert.ok(managedV2, 'v2 must install the global judge even with an existing project definition');
+  assert.ok(existsSync(judge));
+  writeFileSync(file, '{"agents":{"ras-judge":null}}');
+  assert.equal(install('2'), managedV2, 'a non-object entry is ignored by the host');
+  writeFileSync(file, '{}');
+  mkdirSync(join(config, 'agent', 'ras-judge.md'), { recursive: true });
+  assert.equal(install('2'), managedV2, 'a directory cannot replace a judge file');
+  const original = install('1');
+  assert.ok(original);
+  const alias = join(home, 'alias');
+  symlinkSync(config, alias, 'dir');
+  assert.equal(install('1', false, { OPENCODE_CONFIG_DIR: alias }), original);
+  writeFileSync(file, '// custom judge\n' + custom);
+  const before = snapshot();
+  install('2', true);
+  assert.deepEqual(snapshot(), before);
+  assert.ok(!existsSync(toast));
+  for (let i = 0; i < 2; i++) {
+    assert.equal(install('2'), undefined);
+    assert.ok(!existsSync(judge));
+    assert.ok(existsSync(toast));
+  }
+  assert.equal(readFileSync(file, 'utf8'), '// custom judge\n' + custom);
+  writeFileSync(file, '{}');
+  assert.ok(install('2'));
+  assert.match(readFileSync(judge, 'utf8'), /permissions:/);
+  assert.equal(install('2', false, { OPENCODE_CONFIG_CONTENT: custom }), undefined);
+  assert.ok(!existsSync(judge));
+  assert.ok(install('1'));
+  assert.match(readFileSync(judge, 'utf8'), /permission:/);
+  const user = '---\ndescription: edited by user\n---\n';
+  writeFileSync(judge, user);
+  assert.equal(install('2', false, { OPENCODE_CONFIG: file, OPENCODE_CONFIG_CONTENT: custom }), undefined);
+  assert.equal(readFileSync(judge, 'utf8'), user);
+});
+
 test('OpenCode upgrade reverts failed probes, recovers after interruption and retires old releases', t => {
   const home = mkdtempSync(join(tmpdir(), 'opencode-upgrade-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
@@ -427,16 +623,12 @@ test('OpenCode upgrade reverts failed probes, recovers after interruption and re
   const binary = join(home, 'version');
   writeFileSync(binary, '#!/bin/sh\necho 1.19.6\n', { mode: 0o700 });
   const plugin = join(config, 'plugins', 'opencode-collector.js');
-  const install = (entry: string, damaged = false) => spawnSync(process.execPath, ['-'], { encoding: 'utf8',
-    env: { ...process.env, HOME: home, DEVICE_OPENCODE_BINARY: binary, OPENCODE_CONFIG_DIR: config, AGENT_INSIGHT_HOME: root },
-    input: `
-      const install = require('./apps/client/src/install/opencode-upgrade.cjs');
-      const asset = text => ({data: Buffer.from(text).toString('base64'),
-        digest: require('node:crypto').createHash('sha256').update(text).digest('hex')});
-      const candidate = asset(${JSON.stringify(entry)});
-      if (${damaged}) candidate.digest='invalid';
-      install({ origin:'https://platform.example', key:'fixture', 1:candidate, uploader:asset('// uploader') });
-    ` });
+  const install = (entry: string, damaged = false) => {
+    const candidate = upgradeAsset(entry);
+    if (damaged) candidate.digest = 'invalid';
+    return runUpgrade({ HOME: home, DEVICE_OPENCODE_BINARY: binary, OPENCODE_CONFIG_DIR: config, AGENT_INSIGHT_HOME: root },
+      { key: 'fixture', 1: candidate, uploader: upgradeAsset('// uploader') });
+  };
   const entry = (body: string) => 'export default Object.assign(function(){},{insightCheck({live}){if(live){' + body + '}}});';
   const judgeFile = join(config, 'agents', 'ras-judge.md');
   const first = entry('return 1');
@@ -540,4 +732,45 @@ test('published !802 collectors upgrade only when their original content is inta
     assert.equal(result.status, 0, result.stderr);
     assert.notDeepEqual(readFileSync(file), original);
   }
+});
+
+test('the installation command carries the requested OpenCode major version into the collector script', async t => {
+  const { origin } = await setup(t, true, false, Date.now, true);
+  const path = origin + prefix + '/installers/standard?platform=linux&frameworks=opencode&opencode-major=1';
+  const issued = await fetch(path, { method: 'POST', headers: { Authorization: 'Bearer ' + token, Origin: origin } });
+  assert.equal(issued.status, 200);
+  const { apiKey } = await issued.json();
+  const artifact = await fetch(path, { headers: { Authorization: 'Bearer ' + apiKey } });
+  assert.equal(artifact.status, 200);
+  const script = await artifact.text();
+  const step = JSON.parse(/const install = (\{.*?\});/s.exec(script)?.[1] ?? '{}') as {
+    opencodeMajor?: string;
+    steps?: { framework: string; artifact?: string }[];
+  };
+  assert.equal(step.opencodeMajor, '1');
+  const collector = Buffer.from(step.steps?.find(item => item.framework === 'opencode')?.artifact ?? '', 'base64').toString('utf8');
+  assert.match(collector, /"opencodeMajor":"1"/);
+
+  // Exercise the real second request, with a conflicting version visible on the device.
+  const auto = await fetch(origin + prefix + '/installers/auto?platform=linux&opencode-major=1',
+    { headers: { Authorization: 'Bearer ' + apiKey } });
+  assert.equal(auto.status, 200);
+  const home = mkdtempSync(join(tmpdir(), 'insight-auto-install-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const binary = join(home, 'private-opencode');
+  writeFileSync(binary, '#!/bin/sh\necho 2.0.32\n', { mode: 0o700 });
+  const child = spawn('bash', [], { env: {
+    HOME: home, PATH: process.env.PATH, AGENT_INSIGHT_HOME: home, OPENCODE_BIN: binary, AGENT_INSIGHT_INSTALL_FRAMEWORKS: 'opencode',
+  }, timeout: 15000 });
+  const closed = once(child, 'close');
+  let error = '';
+  child.stderr.on('data', chunk => { error += chunk; });
+  child.stdin.end(await auto.text());
+  assert.equal((await closed)[0], 0, error);
+  assert.equal(JSON.parse(readFileSync(join(home, 'opencode-release.json'), 'utf8')).major, '1');
+
+  const rejected = await fetch(origin + prefix + '/installers/standard?platform=linux&frameworks=opencode&opencode-major=3',
+    { headers: { Authorization: 'Bearer ' + apiKey } });
+  assert.equal(rejected.status, 400);
+  assert.equal((await rejected.json()).code, 'INSTALLER_OPENCODE_MAJOR_INVALID');
 });

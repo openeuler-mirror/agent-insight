@@ -1,18 +1,20 @@
 import assert from 'node:assert/strict';
 import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { requiredStages } from './ci-failure-summary.mjs';
+import { gradingCases, gradingErrors, gradingEvidence, requiredStages } from './ci-failure-summary.mjs';
 
 export const titles = {
   build: '生产编译', ut: 'UT', '001': '001 准备与配置', '002': '002 上报与观测',
   '003': '003 Skill 与数据集', '004': '004 Trace 评测', '005': '005 故障检测恢复',
 };
 export const phases = Object.keys(titles);
+// The collector and trusted publisher pin the PR workflow's mode independently of the submitted proof.
+export const prGradingMode = 'process';
 export const labels = { PASS: '通过', FAIL: '失败', BLOCKED: '阻塞', NOT_RUN: '未执行', INCOMPLETE: '不完整', CANCELED: '已取消' };
 const countKeys = ['tests', 'pass', 'fail', 'cancelled', 'skipped', 'todo'];
 const nonnegative = n => Number.isSafeInteger(n) && n >= 0;
 const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
-const errors = new Set(['MISSING_PREREQUISITE', 'CASE_INCOMPLETE', 'EXPECTED_STATE_TIMEOUT', 'STORAGE_MIGRATION_FAILED',
+const errors = new Set([...gradingErrors, 'MISSING_PREREQUISITE', 'CASE_INCOMPLETE', 'EXPECTED_STATE_TIMEOUT', 'STORAGE_MIGRATION_FAILED',
   'SERVICE_START_FAILED', 'SCENARIO_CHECK_FAILED', 'CASE_SETUP_FAILED', 'SUITE_SETUP_FAILED', 'DEPENDENCIES',
   'WEB_BUILD', 'WEB_ARCHIVE', 'UNIT_TESTS', 'TEST_PROCESS', 'JOB_FAILURE', 'REPORT_INVALID', 'BUILD_MISMATCH']);
 
@@ -41,6 +43,7 @@ export function pythonCounts(text) {
 function passed(row) {
   if (row.id === 'build') return !!row.buildId && !!row.digest;
   if (row.id === 'ut') return row.contracts && [row.node, row.harbor].every(c => c?.pass > 0 && !c.fail && !c.cancelled);
+  if (gradingCases.has(row.id) && !row.grading) return false;
   const required = requiredStages[row.id];
   return !!row.digest && row.stages.length === required.length &&
     required.every((name, i) => row.stages[i].name === name && row.stages[i].status === 'PASS');
@@ -48,7 +51,7 @@ function passed(row) {
 
 // The collector and the trusted commenter both rebuild a public projection.
 // Never interpolate PR-supplied Markdown, error messages or fixture details.
-export function project(id, raw) {
+export function project(id, raw, expectedMode) {
   assert.ok(Object.hasOwn(titles, id) && raw?.id === id && typeof raw.status === 'string' && Object.hasOwn(labels, raw.status));
   const row = { id, status: raw.status };
   if (nonnegative(raw.elapsedMs)) row.elapsedMs = raw.elapsedMs;
@@ -61,6 +64,7 @@ export function project(id, raw) {
     row.node = counts(raw.node);
     row.harbor = counts(raw.harbor);
   } else {
+    if (gradingCases.has(id)) row.grading = gradingEvidence(raw.grading, expectedMode);
     row.stages = (raw.stages ?? []).map(({ name, status, elapsedMs }) => {
       assert.ok(requiredStages[id].includes(name) && ['PASS', 'FAIL', 'RUNNING', 'BLOCKED'].includes(status));
       return { name, status, elapsedMs: nonnegative(elapsedMs) ? elapsedMs : undefined };
@@ -73,7 +77,7 @@ export function project(id, raw) {
   return row;
 }
 
-export function aggregate(context, reports, results) {
+export function aggregate(context, reports, results, expectedMode = prGradingMode) {
   const rows = [];
   for (const id of phases) {
     let row;
@@ -82,7 +86,7 @@ export function aggregate(context, reports, results) {
       for (const key of ['revision', 'runId', 'attempt']) assert.equal(report[key], context[key]);
       assert.equal(report.phase, id);
       assert.equal(report.status, report.row.status);
-      row = project(id, report.row);
+      row = project(id, report.row, expectedMode);
       if (row.status === 'PASS' && requiredStages[id] && row.digest !== rows[0].digest) {
         row.status = 'INCOMPLETE';
         row.errorCategory = 'BUILD_MISMATCH';
@@ -105,7 +109,9 @@ function table(rows) {
   return rows.map(row => {
     const elapsed = nonnegative(row.elapsedMs) ? (row.elapsedMs / 1000).toFixed(1) + ' 秒' : '—';
     const issue = row.stages?.find(stage => stage.status !== 'PASS')?.name;
-    const notes = [row.buildId, row.errorCategory, issue].filter(Boolean).join(' · ');
+    const notes = [row.buildId, row.errorCategory, issue,
+      row.grading?.mode === 'process' && 'Harbor 进程评分自检 100 分，Trial 已回读',
+      row.grading?.mode === 'docker' && 'Harbor Docker 评分自检 100 分，Trial 已回读'].filter(Boolean).join(' · ');
     return [titles[row.id], labels[row.status], elapsed, notes || '—'];
   });
 }

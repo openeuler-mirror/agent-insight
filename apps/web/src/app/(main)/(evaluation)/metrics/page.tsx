@@ -1,7 +1,7 @@
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
 import { getServerI18n } from '@/i18n/server';
-import { SingleExecutionMetrics } from '@/components/evaluation/SingleExecutionMetrics';
-import { EvaluatorLibrary } from '@/components/evaluation/EvaluatorLibrary';
+import { SingleExecutionMetrics } from '@/components/modules/evaluation/SingleExecutionMetrics';
+import { EvaluatorLibrary } from '@/components/modules/evaluation/EvaluatorLibrary';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata() {

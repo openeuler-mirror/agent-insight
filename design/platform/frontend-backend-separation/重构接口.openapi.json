@@ -198,7 +198,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "../../../apps/server/rest-interfaces/observation.openapi.json#/components/schemas/Receipt"
+                  "$ref": "../../../apps/server/rest-interfaces/observation/observation.openapi.json#/components/schemas/Receipt"
                 }
               }
             }
@@ -208,7 +208,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "../../../apps/server/rest-interfaces/observation.openapi.json#/components/schemas/ApiError"
+                  "$ref": "../../../apps/server/rest-interfaces/observation/observation.openapi.json#/components/schemas/ApiError"
                 }
               }
             }
@@ -218,7 +218,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "../../../apps/server/rest-interfaces/observation.openapi.json#/components/schemas/ApiError"
+                  "$ref": "../../../apps/server/rest-interfaces/observation/observation.openapi.json#/components/schemas/ApiError"
                 }
               }
             }
@@ -228,7 +228,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "../../../apps/server/rest-interfaces/observation.openapi.json#/components/schemas/ApiError"
+                  "$ref": "../../../apps/server/rest-interfaces/observation/observation.openapi.json#/components/schemas/ApiError"
                 }
               }
             }
@@ -238,7 +238,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "../../../apps/server/rest-interfaces/observation.openapi.json#/components/schemas/ApiError"
+                  "$ref": "../../../apps/server/rest-interfaces/observation/observation.openapi.json#/components/schemas/ApiError"
                 }
               }
             }
@@ -254,7 +254,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "../../../apps/server/rest-interfaces/observation.openapi.json#/components/schemas/ApiError"
+                  "$ref": "../../../apps/server/rest-interfaces/observation/observation.openapi.json#/components/schemas/ApiError"
                 }
               }
             }
@@ -264,7 +264,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "../../../apps/server/rest-interfaces/observation.openapi.json#/components/schemas/ApiError"
+                  "$ref": "../../../apps/server/rest-interfaces/observation/observation.openapi.json#/components/schemas/ApiError"
                 }
               }
             }
@@ -1774,7 +1774,7 @@
           }
         ],
         "description": "设备使用注册凭据连接。平台推送命令，设备在同一连接上确认收件、上报能力、进度及执行结果。",
-        "x-websocket-contract": "../../../apps/server/rest-interfaces/device-execution.openapi.json"
+        "x-websocket-contract": "../../../apps/server/rest-interfaces/foundation/device-protocol/device-execution.openapi.json"
       }
     },
     "/v1/projects/{projectId}/clients/{clientId}/messages/{messageId}": {

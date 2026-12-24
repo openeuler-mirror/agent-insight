@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildRasOverride, createClientRasConfigApi, type RasConfigSchema } from '../../../../../apps/web/src/lib/api/client-ras-config';
+import { buildRasOverride, createClientRasConfigApi, type RasConfigSchema } from '../../../../../apps/web/src/lib/api/modules/foundation/device-management/client-ras-config';
 
 test('RAS submits only changed schema fields and keeps numeric settings numeric', () => {
   const schema: RasConfigSchema = {
