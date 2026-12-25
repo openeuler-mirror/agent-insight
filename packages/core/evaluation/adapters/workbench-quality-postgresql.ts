@@ -19,6 +19,10 @@ const byId = (s: Selector) => [...values(s), s.id];
 const operationValues = (s: Operation) => [...values(s), s.kind, s.key];
 const readSql = 'SELECT state_json FROM workbench_quality_records WHERE ' + selected;
 const get = statement<'read', Selector, Row>('read', 'workbench.quality-get', readSql, byId);
+const retiredRepair = statement<'read', Selector, Row & { asset_name: string; asset_version: number | string }>(
+  'read', 'workbench.quality-retired-repair',
+  'SELECT asset_name,asset_version,state_json FROM workbench_quality_records WHERE ' + owned +
+  " AND record_id=$4 AND record_kind='repair' AND status='optimization_cancelled'", byId);
 const list = statement<'read', List, Row>('read', 'workbench.quality-list',
   'SELECT state_json FROM workbench_quality_records WHERE ' + owned +
   ' AND record_kind=$4 AND ($5::text IS NULL OR asset_name=$5 AND asset_version=$6)' +
@@ -52,6 +56,15 @@ async function find(db: ReadSession, selector: Selector) {
 export function createWorkbenchQualityRecords(runner: TransactionRunner<WorkspaceContext>): WorkbenchQualityRecords {
   const storage = registerTransactions(runner, 'workspace', 'evaluation.workbench-quality');
   const getOperation = storage.snapshot('get', (db, context, id: string) => find(db, { ...scope(context), id }));
+  const getRetiredRepair = storage.snapshot('get-retired-repair', async (db, context, id: string) => {
+    const [row] = await db.query(retiredRepair, { ...scope(context), id });
+    if (!row) return;
+    // Historical snapshots also contain the entire Skill and model inputs.
+    const { status, cancellationReason, updatedAt }: Record<string, unknown> = JSON.parse(row.state_json);
+    if (status !== 'optimization_cancelled' || cancellationReason !== 'WORKBENCH_REPAIR_RETIRED' ||
+        typeof updatedAt !== 'string') return;
+    return { id, skillName: row.asset_name, baseVersion: Number(row.asset_version), status, cancellationReason, updatedAt } as const;
+  });
   const listOperation = storage.snapshot('list',
     async (db, context, query: WorkbenchQualityQuery) =>
       (await db.query(list, { ...scope(context), ...query })).map(unpack));
@@ -80,6 +93,7 @@ export function createWorkbenchQualityRecords(runner: TransactionRunner<Workspac
   });
   return {
     get: getOperation,
+    getRetiredRepair,
     list: listOperation,
     findOperation: findReceiptOperation,
     save: saveRecordOperation,

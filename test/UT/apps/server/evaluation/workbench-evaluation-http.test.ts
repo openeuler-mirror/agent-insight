@@ -1,18 +1,26 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { createWorkbenchEvaluationController } from '../../../../../apps/server/src/controllers/evaluation/workbench-evaluation';
+import { createWorkbenchEvaluationController, type WorkbenchControllerService } from '../../../../../apps/server/src/controllers/evaluation/workbench-evaluation';
 import { createProjectAccess, json } from '../../../../../apps/server/src/http/shared/project-request';
 import { createWorkbenchEvaluationMock, workbenchMockIds, workbenchMockSkillName } from '../../../../../packages/core/evaluation/adapters/workbench-evaluation-mock';
+import { createWorkbenchQualityRecords } from '../../../../../packages/core/evaluation/adapters/workbench-quality-postgresql';
+import { createNativeWorkbenchQuality } from '../../../../../packages/core/evaluation/application/workbench-quality-native';
 import { createErrorReporter, httpStatusForError } from '../../../../../packages/core/foundation/common/errors/runtime';
+import { migrateSqlite } from '../../../../../packages/core/foundation/storage/adapters/transactional/sqlite/maintenance';
+import { createSqliteRunner } from '../../../../../packages/core/foundation/storage/adapters/transactional/sqlite/session';
+import { readSchemaPlan } from '../../../../../packages/core/foundation/storage/schema/schema-plan';
 import { createBootstrapAccess } from '../../../../../packages/core/project-auth/adapters/credentials/bootstrap-token';
 
-test('workbench mock uses existing browser contracts and shared resource routes', async () => {
-  let clock = 1_000_000;
+async function serve(service: WorkbenchControllerService) {
   const token = 'workbench-unit-token';
   const authorize = createProjectAccess(createBootstrapAccess({ projectId: 'demo', token, principalId: 'tester' }));
-  const controller = createWorkbenchEvaluationController(createWorkbenchEvaluationMock({ now: () => clock, delayMs: 300 }), authorize,
+  const controller = createWorkbenchEvaluationController(service, authorize,
     4 * 1024 ** 2, { ids: workbenchMockIds, skillName: workbenchMockSkillName });
   const reporter = createErrorReporter({ log() {} });
   const server = createServer((req, res) => {
@@ -40,7 +48,61 @@ test('workbench mock uses existing browser contracts and shared resource routes'
     assert.equal(response.status, expected, path + ' ' + await response.clone().text());
     return response.json();
   }
+  return { call, close: () => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())) };
+}
 
+test('upgraded repairs have an owner-only receipt without exposing the old Skill files or reviving mutations', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'retired-repairs-'));
+  const database = join(directory, 'platform.sqlite');
+  const schema = readSchemaPlan('packages/core/foundation/storage/schema/transactional/sqlite/upgrades');
+  const upgrade = schema.findIndex(step => step.version === '077-retire-workbench-repairs.sql');
+  assert.ok(upgrade > 0);
+  await migrateSqlite(database, schema.slice(0, upgrade));
+  const prefix = 'wb-native-repair-';
+  const fixture = new DatabaseSync(database);
+  try {
+    const insert = fixture.prepare(`INSERT INTO workbench_quality_records
+      (project_id, workspace_id, owner_id, record_id, record_kind, asset_name, asset_version,
+       session_id, content_digest, status, state_json)
+      VALUES ('demo', ?, ?, ?, 'repair', 'orders', 2, 'old', 'digest', ?, ?)`);
+    for (const [digit, workspace, owner, status] of [
+      ['1', 'demo', 'tester', 'queued'], ['2', 'demo', 'tester', 'running'],
+      ['3', 'other', 'tester', 'queued'], ['4', 'demo', 'other', 'running'],
+      ['5', 'demo', 'tester', 'optimization_cancelled'],
+    ]) {
+      insert.run(workspace, owner, prefix + digit.repeat(64), status,
+        JSON.stringify({ status, baselineFiles: { 'SKILL.md': 'private file' } }));
+    }
+  } finally { fixture.close(); }
+  await migrateSqlite(database, schema);
+  const runner = createSqliteRunner(database, schema);
+  t.after(async () => { await runner.close(); await rm(directory, { recursive: true, force: true }); });
+  const mock = createWorkbenchEvaluationMock({ now: Date.now, delayMs: 0 });
+  const quality = createNativeWorkbenchQuality({ records: createWorkbenchQualityRecords(runner),
+    getSkillVersion: mock.getSkillVersion, staticReviewModel: async () => undefined });
+  const { call, close } = await serve({ ...mock, ...quality });
+  t.after(close);
+  const path = (digit: string) => '/optimization/skill-opt/sessions/' + prefix + digit.repeat(64);
+  for (const digit of ['1', '2']) {
+    const { session } = await call(path(digit));
+    assert.equal(session.id, prefix + digit.repeat(64));
+    assert.equal(session.status, 'optimization_cancelled');
+    assert.equal(session.cancellationReason, 'WORKBENCH_REPAIR_RETIRED');
+    assert.equal(session.skillName, 'orders');
+    assert.equal(session.baseVersion, 2);
+    assert.ok(Number.isFinite(Date.parse(session.updatedAt)));
+    assert.match(session.messages[0].content, /Skill Optimization/);
+    assert.doesNotMatch(JSON.stringify(session), /private file/);
+  }
+  for (const digit of ['3', '4', '5', '6']) await call(path(digit), 'GET', undefined, undefined, 404);
+  await call(path('1'), 'GET', undefined, undefined, 401, 'demo', false);
+  await call(path('1'), 'GET', undefined, undefined, 403, 'other');
+  await call(path('1'), 'POST', {}, undefined, 404);
+});
+
+test('workbench mock uses existing browser contracts and shared resource routes', async () => {
+  let clock = 1_000_000;
+  const { call, close } = await serve(createWorkbenchEvaluationMock({ now: () => clock, delayMs: 300 }));
   try {
     const removed = '/optimization/skill-workbench/sessions';
     await call('/optimization/skill-sessions?kind=workbench', 'GET', undefined, undefined, 404);
@@ -236,6 +298,6 @@ test('workbench mock uses existing browser contracts and shared resource routes'
 
     await call('/evaluation/experiments/real-experiment/report', 'GET', undefined, undefined, 404);
   } finally {
-    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    await close();
   }
 });

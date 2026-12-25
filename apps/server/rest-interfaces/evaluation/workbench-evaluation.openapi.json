@@ -14,6 +14,48 @@
     }
   ],
   "paths": {
+    "/v1/projects/{projectId}/optimization/skill-opt/sessions/{repairId}": {
+      "get": {
+        "operationId": "getRetiredWorkbenchRepair",
+        "x-implementation-status": "implemented",
+        "summary": "按原任务编号查看升级时终止的 Skill 静态修复",
+        "description": "仅原项目、工作区和提交人可查询。只返回终止原因和重新发起指引，不返回历史文件或模型输入。",
+        "parameters": [
+          {"name": "projectId", "in": "path", "required": true, "schema": {"type": "string", "minLength": 1}},
+          {"name": "repairId", "in": "path", "required": true, "schema": {"type": "string", "pattern": "^wb-native-repair-[a-f0-9]{64}$"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "原任务已终止，不会自动重跑",
+            "content": {"application/json": {"schema": {
+              "type": "object", "required": ["session"], "additionalProperties": false,
+              "properties": {"session": {
+                "type": "object", "additionalProperties": false,
+                "required": ["id", "skillName", "baseVersion", "updatedAt", "status", "cancellationReason", "title", "messages", "iterations"],
+                "properties": {
+                  "id": {"type": "string"},
+                  "skillName": {"type": "string"},
+                  "baseVersion": {"type": "integer"},
+                  "updatedAt": {"type": "string", "format": "date-time"},
+                  "status": {"type": "string", "enum": ["optimization_cancelled"]},
+                  "cancellationReason": {"type": "string", "enum": ["WORKBENCH_REPAIR_RETIRED"]},
+                  "title": {"type": "string"},
+                  "messages": {"type": "array", "items": {
+                    "type": "object", "required": ["id", "role", "content"],
+                    "properties": {"id": {"type": "string"}, "role": {"type": "string", "enum": ["agent"]}, "content": {"type": "string"}}
+                  }},
+                  "iterations": {"type": "array", "maxItems": 0, "items": {"type": "object"}}
+                }
+              }}
+            }}}
+          },
+          "404": {"description": "未找到当前用户因升级而终止的修复任务"},
+          "default": {"description": "标准错误及日志定位编号", "content": {"application/json": {"schema": {
+            "$ref": "../optimization/optimization.openapi.json#/components/schemas/ApiError"
+          }}}}
+        }
+      }
+    },
     "/v1/projects/{projectId}/evaluation/skill-workbench/skills/{name}/versions/{version}/evaluations": {
       "parameters": [
         {

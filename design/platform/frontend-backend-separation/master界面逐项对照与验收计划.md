@@ -1581,6 +1581,10 @@ master 的 `diagnosis/service.ts:160–190` 在同一事务写入诊断优化会
 
 > 当前只面向正式版本进行静态检查。已移除旧工作台草稿评测和自动修复。
 
+事务库升级 `077` 按 `workbench_quality_records` 的关系列筛选 `repair` 类型的 `queued` 和 `running` 任务。任务领取后，快照中的状态可能尚未更新。迁移同步将关系列和快照置为 `optimization_cancelled`，记录 `WORKBENCH_REPAIR_RETIRED`，清除租约。重跑迁移不改动已终止任务。静态评测、原文件和幂等回执保留。
+
+旧客户端仍可用受理时的 `optSessionId` 查询[原会话地址](../../../apps/server/rest-interfaces/evaluation/workbench-evaluation.openapi.json)。仅限原项目、工作区和提交人查看升级终止的修复摘要与后续指引。查询不返回历史文件，也不触发重试或生成优化点。详见[升级说明](../../../docs/zh/how-to/platform/upgrade-and-rollback.md)。
+
 - 静态评估和修复复测调用 OpenAI 兼容接口时默认由服务商决定输出上限。DeepSeek 官方服务的 V4 Flash、V4 Pro 和 Flash 使用非思考模式返回结构化评分。其他业务及自定义服务保留原请求参数。
 - 每次模型调用最多等待 120 秒。截断或格式不完整时，保留原始评估材料与评分维度，要求模型精简表述，最多重试一次。所有分组和批次共享 240 秒上限，Web 代理另留 10 秒供结果保存和返回。单个样本超时仍使用同批有效样本，超时导致某批缺少评分时返回 `WORKBENCH_STATIC_MODEL_TIMEOUT`。用户取消和配置变更仍中断评估。
 - [评测模块](../../../packages/core/evaluation/application/workbench-static-review.ts)恢复 master 的规则与模型结合检查。目的、结构、指令和一致性同组检查，工程健壮性和安全分别读取附属文件。各组取采样中位数，分批结果取最低分，规则命中限制对应维度的最高分。

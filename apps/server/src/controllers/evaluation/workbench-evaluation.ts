@@ -7,7 +7,7 @@ import {
 import type { ExperimentFeedbackService } from '../../../../../packages/core/evaluation/interfaces/experiment-feedback-service';
 import type { GrayscaleTaskDraft } from '../../../../../packages/core/evaluation/interfaces/grayscale-task-service';
 import { evaluationPage } from './evaluation-requests';
-import type { WorkbenchComparisonService, WorkbenchService, WorkbenchExecutionCommand } from '../../../../../packages/core/evaluation/interfaces/workbench-evaluation-service';
+import type { RetiredRepairService, WorkbenchComparisonService, WorkbenchService, WorkbenchExecutionCommand } from '../../../../../packages/core/evaluation/interfaces/workbench-evaluation-service';
 import type { CallContext } from '../../../../../packages/core/foundation/common/context/call-context';
 import { json, readJsonPayload, type ProjectRequest } from '../../http/shared/project-request';
 
@@ -86,7 +86,7 @@ type FixtureOperations = 'findWatchTrace' | 'generateTriggerDataset' |
   'createGrayscaleTask' | 'listGrayscaleTasks' | 'executionDetails' | 'execute' | 'updateExecution';
 
 export type WorkbenchControllerService = Omit<WorkbenchService, FixtureOperations> &
-  Partial<Pick<WorkbenchService, FixtureOperations> & WorkbenchComparisonService>;
+  Partial<Pick<WorkbenchService, FixtureOperations> & WorkbenchComparisonService & RetiredRepairService>;
 
 export function createWorkbenchEvaluationController(
   service: WorkbenchControllerService, authorize: ProjectRequest, maxBodyBytes: number,
@@ -106,6 +106,9 @@ export function createWorkbenchEvaluationController(
   const skillPath = '(' + (scope.native ? '[^/]+' : scope.skillName) + ')';
   const unavailable = () => workbenchError('WORKBENCH_CAPABILITY_UNAVAILABLE', 'This Workbench action is unavailable.', 'unsupported-operation');
   const routes: readonly WorkbenchRoute[] = [
+    { method: 'GET', path: /^\/optimization\/skill-opt\/sessions\/(wb-native-repair-[a-f0-9]{64})$/, async handle(context, [id]) {
+      if (service.getRetiredRepair) return [200, { session: await service.getRetiredRepair(context, id) }];
+    } },
     { method: 'GET', path: new RegExp('^/observation/traces/(' + scope.ids.watchTrace + '[0-9a-f]{16})$'), async handle(context, [id]) {
       if (!service.findWatchTrace) return;
       const trace = await service.findWatchTrace(context, id);

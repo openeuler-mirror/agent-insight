@@ -215,6 +215,24 @@ export interface WorkbenchComparisonService {
   retryComparisonCase(context: CallContext, experimentId: string, caseId: string, key: string): Promise<{ id: string; state: 'queued' }>;
 }
 
+/** Read-only receipt for an unfinished repair cancelled during the workbench upgrade. */
+export interface RetiredRepair {
+  readonly id: string;
+  readonly skillName: string;
+  readonly baseVersion: number;
+  readonly updatedAt: string;
+  readonly status: 'optimization_cancelled';
+  readonly cancellationReason: 'WORKBENCH_REPAIR_RETIRED';
+}
+
+export interface RetiredRepairService {
+  getRetiredRepair(context: CallContext, id: string): Promise<RetiredRepair & {
+    readonly title: string;
+    readonly messages: readonly { id: string; role: 'agent'; content: string }[];
+    readonly iterations: readonly never[];
+  }>;
+}
+
 export interface WorkbenchService extends WorkbenchEvaluationService, ExperimentCaseManagement, GrayscaleTaskService {
   findWatchTrace(context: CallContext, traceId: string): Promise<ObservationTraceDetail | undefined>;
   getDataset(context: CallContext, id: string, revision?: string): Promise<DatasetVersion>;

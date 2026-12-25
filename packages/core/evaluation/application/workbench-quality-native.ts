@@ -6,7 +6,7 @@ import { filesDigest } from '../../optimization/validation/skill-workspace-input
 import { qualityContext } from './workbench-quality-records';
 import type { StaticRecord } from '../interfaces/internal/workbench-quality-records';
 import type {
-  WorkbenchAsset, WorkbenchStaticOverview, WorkbenchStaticRun,
+  RetiredRepairService, WorkbenchAsset, WorkbenchStaticOverview, WorkbenchStaticRun,
 } from '../interfaces/workbench-evaluation-service';
 import { workbenchError } from '../validation/workbench-evaluation-input';
 import { scanWorkbenchStatic } from './workbench-static-check';
@@ -57,7 +57,17 @@ export function createNativeWorkbenchQuality(options: NativeWorkbenchQualityOpti
     return { ...fields, code: 'WORKBENCH_STATIC_MODEL_FAILED', message: 'The static quality model review could not finish.', retryable: false };
   }
 
+  const getRetiredRepair: RetiredRepairService['getRetiredRepair'] = async (input, id) => {
+    const record = await records.getRetiredRepair(qualityContext(input), id);
+    if (!record) throw workbenchError('WORKBENCH_QUALITY_NOT_FOUND', 'The retired repair was not found.', 'not-found');
+    return { ...record, title: 'Static quality repair', iterations: [], messages: [{
+      id: id + ':cancelled', role: 'agent',
+      content: 'The upgrade cancelled this repair. Check the Skill files, then diagnose a case or trace and open Skill Optimization from the report.',
+    }] };
+  };
+
   return {
+    getRetiredRepair,
     async getStaticEvaluation(input: CallContext, asset: WorkbenchAsset) {
       const context = qualityContext(input);
       const files = await filesFor(context, asset);

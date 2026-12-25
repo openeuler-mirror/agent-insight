@@ -47,6 +47,10 @@ const implementations: Readonly<Record<string, { shared: string; maria: string }
     shared: 'fb38228bf70faac0bdf593d9710cb4c4d5537752962066517ed8206b616ddd0f',
     maria: '960d907a73cd3dba9f70189538690a50548ec80cc827d801ee871cca61477a95',
   },
+  '077-retire-workbench-repairs.sql': {
+    shared: 'ff399db7f7735730865a84a1280cff7507bc7898c59690f981f3130cb48697b2',
+    maria: '17b5158a863810399cc7a5fb4f0edebecdb7e19838ee6ab0baf2c020892039df',
+  },
   [codingDemoMigration]: {
     shared: '25250c6cb7e3c88eed30d965ed59f004b1abb32c752fa00af6fcc3cb2d06054f',
     maria: 'e22247d0e95de735f4eeeb6f1259e20e224355f4ff49ddd3a4613b1963dc4041',
