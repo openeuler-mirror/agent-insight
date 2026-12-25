@@ -284,7 +284,7 @@ export function createObservation(
     const window = result.spans.slice(0, page.limit);
     const stored = [...new Map([...window, ...result.anchors].map(span => [span.spanId, span])).values()];
     const benchmarkRows = normalizeLegacyBenchmarkSpans(stored);
-    const rows = projectSession(projectJiuwenRoot(benchmarkRows.map(normalizeJiuwenTrajectorySpan), result.root), result.sessionTurns);
+    const rows = projectSession(projectJiuwenRoot(benchmarkRows.map(normalizeJiuwenTrajectorySpan), result.root, result.agentName), result.sessionTurns);
     const rawSummary = { ...summarize(traceId, rows, revision, !page.cursor && result.count <= window.length),
       ...(result.latencyMs !== undefined && { latencyMs: result.latencyMs }),
       ...(result.status && { status: result.status }), ...(result.root && { rootSpanId: result.root }),
@@ -492,14 +492,14 @@ export function createObservation(
         spanCount: spans.length, traceIds: [...new Set(spans.map(span => span.traceId))],
       };
     },
-    async acceptSpans(context, input, namespace) {
+    async acceptSpans(context, input, namespace, metadata) {
       let spans: ObservationSpan[];
       try {
         spans = parseNormalizedSpans(input);
       } catch (cause) {
         throw observationError('TRACE_INVALID_SPANS', 'invalid-input', 'Trace Span 数据格式错误。', false, cause);
       }
-      return persistBatch(context, serializeOtlpSpans(spans), 'otlp', spans, { namespace });
+      return persistBatch(context, serializeOtlpSpans(spans), 'otlp', spans, { namespace, ...metadata });
     },
     async importTrace(context, content) {
       const { spans, summary } = decode(content, 'bundle');

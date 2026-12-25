@@ -104,8 +104,10 @@ test('experiment Agent choices preserve device targets and historical main Agent
     }
     const items = url.searchParams.get('cursor') === 'next'
       ? [{ name: 'WorkBuddy', platform: 'workbuddy' }, { name: 'Legacy', platform: ' Unknown ' },
+        { name: 'preset-result-answer', platform: 'evaluator' }, { name: 'build', platform: ' Evaluator ' },
         { name: 'defaultagent', platform: 'xiaoo', traceCount: 2 }, { name: 'xiaoo', platform: 'xiaoo', traceCount: 3 }]
-      : [{ name: 'build', platform: 'opencode' }, { name: 'build', platform: 'other' }, { name: 'build', platform: 'unknown' }];
+      : [{ name: 'main', platform: 'xiaoo', traceCount: 2 },
+        { name: 'build', platform: 'opencode' }, { name: 'build', platform: 'other' }, { name: 'build', platform: 'unknown' }];
     return Response.json(url.searchParams.has('cursor') ? { items } : { items, nextCursor: 'next' });
   });
   const { agents, errors } = await client.wizardAgents('p');
@@ -114,7 +116,10 @@ test('experiment Agent choices preserve device targets and historical main Agent
     ['build', '', true, false], ['build', 'opencode', true, true], ['build', 'other', true, false],
     ['Legacy', '', true, false], ['WorkBuddy', 'workbuddy', true, false], ['xiaoo', 'xiaoo', true, true],
   ]);
-  assert.equal(agents.find(agent => agent.platform === 'xiaoo')?.traces, 5);
+  const xiaoo = agents.find(agent => agent.platform === 'xiaoo');
+  assert.equal(xiaoo?.label, 'xiaoo');
+  assert.equal(xiaoo?.traces, 7);
+  assert.deepEqual(xiaoo?.targets.map(target => target.agent), ['xiaoo']);
   assert.deepEqual(agents.find(agent => agent.platform === 'opencode')?.targets, [target]);
   await client.traces('p', { agentNames: ['xiaoo', 'defaultagent'], agentHarnesses: ['xiaoo'] });
   assert.deepEqual(calls.at(-1)?.searchParams.getAll('agentNames'), ['xiaoo', 'defaultagent']);

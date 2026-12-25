@@ -8,6 +8,8 @@ export interface InstallerSelection {
   variant: InstallerVariant;
   platform: InstallerPlatform;
   frameworks: readonly string[];
+  /** Overrides version detection on the device. */
+  opencodeMajor?: '1' | '2';
 }
 
 export interface InstallDownload {
@@ -17,6 +19,9 @@ export interface InstallDownload {
 }
 
 export interface ClientInstallDownloadService {
+  openHarborRuntime?(context: CallContext, file: string | undefined): Promise<{
+    filename: string; size: number; sha256: string; stream: AsyncIterable<Uint8Array>;
+  }>;
   getInstaller(context: CallContext, selection: InstallerSelection): Promise<InstallDownload>;
   getAsset(context: CallContext, selection: { key: string; file?: string }): Promise<InstallDownload>;
   listFrameworks?(platform: InstallerPlatform): Promise<readonly string[]>;

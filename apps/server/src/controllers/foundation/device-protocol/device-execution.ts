@@ -3,7 +3,7 @@ import type { WorkspaceContext } from '../../../../../../packages/core/foundatio
 import type { ErrorCategory } from '../../../../../../packages/core/foundation/common/errors/error-code';
 import { ApplicationError } from '../../../../../../packages/core/foundation/common/errors/runtime';
 import type { ApiError } from '../../../../../../packages/core/foundation/common/errors/safe-error';
-import type { DeviceEvaluationResult } from '../../../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import type { DeviceEvaluationResult, DeviceSourceTrial } from '../../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 
 interface DeviceCredentials {
   readonly clientId: string;
@@ -57,14 +57,28 @@ export function parseDeviceEvaluationResult(body: unknown): DeviceEvaluationResu
   const { messageId, outcome } = body;
   if (typeof messageId !== 'string' || !identifier.test(messageId)) throw invalidMessage();
   const attempt = attemptOf(body.attempt);
+  const source = body.sourceTrial;
+  if (source !== undefined && (!record(source) || !record(source.result) || !Array.isArray(source.manifest) ||
+    typeof source.answerSha256 !== 'string' || Buffer.byteLength(JSON.stringify(source)) > 64 * 1024)) throw invalidMessage();
+  const archive = source && { sourceTrial: source as unknown as DeviceSourceTrial };
   if (outcome === 'processed' && !body.trace && record(body.nativeTrace)) {
-    const { sessionId, requestId, text } = body.nativeTrace;
+    const { sessionId, requestId, text, skillEvidence } = body.nativeTrace;
+    let verified;
+    if (skillEvidence != null) {
+      if (!record(skillEvidence)) throw invalidMessage();
+      const { name, version, contentSha256 } = skillEvidence;
+      if (typeof name !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$/.test(name) ||
+          typeof version !== 'number' || !Number.isSafeInteger(version) || typeof contentSha256 !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(contentSha256)) throw invalidMessage();
+      verified = { name, version, contentSha256 };
+    }
     if (typeof sessionId !== 'string' || !identifier.test(sessionId) ||
         (requestId !== undefined && (typeof requestId !== 'string' || !identifier.test(requestId))) ||
         typeof text !== 'string' || Buffer.byteLength(JSON.stringify(text)) > 96 * 1024) throw invalidMessage();
-    return { messageId, attempt, outcome, nativeTrace: { sessionId, ...(requestId && { requestId }), text } };
+    return { messageId, attempt, outcome, ...archive, nativeTrace: { sessionId, ...(requestId && { requestId }), text,
+      ...(skillEvidence !== undefined && { skillEvidence: verified ?? null }) } };
   }
-  if (outcome === 'processed' && record(body.trace)) return { messageId, attempt, outcome, trace: body.trace };
+  if (outcome === 'processed' && record(body.trace)) return { messageId, attempt, outcome, ...archive, trace: body.trace };
   if (outcome === 'failed') return { messageId, attempt, outcome, error: parseFailure(body.error) };
   throw invalidMessage();
 }

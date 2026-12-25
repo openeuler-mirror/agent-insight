@@ -16,7 +16,7 @@ import type { BoundModelSession, RuntimeCapacity } from '../../../../packages/co
 import { bundledOpenCodeBinary, createOpenCodeProvider } from '../../../../packages/core/foundation/agent-runtime/adapters/opencode';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import type { Logger } from '../../../../packages/core/foundation/common/logging/logger';
-import { modelOutputLimit, parseModelForwardRequest } from '../../../../packages/core/foundation/model-config/model-configuration-input';
+import { modelOutputLimit, modelRequestByteLimit, parseModelForwardRequest } from '../../../../packages/core/foundation/model-config/model-configuration-input';
 import { json, readJsonBody } from '../http/shared/project-request';
 
 /** Run native OpenCode against a per-run loopback provider. Registry credentials stay in the model service. */
@@ -45,7 +45,7 @@ export function createRegisteredDiagnosisRuntime(models: RegisteredModels, logge
       const disconnected = new AbortController();
       res.once('close', () => disconnected.abort());
       try {
-        const body = parseModelForwardRequest(await readJsonBody(req, 256 * 1024, 'DIAGNOSIS_MODEL'));
+        const body = parseModelForwardRequest(await readJsonBody(req, modelRequestByteLimit('diagnosis'), 'DIAGNOSIS_MODEL'));
         calls++;
         const reply = await models.forwardBoundRequest({ ...context, signal: AbortSignal.any([signal, disconnected.signal]) },
           binding, path, body, { maxOutputTokens, timeoutMs: 180000, operation: 'diagnosis', taskId: context.requestId });

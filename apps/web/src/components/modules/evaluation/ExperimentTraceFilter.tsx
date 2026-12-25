@@ -88,7 +88,8 @@ export function ExperimentTraceFilter({ filters, tags, total, watch, onApply }: 
   return <div className="flex flex-wrap items-center gap-2 border-b border-border bg-background-secondary px-3.5 py-2.5">
     <div className="relative min-w-40 max-w-[440px] flex-[1_1_280px]">
       <Search className="pointer-events-none absolute top-2 left-2.5 size-4 text-foreground-muted" aria-hidden />
-      <Input type="search" className="h-8 bg-card pr-8 pl-8 text-xs [&::-webkit-search-cancel-button]:hidden" maxLength={200}
+      <Input type="search" className="h-8 bg-card text-xs [&::-webkit-search-cancel-button]:hidden" maxLength={200}
+        style={{ paddingInline: '2.25rem' }}
         value={draft} placeholder={t(prefix + 'search')} aria-label={t(prefix + 'search')}
         onChange={event => setDraft(event.target.value)}
         onKeyDown={event => { if (event.key === 'Enter') {

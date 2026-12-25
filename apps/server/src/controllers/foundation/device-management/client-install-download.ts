@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { pipeline } from 'node:stream/promises';
 import {
   installAssetFile, installerIdentifier, parseInstallerSelection,
 } from '../../../../../../packages/core/foundation/device-management/client-install-input';
@@ -53,6 +54,7 @@ export function createClientInstallDownloadController(
     }
     const selection = parseInstallerSelection(
       variant, singleDownloadParameter(parameters, 'platform'), singleDownloadParameter(parameters, 'frameworks'),
+      singleDownloadParameter(parameters, 'opencode-major'),
     );
     const account = await personal.installation.authorize(username);
     return personal.installers(origin).installer(
@@ -96,10 +98,21 @@ export function createClientInstallDownloadController(
     }
     const get = (param: string) => singleDownloadParameter(url.searchParams, param);
     if (match[1] === 'install-assets') {
-      download(res, await service.getAsset(context, { key, file: installAssetFile(get('file')) }));
+      const file = installAssetFile(get('file'));
+      if (key === 'harbor-runtime' && service.openHarborRuntime) {
+        const asset = await service.openHarborRuntime(context, file);
+        res.writeHead(200, {
+          'Content-Type': 'application/gzip', 'Content-Length': asset.size, 'Cache-Control': 'no-store',
+          'Content-Disposition': 'attachment; filename="' + asset.filename + '"',
+          'X-Checksum-Sha256': asset.sha256, 'X-Content-Type-Options': 'nosniff',
+        });
+        await pipeline(asset.stream, res);
+        return true;
+      }
+      download(res, await service.getAsset(context, { key, file }));
       return true;
     }
-    const selection = parseInstallerSelection(key, get('platform'), get('frameworks'));
+    const selection = parseInstallerSelection(key, get('platform'), get('frameworks'), get('opencode-major'));
     if (req.method === 'POST') {
       if (personal && (req.headers.origin !== origin || req.headers['sec-fetch-site'] === 'cross-site')) {
         throw deviceManagementError('INSTALL_REQUEST_ORIGIN_FORBIDDEN', 'forbidden', 'Use the client installation page to prepare the command.');

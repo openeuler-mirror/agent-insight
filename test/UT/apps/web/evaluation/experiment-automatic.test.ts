@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as experiment from '../../../../../apps/web/src/lib/modules/evaluation/experiment-automatic';
+import { createTranslator } from '../../../../../apps/web/src/i18n/messages';
+
+test('default experiment name uses the localized form-opening timestamp', () => {
+  const openedAt = new Date(2026, 0, 2, 3, 4, 59);
+  assert.equal(experiment.defaultExperimentName(createTranslator('zh'), openedAt), 'Agent 评测 2026-01-02 03:04');
+  assert.equal(experiment.defaultExperimentName(createTranslator('en'), openedAt), 'Agent evaluation 2026-01-02 03:04');
+});
 
 test('automatic Trace plans require a specific Agent and distinct models for comparison', () => {
   assert.deepEqual(experiment.automaticTraceSource('watch', ' '), { error: 'selectAgent' });

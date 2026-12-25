@@ -2343,6 +2343,56 @@
         ],
         "additionalProperties": false
       },
+      "BenchmarkAgentSkill": {
+        "type": "object",
+        "description": "Harbor 普通 Benchmark 的作答 Skill。创建时由服务端读取指定版本并冻结，不能与可靠性实验组合。",
+        "additionalProperties": false,
+        "required": ["name", "version"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$" },
+          "version": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
+          "compare": { "type": "boolean", "default": false, "description": "同题执行 A、B 两组。省略 groups 时 A 组不加载，B 组加载当前版本。" },
+          "groups": {
+            "type": "object", "additionalProperties": false, "required": ["control", "skill"],
+            "description": "仅 compare 为 true 时可用。control 为 A 组，只能为当前工作版本 version 或 null。skill 为 B 组。null 表示不加载，两组值必须不同。",
+            "properties": {
+              "control": { "type": "integer", "nullable": true, "minimum": 0, "maximum": 2147483647 },
+              "skill": { "type": "integer", "nullable": true, "minimum": 0, "maximum": 2147483647 }
+            }
+          }
+        }
+      },
+      "BenchmarkSkillSummary": {
+        "type": "object",
+        "required": ["name", "version", "groups", "pairs", "delta"],
+        "properties": {
+          "name": { "type": "string" },
+          "version": { "type": "integer" },
+          "contentSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SKILL.md 的 SHA-256" },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["group", "scored", "mean"],
+              "properties": {
+                "group": { "type": "string", "enum": ["skill", "control"] },
+                "snapshot": {
+                  "type": "object", "nullable": true, "required": ["version", "contentSha256"],
+                  "description": "该组固定的版本，null 表示不加载。旧计划省略此字段并沿用顶层版本。",
+                  "properties": {
+                    "version": { "type": "integer" },
+                    "contentSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+                  }
+                },
+                "scored": { "type": "integer", "minimum": 0 },
+                "mean": { "type": "number", "nullable": true }
+              }
+            }
+          },
+          "pairs": { "type": "integer", "minimum": 0 },
+          "delta": { "type": "number", "nullable": true, "description": "同题两组均有分数时，实验组减对照组的平均分差。" }
+        }
+      },
       "BenchmarkPlan": {
         "type": "object",
         "properties": {
@@ -2405,6 +2455,7 @@
             "minimum": 1,
             "maximum": 1024
           },
+          "agentSkill": { "$ref": "#/components/schemas/BenchmarkAgentSkill" },
           "agentOptions": {
             "$ref": "#/components/schemas/BenchmarkAgentOptions"
           },
@@ -2541,6 +2592,7 @@
               "trigger"
             ]
           },
+          "agentSkill": { "$ref": "#/components/schemas/BenchmarkAgentSkill" },
           "agentOptions": {
             "$ref": "#/components/schemas/BenchmarkAgentOptions"
           },
@@ -3027,6 +3079,8 @@
           "ready": {
             "type": "boolean"
           },
+          "supportsAgentSkill": { "type": "boolean" },
+          "supportsSkillGroups": { "type": "boolean" },
           "canPrepare": {
             "type": "boolean"
           },
@@ -3533,6 +3587,16 @@
             "type": "boolean",
             "description": "Whether the device has reported the start of this Harbor Trial. Absent for older clients."
           },
+          "additionalEvaluation": {
+            "type": "object",
+            "description": "Harbor evaluators following official verification. runStatus describes the official result. Trace-only background work is excluded.",
+            "properties": {
+              "state": { "type": "string", "enum": ["pending", "completed", "cancelled"] },
+              "resultCount": { "type": "integer", "minimum": 0, "description": "Recorded additional results, including unscored results." }
+            },
+            "required": ["state", "resultCount"],
+            "additionalProperties": false
+          },
           "scoringStartedAt": {
             "type": "integer",
             "description": "Device verifier start in Unix milliseconds, bounded by Trial start (or acknowledgement) and the server receipt time. Optional for older devices and Trials without a verifier start report."
@@ -3560,6 +3624,7 @@
           "canRerun": {
             "type": "boolean"
           },
+          "skillGroup": { "type": "string", "enum": ["control", "skill"] },
           "canDelete": {
             "type": "boolean"
           },
@@ -3912,6 +3977,7 @@
               "$ref": "#/components/schemas/BenchmarkCaseResult"
             }
           },
+          "agentSkill": { "$ref": "#/components/schemas/BenchmarkSkillSummary" },
           "reliability": {
             "nullable": true,
             "allOf": [{ "$ref": "#/components/schemas/ReliabilitySummary" }]

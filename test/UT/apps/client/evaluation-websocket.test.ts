@@ -10,10 +10,11 @@ import { createDeviceCommandWebSocket, deviceCommandSocketUrl } from '../../../.
 import type { DeviceEvaluationCommand } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 
 const input = {
+  executionMode: 'harbor' as const,
   runId: 'run-1', caseId: 'case-1', traceId: '1'.repeat(32), spanId: '2'.repeat(16), prompt: 'An evaluation prompt.', timeoutMs: 1000,
 };
 const command: DeviceEvaluationCommand = {
-  type: 'evaluation.execute', version: '1', messageId: 'message-1', attempt: 1, correlationId: input.runId,
+  type: 'evaluation.execute', version: '5', messageId: 'message-1', attempt: 1, correlationId: input.runId,
   payload: { projectId: 'project', id: 'payload-1', revision: 'revision', sizeBytes: Buffer.byteLength(JSON.stringify(input)),
     digest: 'sha256:' + createHash('sha256').update(JSON.stringify(input)).digest('hex') }, input,
 };
@@ -44,7 +45,7 @@ async function fixture(t: TestContext, onReady: (socket: WebSocket, connection: 
           client.send(JSON.stringify({ type: 'RECEIPT', requestId: frame.requestId, state: 'processed' }));
           return;
         }
-        assert.deepEqual(frame, { type: 'READY', capabilities: [{ type: 'evaluation.execute', version: '1' }] });
+        assert.deepEqual(frame, { type: 'READY', capabilities: [{ type: 'evaluation.execute', version: '5' }] });
         ready++;
         onReady(client, connection);
       });
@@ -67,7 +68,7 @@ function push(socket: WebSocket, task = command) {
 test('receives complete tasks over one authenticated WebSocket without a REST fetch', async t => {
   const remote = await fixture(t, socket => push(socket));
   const channel = createDeviceCommandWebSocket(deviceCommandSocketUrl(remote.config), remote.config.token, remote.config.projectId,
-    [{ type: 'evaluation.execute', version: '1' }]);
+    [{ type: 'evaluation.execute', version: '5' }]);
   t.after(() => channel.close());
   const first = await channel.receive(AbortSignal.timeout(2000));
   const second = await channel.receive(AbortSignal.timeout(2000));
@@ -87,7 +88,7 @@ test('re-opens a disconnected WebSocket and receives the renewed task', async t 
     else push(socket, renewed);
   });
   const channel = createDeviceCommandWebSocket(deviceCommandSocketUrl(remote.config), remote.config.token, remote.config.projectId,
-    [{ type: 'evaluation.execute', version: '1' }]);
+    [{ type: 'evaluation.execute', version: '5' }]);
   t.after(() => channel.close());
   await assert.rejects(channel.receive(AbortSignal.timeout(2000)), /DEVICE_WEBSOCKET_DISCONNECTED/);
   assert.deepEqual(await channel.receive(AbortSignal.timeout(2000)), renewed);
@@ -98,7 +99,7 @@ test('re-opens a disconnected WebSocket and receives the renewed task', async t 
 test('rejects an invalid device on upgrade without falling back to REST', async t => {
   const remote = await fixture(t, () => {}, '403 Forbidden');
   const channel = createDeviceCommandWebSocket(deviceCommandSocketUrl(remote.config), remote.config.token, remote.config.projectId,
-    [{ type: 'evaluation.execute', version: '1' }]);
+    [{ type: 'evaluation.execute', version: '5' }]);
   t.after(() => channel.close());
   await assert.rejects(channel.receive(AbortSignal.timeout(2000)), error =>
     error instanceof DeviceRequestError && error.status === 403 && error.code === 'DEVICE_SCOPE_FORBIDDEN');
@@ -109,7 +110,7 @@ test('rejects an invalid device on upgrade without falling back to REST', async 
 test('reports a proxy that serves only HTTP on the WebSocket path', async t => {
   const remote = await fixture(t, () => {}, '200 OK');
   const channel = createDeviceCommandWebSocket(deviceCommandSocketUrl(remote.config), remote.config.token, remote.config.projectId,
-    [{ type: 'evaluation.execute', version: '1' }]);
+    [{ type: 'evaluation.execute', version: '5' }]);
   t.after(() => channel.close());
   await assert.rejects(channel.receive(AbortSignal.timeout(2000)), error =>
     error instanceof DeviceRequestError && error.status === 200 && error.code === 'DEVICE_WEBSOCKET_UPGRADE_REQUIRED');
@@ -121,7 +122,7 @@ test('aborting an idle receiver closes the connection without fetching work', as
   const pending = new AbortController();
   const remote = await fixture(t, () => pending.abort());
   const channel = createDeviceCommandWebSocket(deviceCommandSocketUrl(remote.config), remote.config.token, remote.config.projectId,
-    [{ type: 'evaluation.execute', version: '1' }]);
+    [{ type: 'evaluation.execute', version: '5' }]);
   t.after(() => channel.close());
   await assert.rejects(channel.receive(pending.signal), { name: 'AbortError' });
   assert.equal(remote.countReady(), 1);

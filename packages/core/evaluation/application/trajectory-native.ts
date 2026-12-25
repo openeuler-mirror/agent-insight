@@ -1,4 +1,6 @@
-import type { CustomExperimentEvaluators, EvaluatorTraceStep, PinnedTrajectoryEvaluator } from '../interfaces/internal/trajectory-custom-evaluators';
+import type { GradingSandbox } from '../interfaces/internal/grading-sandbox';
+import type { EvaluatorInput, EvaluatorResult, EvaluationValue } from '../interfaces/evaluation-service';
+import type { PinnedTrajectoryEvaluator } from '../interfaces/internal/trajectory-custom-evaluators';
 import { selectExperimentCasePage } from './experiment-case-page';
 import { createHash, randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
@@ -177,13 +179,13 @@ export function createNativeTrajectory(options: {
   datasets: Pick<DatasetService, 'get'> & Partial<Pick<DatasetService, 'list'>>;
   judge: TrajectoryJudge;
   evaluators: EvaluatorRegistry;
+  gradingSandbox?: GradingSandbox;
   freeze: ObservationService['freeze'];
   freezeSkills?: (context: WorkspaceContext, spans: readonly ObservationSpan[], withActions: boolean) =>
     Promise<NonNullable<TrajectoryEntry['frozenSkills']>>;
   readFrozenSpans: (context: WorkspaceContext, artifact: NonNullable<TrajectoryEntry['artifact']>, traceId: string) => Promise<readonly ObservationSpan[]>;
   customEvaluator?: ResolveTrajectoryEvaluator;
   customEvaluatorSkillTool?: Parameters<typeof judgeCustomTrajectory>[4];
-  recordEvaluatorTrace?: CustomExperimentEvaluators['recordTrace'];
   reporter?: ErrorReporter;
   leaseMs?: number;
 }) {
@@ -308,6 +310,7 @@ export function createNativeTrajectory(options: {
       return options.customEvaluator(context, id);
     }));
     const rows = await targets(context, runId, draft.input, evaluators, customEvaluators);
+    if (rows.length) await options.gradingSandbox?.prepare?.();
     return records.submit(context, kind, {
       runId, taskTitle: draft.taskTitle, taskDescription: draft.taskDescription,
       skillName: draft.skillName, skillVersion: draft.skillVersion,
@@ -530,6 +533,12 @@ export function createNativeTrajectory(options: {
       const verifyLegacyPair = claim.definition.customEvaluators?.length && evidence.datasetInput !== undefined &&
         evidence.caseInputFromTrace === undefined && evidence.caseInput === evidence.datasetInput;
       let output = evidence.output;
+      let prepared: EvaluatorResult[] | undefined;
+      const grade = async (input: EvaluatorInput, spans: readonly ObservationSpan[]) => options.gradingSandbox?.grade(ctx, [
+        ...builtin.map(key => ({ ref: { key, version: '1.0.0' }, input })),
+        ...selected.map(custom => ({ ref: { key: custom.id, version: custom.version }, custom, input: { caseId: claim.row.id },
+          recorded: { ...evidence, caseInput: observedInput, output } })),
+      ], { read: async () => ({ items: spans as unknown as EvaluationValue[] }) });
       const needsOutput = selected.some(item => item.skills?.length || usesVariable(item, 'output'));
       if (builtin.length || ((verifyLegacyPair || needsOutput) && claim.artifact)) {
         const traceId = claim.row.traceId!;
@@ -549,10 +558,11 @@ export function createNativeTrajectory(options: {
             if (!await records.pinSkills(ctx, claim, frozenSkills)) return true;
           }
           try {
-            const refreshed = await evaluateNativeTrajectory(ctx, builtin, { caseId: claim.row.id, allowMissingReference: true, taskInput: evidence.caseInput,
+            const input = { caseId: claim.row.id, allowMissingReference: true, taskInput: evidence.caseInput,
               output: evidence.output, reference: evidence.expectedOutput, referenceTrajectory: evidence.referenceTrajectory,
-              frozenSkills, referencePoints: claim.referencePoints, evaluationFocus: evidence.evaluationFocus, trajectory: { artifact, traceId } },
-              spans, options.evaluators, claim.kind === 'experiment');
+              frozenSkills, referencePoints: claim.referencePoints, evaluationFocus: evidence.evaluationFocus, trajectory: { artifact, traceId } };
+            prepared = await grade(input, spans);
+            const refreshed = await evaluateNativeTrajectory(ctx, builtin, input, spans, options.evaluators, claim.kind === 'experiment', prepared);
             graded = { ...graded, ...refreshed, ...(graded.rawAnalysis && refreshed.rawAnalysis && {
               rawAnalysis: { ...graded.rawAnalysis, ...refreshed.rawAnalysis,
                 evaluators: { ...Object(graded.rawAnalysis.evaluators), ...Object(refreshed.rawAnalysis.evaluators) } },
@@ -566,17 +576,25 @@ export function createNativeTrajectory(options: {
       } else if (verifyLegacyPair) {
         observedInput = '';
       }
+      if (!builtin.length && selected.length) prepared = await grade({ caseId: claim.row.id }, []);
       const { invalidPart, ...result } = graded;
       const customEvaluations = [...retained];
       let lastFailure: unknown;
       for (const evaluator of selected) {
-        const steps: EvaluatorTraceStep[] = [];
         let assessment: TrajectoryCustomEvaluation;
         let model = evaluator.model;
         try {
-          assessment = await judgeCustomTrajectory(ctx, evaluator, { ...evidence, caseInput: observedInput, output },
-            (scope, prompt, config, system) => judge(scope, prompt, config, system, resolved => { model = resolved; }),
-            options.customEvaluatorSkillTool, 'recorded', steps);
+          if (options.gradingSandbox) {
+            const row = prepared?.find(entry => entry.evaluator.key === evaluator.id && entry.evaluator.version === evaluator.version);
+            const detail = row?.rawAnalysis as { assessment: TrajectoryCustomEvaluation } | undefined;
+            if (!detail || detail.assessment.evaluatorId !== evaluator.id) throw new Error('Invalid trajectory verifier result');
+            if (typeof row?.evidence?.judgeModel === 'string') model = row.evidence.judgeModel;
+            assessment = { ...detail.assessment, model, evaluationTraceId: row?.evaluationTraceId,
+              durationMs: typeof row?.evidence?.durationMs === 'number' ? row.evidence.durationMs : undefined };
+          } else {
+            assessment = await judgeCustomTrajectory(ctx, evaluator, { ...evidence, caseInput: observedInput, output },
+              judge, options.customEvaluatorSkillTool, 'recorded');
+          }
         } catch (error) {
           if (signal.aborted) throw error;
           lastFailure = error;
@@ -584,12 +602,6 @@ export function createNativeTrajectory(options: {
           assessment = { evaluatorId: evaluator.id, evaluatorName: evaluator.name, evaluatorVersion: evaluator.version,
             score: null, reason: details.userMessage, errorCode: details.errorCode, errorId: details.errorId, requestId: details.requestId,
             executionFailed: true };
-        }
-        if (steps.length && options.recordEvaluatorTrace) {
-          const evaluationTraceId = await options.recordEvaluatorTrace(ctx, { evaluator: { ...evaluator, model }, input: observedInput,
-            output: assessment.reason ?? '', steps });
-          assessment = { ...assessment, evaluationTraceId, model,
-            durationMs: steps.at(-1)!.endedAt - steps[0].startedAt };
         }
         customEvaluations.push(assessment);
       }

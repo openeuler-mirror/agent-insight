@@ -4,11 +4,11 @@ import type { ArtifactRef } from '../common/shared-interfaces/artifact-ref';
 import type { Ack, Envelope, HandlerResult } from '../device-protocol';
 
 export type Delivery =
-  | { readonly messageId: string; readonly state: 'queued' | 'received' }
+  | { readonly messageId: string; readonly state: 'queued' | 'received'; readonly resultSaved?: true }
   | { readonly messageId: string; readonly state: 'processed'; readonly result?: ArtifactRef }
   | { readonly messageId: string; readonly state: 'failed'; readonly error: ApiError };
 
-export type DeviceCommandAck = Ack & { readonly attempt?: number };
+export type DeviceCommandAck = Ack & { readonly attempt?: number; readonly resultSaved?: true };
 export type DeviceCommandResult = HandlerResult & { readonly attempt?: number };
 export type DeliveredCommand = Envelope & { readonly attempt: number };
 export type DeviceCommandKind = Pick<Envelope, 'type' | 'version'>;

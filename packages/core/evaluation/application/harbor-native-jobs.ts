@@ -34,6 +34,18 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
     if (record.experiment.plan.adapterKey !== 'harbor') return rows;
     if (!harbor) throw benchmarkError('HARBOR_UNAVAILABLE', 'unavailable', 'Configure the Harbor Benchmark runtime.');
     const plan = record.experiment.plan;
+    const ref = plan.agentSkill;
+    const binding = record.pinnedAgentSkill;
+    const matches = ref && binding && ('groups' in binding
+      ? ref.groups && (['control', 'skill'] as const).every(group => {
+          const snapshot = binding.groups[group];
+          return snapshot === null ? ref.groups![group] === null :
+            snapshot.name === ref.name && snapshot.version === ref.groups![group];
+        })
+      : !ref.groups && binding.name === ref.name && binding.version === ref.version);
+    if ((ref || binding) && (!matches || rows.some(row => !row.result.skillGroup))) {
+      throw benchmarkError('BENCHMARK_AGENT_SKILL_INVALID', 'invalid-content', 'Missing frozen Benchmark Skill.');
+    }
     const sources = new Map(record.manifest.cases.map(item => [item.id, item.evaluationPayload]));
     const agent = harborAdapterAgent(plan.platform, plan.agent);
     const cases = rows.map(row => {
@@ -44,11 +56,13 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
         runId: row.result.execution.runId,
         agent,
         model: plan.model,
+        ...(row.result.skillGroup && { skillGroup: row.result.skillGroup }),
         ...(row.reliability && { reliability: row.reliability }),
       };
     });
     const runIds = cases.map(item => item.runId);
     const { artifact, timeoutSeconds, taskMaxExtractedBytes: extractionLimit } = await harbor.bundle(context, cases, {
+      ...(record.pinnedAgentSkill && { agentSkill: record.pinnedAgentSkill }),
       concurrency: plan.concurrency, timeoutSeconds: plan.timeoutSeconds, taskMaxExtractedBytes,
     });
     for (const row of rows) row.harborAnchorId = runIds[0];
@@ -248,6 +262,7 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
     }
     if (row.additionalEvaluation?.state === 'pending') {
       row.additionalEvaluation.state = 'cancelled';
+      row.additionalEvaluation.finishedAt = at;
       row.additionalEvaluation.ticket = undefined;
     }
   }
@@ -259,6 +274,9 @@ export function createHarborJobs(records: NativeBenchmarkRecords, artifacts: Art
       const result = await records.changeExperiment<CaseRemoval>(context, id, (record, rows, current) => {
         const { plan } = record.experiment;
         if (plan.adapterKey !== 'harbor') throw missing();
+        if (plan.agentSkill?.compare) {
+          throw benchmarkError('HARBOR_SKILL_CASE_DELETE_UNSUPPORTED', 'conflict', 'Paired Skill runs cannot be deleted individually.');
+        }
         if (plan.reliability) {
           throw benchmarkError('HARBOR_RELIABILITY_CASE_DELETE_UNSUPPORTED', 'conflict', 'Reliability evaluation slots cannot be deleted individually.');
         }

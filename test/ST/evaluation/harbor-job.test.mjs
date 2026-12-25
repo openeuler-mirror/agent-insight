@@ -1,3 +1,4 @@
+import { evaluatorResponse, skillCall } from '../../support/evaluator-model.mjs';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -17,6 +18,7 @@ import { createExperimentListIndex } from '../../../packages/core/evaluation/ada
 import { createExperimentCatalog } from '../../../packages/core/evaluation/application/experiment-catalog.ts';
 import { createHarborImportRecords } from '../../../packages/core/evaluation/adapters/harbor-import-postgresql.ts';
 import { createHarborImportCatalog } from '../../../packages/core/evaluation/application/harbor-import-catalog.ts';
+import { sandboxRegistry } from '../../../packages/core/evaluation/application/sandbox-scoring.ts';
 import { createNativeBenchmark, parseBenchmarkManifest } from '../../../packages/core/evaluation/application/benchmark-native.ts';
 import { migrateLegacyHarborExperiment } from '../../../packages/core/evaluation/application/legacy-harbor-history.ts';
 import { createBenchmarkCaseDiagnosisReader } from '../../../packages/core/diagnosis/adapters/benchmark-case-diagnosis.ts';
@@ -67,6 +69,9 @@ test('SWE-bench Verified mirrors apply to old full snapshots when a Job selects 
   const [defaultImport] = createHarborImports(imports);
   assert.equal(defaultImport.id, 'swe-bench-verified');
   assert.equal(defaultImport.autoImport, true);
+  const offlineList = join(directory, 'offline-datasets.json');
+  await writeFile(offlineList, '[]\n');
+  assert.deepEqual(createHarborImports({ ...imports, configPath: offlineList }), []);
   assert.deepEqual(createHarborImports({ ...imports, reservedIds: [defaultImport.id] }), []);
   assert.deepEqual(createHarborImports({ ...imports, reservedIds: ['manual-dataset'] }).map(entry => entry.id), [defaultImport.id]);
   const sample = createHarborImports({ ...imports,
@@ -914,6 +919,10 @@ else process.exitCode = 1;
     if (count === 1) sourceExperimentId = experiment.id;
     dropNextCaseReceipt = count === 2;
     if (count === 2) await writeFile(holdScoring, 'hold');
+    registry.sandbox = { async prepare() { throw new Error('Grading unavailable'); } };
+    await assert.rejects(benchmark.start(context, experiment.id, 'begin'), /Grading unavailable/);
+    assert.equal((await records.getExperiment(context, experiment.id)).runId, undefined);
+    delete registry.sandbox;
     const job = await benchmark.start(context, experiment.id, 'begin');
     const readReport = async () => (await fetch(config.url + '/v1/projects/default/evaluation/benchmark/experiments/' + experiment.id)).json();
     if (count === 2) {
@@ -945,7 +954,10 @@ else process.exitCode = 1;
       const report = await readReport();
       return report.outcomes.pass === 1 && report;
     }, 'The first Trial did not score independently');
-    assert.equal(first.progress.pending, count - 1);
+    assert.equal(first.cases.filter(item => item.runStatus === 'evaluated').length, 1,
+      'the first official score is visible independently');
+    assert.equal(first.cases.find(item => item.outcome === 'pass').additionalEvaluation.state, 'pending');
+    assert.equal(first.progress.pending, count, 'a Case still awaiting additional grading is pending');
     assert.equal(first.status, 'running', 'additional scoring keeps report polling active');
     if (count === 1) {
       assert.equal(await benchmark.workAdditional(context), true);
@@ -1011,6 +1023,8 @@ else process.exitCode = 1;
       const result = await readReport();
       return result.status === 'completed' && result;
     }, 'Harbor report did not complete');
+    assert.equal(report.progress.pending, 0);
+    assert.equal(report.progress.completed, count);
     assert.equal(report.metrics.primary.key, 'reward');
     assert.equal(report.metrics.primary.value, 1 / count);
     assert.equal(report.outcomes.pass, 1);
@@ -1198,7 +1212,9 @@ else process.exitCode = 1;
     dataset: { id: asset.id, revision: asset.revision, digest: asset.digest },
     environment: { taskId: metricPrep.taskId, contextDigest: metricPrep.contextDigest },
   } }, 'metrics-only-job');
+  registry.sandbox = { async prepare() { assert.fail('Official-only Jobs must not require a grading container'); } };
   await benchmark.start(context, metricExperiment.id, 'start-metrics');
+  delete registry.sandbox;
   const metricReport = await waitFor(async () => {
     while (await benchmark.work('default')) {}
     const report = await benchmark.report(context, metricExperiment.id, {});
@@ -1297,7 +1313,27 @@ else process.exitCode = 1;
   assert.equal((await createManagedExperimentRecords(database).listPending(context, { limit: 50 })).items
     .some(item => item.experimentId === cancelExperiment.id), false);
   traces.set('legacy-history-fixture', oldTraceId);
-  await benchmark.retryHarborResult(context, historicalId, legacyExtra.id, 'retry-frozen-historical-evaluator');
+  const legacyKey = 'legacy-retry';
+  const legacyDigest = 'sha256:' + createHash('sha256').update(JSON.stringify([legacyExtra.id, legacyKey])).digest('hex');
+  await records.changeExperiment(context, historicalId, (_record, rows) => {
+    rows[0].harborEvaluationRetries = { [legacyDigest]: 'be-legacy' };
+    return { value: undefined };
+  });
+  const retryHistorical = (target = legacyExtra.id) =>
+    benchmark.retryHarborResult(context, historicalId, target, 'retry-frozen-historical-evaluator');
+  const outage = { async prepare() { throw new Error('Grading unavailable'); } };
+  registry.sandbox = outage;
+  assert.deepEqual(await benchmark.retryHarborResult(context, historicalId, legacyExtra.id, legacyKey),
+    { id: 'be-legacy', state: 'queued' });
+  await assert.rejects(retryHistorical(), /Grading unavailable/);
+  assert.equal(await benchmark.workAdditional(context), false);
+  delete registry.sandbox;
+  const [firstRetry, concurrentRetry] = await Promise.all([retryHistorical(), retryHistorical()]);
+  assert.deepEqual(concurrentRetry, firstRetry);
+  registry.sandbox = outage;
+  assert.deepEqual(await retryHistorical(), firstRetry);
+  await assert.rejects(retryHistorical('harbor-result-other'), error => error.definition.code === 'BENCHMARK_IDEMPOTENCY_CONFLICT');
+  delete registry.sandbox;
   assert.equal(await benchmark.workAdditional(context), true);
   const replayedHistory = await benchmark.overview(context, historicalId);
   assert.equal(replayedHistory.results.find(result => result.evaluator.key === customRef.key).score, 61,
@@ -1437,17 +1473,52 @@ test('Harbor reliability experiments expand slots, bundle deduplicated tasks, ve
 
   const records = createBenchmarkRecords(database);
   const clientId = 'rel-device';
+  const builtin = { key: 'fixture-answer', version: '1' };
+  const custom = { key: 'fixture-trajectory', version: 'v2' };
+  const batches = [];
+  const frozen = new Map();
+  const evaluators = sandboxRegistry({
+    list: () => [{ ...builtin, required: [] }],
+    get: ref => ref.key === builtin.key ? { ...builtin, required: [], evaluate: assert.fail } : undefined,
+  }, {
+    async grade(_ctx, items) {
+      batches.push(items);
+      return items.map(({ input, ref }) => ({
+        caseId: input.caseId, evaluator: ref, status: 'scored', minimum: 0, maximum: 100,
+        score: ref.key === builtin.key ? 50 : 80, evidence: { gradingTrialId: 'trial-' + batches.length },
+      }));
+    },
+  });
   const benchmark = createNativeBenchmark({
     records,
     artifacts,
     importedManifests: importCatalog.list,
     signingKey: 'harbor-reliability-test-signing-key-32b',
+    async readAgentSkill(_context, _name, version) { return { 'SKILL.md': version === 4 ? 'Use the pinned guide.' : 'New guide.' }; },
+    additionalEvaluation: {
+      evaluators,
+      custom: {
+        async resolve(_ctx, id, version) { return { id, version, name: 'Trajectory', systemPrompt: 'Frozen rubric' }; },
+        judge: assert.fail,
+      },
+      async freezeTrace(actor, traceId) {
+        assert.ok(!frozen.has(traceId));
+        const artifact = await artifacts.put(actor, [Buffer.from(traceId)]);
+        frozen.set(traceId, artifact);
+        return { artifact, output: 'answer-' + traceId };
+      },
+      async readTrajectory(_actor, traceId, artifact) {
+        assert.deepEqual(artifact, frozen.get(traceId));
+        return { trajectory: { traceId, artifact }, reader: { read: assert.fail } };
+      },
+    },
     harbor,
     harborPreflight: true,
     devices: {
       async listRegistered() {
         return [{
           id: clientId, name: 'Rel Device', hostname: 'host', status: 'online',
+          commands: [{ type: 'benchmark.execute', version: '1', inventory: { harborAgentSkill: true, harborSkillGroups: true } }],
           platforms: [{ id: 'opencode', models: ['fixture/model'], evaluationAgents: [{ id: 'build', label: 'build', models: [] }] }],
         }];
       },
@@ -1491,7 +1562,7 @@ test('Harbor reliability experiments expand slots, bundle deduplicated tasks, ve
     assert.equal(prep.state, 'checking');
     const cmd = await benchmark.deviceSocket.claim(context, clientId, true, true, 'harbor');
     assert.equal(cmd.input.kind, 'harbor-prepare');
-    assert.deepEqual(cmd.input.reliability, { catalogVersion: relCatalog.version });
+    assert.deepEqual(cmd.input.reliability, input.agentSkill ? undefined : { catalogVersion: relCatalog.version });
     await benchmark.deviceSocket.acknowledge(context, clientId, cmd.messageId, { attempt: cmd.attempt, receivedDigest: cmd.payload.digest });
     await benchmark.completeHarborPreparation(context, clientId, cmd.messageId, cmd.attempt, {
       kind: 'harbor-prepare', reliability: { protocol: 'harbor-reliability/v1', catalogVersion: relCatalog.version },
@@ -1567,6 +1638,34 @@ print(json.dumps({'bundleLayout': plan.get('bundleLayout'), 'cases': plan['cases
   assert.equal(bundlePlan.cases.length, 6);
   assert.ok(bundlePlan.cases.every(c => c.reliability && c.reliability.catalogVersion === relCatalog.version));
 
+  async function submitPacket(jobCmd, trialReq, packet, runFacts = {}) {
+    const bytes = Buffer.from(JSON.stringify(packet));
+    const digest = 'sha256:' + sha256(bytes);
+    const upRes = await fetch(baseUrl.replace(/\/evaluation$/, '/artifacts'), {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + jobCmd.input.callbackToken,
+        'Content-Type': 'application/json',
+        'X-Artifact-Purpose': 'benchmark.execution',
+        'X-Artifact-Resource': trialReq.runId,
+        'X-Artifact-Name': 'harbor-trial.json',
+        'X-Artifact-Sha256': digest,
+      },
+      body: bytes,
+    });
+    assert.equal(upRes.status, 201);
+    const receipt = await upRes.json();
+    await benchmark.completeHarborCase(context, clientId, jobCmd.messageId, jobCmd.attempt, {
+      kind: 'harbor-case',
+      runId: trialReq.runId,
+      completion: {
+        kind: 'execution', status: 'succeeded',
+        artifacts: [{ artifactId: receipt.artifactId, name: 'harbor-trial.json', sha256: receipt.sha256 }],
+        runFacts, cleanup: {},
+      },
+    });
+  }
+
   for (const trialReq of bundlePlan.cases) {
     const cond = trialReq.reliability.condition;
     const reward = cond === 'tool-timeout' && trialReq.taskId === 'task-b' ? 0 : 1;
@@ -1628,31 +1727,7 @@ print(json.dumps({'bundleLayout': plan.get('bundleLayout'), 'cases': plan['cases
         'opencode-server.log': Buffer.from('server started\n').toString('base64'),
       },
     };
-    const bytes = Buffer.from(JSON.stringify(packet));
-    const digest = 'sha256:' + sha256(bytes);
-    const upRes = await fetch(baseUrl.replace(/\/evaluation$/, '/artifacts'), {
-      method: 'POST',
-      headers: {
-        Authorization: 'Bearer ' + jobCmd.input.callbackToken,
-        'Content-Type': 'application/json',
-        'X-Artifact-Purpose': 'benchmark.execution',
-        'X-Artifact-Resource': trialReq.runId,
-        'X-Artifact-Name': 'harbor-trial.json',
-        'X-Artifact-Sha256': digest,
-      },
-      body: bytes,
-    });
-    assert.equal(upRes.status, 201);
-    const receipt = await upRes.json();
-    await benchmark.completeHarborCase(context, clientId, jobCmd.messageId, jobCmd.attempt, {
-      kind: 'harbor-case',
-      runId: trialReq.runId,
-      completion: {
-        kind: 'execution', status: 'succeeded',
-        artifacts: [{ artifactId: receipt.artifactId, name: 'harbor-trial.json', sha256: receipt.sha256 }],
-        runFacts: {}, cleanup: {},
-      },
-    });
+    await submitPacket(jobCmd, trialReq, packet);
   }
   await benchmark.completeHarborJob(context, clientId, jobCmd.messageId, jobCmd.attempt, { kind: 'harbor-job', status: 'succeeded' });
   while (await benchmark.work('default')) {}
@@ -1697,7 +1772,487 @@ print(json.dumps({'bundleLayout': plan.get('bundleLayout'), 'cases': plan['cases
   await benchmark.deviceSocket.acknowledge(context, clientId, retryCmd.messageId, { attempt: retryCmd.attempt, receivedDigest: retryCmd.payload.digest });
   await benchmark.completeHarborJob(context, clientId, retryCmd.messageId, retryCmd.attempt, { kind: 'harbor-job', status: 'succeeded' });
 
+  // Reuse the same device and Task with a Skill instead of fault injection.
+  const firstPage = async () => {
+    const response = await fetch(baseUrl + '/experiments?offset=0&limit=1');
+    assert.equal(response.status, 200);
+    const { items, total } = await response.json();
+    return { ids: items.map(item => item.id), total };
+  };
+  const beforeSkill = await firstPage();
+  assert.equal(beforeSkill.ids.length, 1);
+  const selected = { ...selection, reliability: undefined, caseIds: [noTimeout.id],
+    agentSkill: { name: 'guide', version: 4, compare: true } };
+  const environment = await completePrep({ ...selected, requestId: 'skill-prep', mode: 'generate', datasetId: dataset.id });
+  const paired = await benchmark.create(context, { name: 'Skill comparison', plan: { ...selected,
+    additionalEvaluators: [builtin, custom],
+    mode: 'benchmark', adapterKey: 'harbor', evaluatorKey: 'harbor', environment,
+    dataset: { id: dataset.id, revision: dataset.revision, digest: dataset.digest },
+  } }, 'skill-create');
+  await benchmark.start(context, paired.id, 'skill-start');
+  assert.deepEqual(await firstPage(), beforeSkill);
+  assert.deepEqual((await benchmark.listExperiments(context, undefined, selected.agentSkill)).map(item => item.id), [paired.id]);
+  const pairJob = await benchmark.deviceSocket.claim(context, clientId, true, false, 'harbor');
+  await benchmark.deviceSocket.acknowledge(context, clientId, pairJob.messageId, {
+    attempt: pairJob.attempt, receivedDigest: pairJob.payload.digest,
+  });
+  const pairBundle = await fetch(baseUrl + '/benchmark/artifacts/' + pairJob.messageId + '/content?view=harbor-job-tasks',
+    { headers: { Authorization: 'Bearer ' + pairJob.input.callbackToken } });
+  assert.equal(pairBundle.status, 200);
+  const pairPath = join(directory, 'paired.zip');
+  await writeFile(pairPath, Buffer.from(await pairBundle.arrayBuffer()));
+  const pairPlan = JSON.parse((await promisify(execFile)('python3', ['-B', '-c',
+    'import sys,zipfile;print(zipfile.ZipFile(sys.argv[1]).read("plan.json").decode())', pairPath])).stdout);
+  assert.deepEqual(pairPlan.agentSkill, { name: 'guide', version: 4, files: { 'SKILL.md': 'Use the pinned guide.' } });
+  assert.deepEqual(pairPlan.cases.map(item => item.skillGroup), ['control', 'skill']);
+  for (const item of pairPlan.cases) {
+    const loaded = item.skillGroup === 'skill';
+    await submitPacket(pairJob, item, {
+      runId: item.runId, skillEvidence: { name: 'guide', version: 4, group: item.skillGroup,
+        contentSha256: sha256('Use the pinned guide.'), loaded },
+      result: {
+        id: 'trial-' + item.runId, task_name: item.taskId, finished_at: '2026-12-01T00:01:00Z',
+        agent_execution: { finished_at: '2026-12-01T00:00:50Z' }, agent_info: { name: 'opencode-mounted', version: '2.2.0' },
+        config: { agent: { import_path: 'opencode_v2:OpenCodeMounted', model_name: item.model, kwargs: { native_agent: 'build' } } },
+        verifier_result: { rewards: { reward: Number(loaded) } },
+      },
+      evidence: { 'test-stdout.txt': Buffer.from('ok').toString('base64') },
+    }, { traceId: sha256(item.runId).slice(0, 32) });
+  }
+  await benchmark.completeHarborJob(context, clientId, pairJob.messageId, pairJob.attempt, { kind: 'harbor-job', status: 'succeeded' });
+  while (await benchmark.work('default')) {}
+  while (await benchmark.workAdditional(context)) {}
+  const pairedReport = await (await fetch(baseUrl + '/benchmark/experiments/' + paired.id)).json();
+  assert.equal(pairedReport.status, 'completed');
+  assert.equal(pairedReport.agentSkill.pairs, 1);
+  assert.deepEqual(pairedReport.agentSkill.groups, [
+    { group: 'control', scored: 1, mean: 0 }, { group: 'skill', scored: 1, mean: 100 },
+  ]);
+  assert.equal(pairedReport.agentSkill.delta, 100);
+  assert.ok(!JSON.stringify(pairedReport).includes('Use the pinned guide.'));
+
+  assert.equal(batches.length, 2, 'each group submits its own grading batch');
+  assert.equal(frozen.size, 2);
+  const { results } = await benchmark.overview(context, paired.id);
+  for (const item of pairedReport.cases) {
+    const batch = batches.find(items => items[0].input.caseId === item.caseId);
+    assert.deepEqual(batch.map(entry => entry.ref), [builtin, custom]);
+    assert.equal(batch[1].custom.systemPrompt, 'Frozen rubric');
+    assert.equal(batch[1].requiresTrace, true);
+    const traceId = sha256(item.execution.runId).slice(0, 32);
+    for (const { input } of batch) {
+      assert.equal(input.caseId, item.caseId);
+      assert.equal(input.datasetInput, noTimeout.input);
+      assert.equal(input.trajectory.traceId, traceId);
+      assert.equal(input.output, 'answer-' + traceId);
+    }
+    const extras = results.filter(row => row.caseId === item.caseId && row.evaluator.key !== 'harbor');
+    assert.deepEqual(extras.map(row => row.score), [50, 80]);
+    assert.equal(extras[0].evidence.gradingTrialId, extras[1].evidence.gradingTrialId);
+    assert.ok(extras.every(row => row.traceId === traceId));
+  }
+  const rerun = results.find(row => row.evaluator.key === custom.key);
+  await benchmark.retryHarborResult(context, paired.id, rerun.id, 'retry-skill-extra');
+  while (await benchmark.workAdditional(context)) {}
+  assert.equal(batches.length, 3);
+  assert.deepEqual(batches[2].map(entry => entry.ref), [custom]);
+  assert.equal(batches[2][0].input.caseId, rerun.caseId);
+  assert.equal(batches[2][0].input.trajectory.traceId, rerun.traceId);
+  const after = await benchmark.overview(context, paired.id);
+  assert.deepEqual(after.results.filter(row => row.id !== rerun.id), results.filter(row => row.id !== rerun.id));
+  assert.equal(after.results.find(row => row.id === rerun.id).evidence.gradingTrialId, 'trial-3');
+
+  for (const groups of [{ control: 4, skill: 5 }, { control: 4, skill: null }, { control: null, skill: 5 }]) {
+    const key = 'pair-' + groups.control + '-' + groups.skill;
+    const input = { ...selected, agentSkill: { ...selected.agentSkill, groups } };
+    const prepared = await completePrep({ ...input, requestId: key, mode: 'generate', datasetId: dataset.id });
+    const createdPair = await benchmark.create(context, { name: key, plan: {
+      ...input, mode: 'benchmark', adapterKey: 'harbor', evaluatorKey: 'harbor', environment: prepared,
+      dataset: { id: dataset.id, revision: dataset.revision, digest: dataset.digest },
+    } }, key);
+    await benchmark.start(context, createdPair.id, key);
+    const command = await benchmark.deviceSocket.claim(context, clientId, true, false, 'harbor');
+    await benchmark.deviceSocket.acknowledge(context, clientId, command.messageId, {
+      attempt: command.attempt, receivedDigest: command.payload.digest,
+    });
+    const response = await fetch(baseUrl + '/benchmark/artifacts/' + command.messageId + '/content?view=harbor-job-tasks',
+      { headers: { Authorization: 'Bearer ' + command.input.callbackToken } });
+    await writeFile(pairPath, Buffer.from(await response.arrayBuffer()));
+    const binding = JSON.parse((await promisify(execFile)('python3', ['-B', '-c',
+      'import sys,zipfile;print(zipfile.ZipFile(sys.argv[1]).read("plan.json").decode())', pairPath])).stdout);
+    for (const item of binding.cases) {
+      const group = item.skillGroup;
+      const version = groups[group];
+      const markdown = version === 4 ? 'Use the pinned guide.' : 'New guide.';
+      assert.deepEqual(binding.agentSkill.groups[group], version === null ? null :
+        { name: 'guide', version, files: { 'SKILL.md': markdown } });
+      await submitPacket(command, item, {
+        runId: item.runId, skillEvidence: version === null ? { group, loaded: false } :
+          { name: 'guide', version, group, contentSha256: sha256(markdown), loaded: true },
+        result: {
+          id: 'trial-' + item.runId, task_name: item.taskId, finished_at: '2026-12-01T00:01:00Z',
+          agent_execution: { finished_at: '2026-12-01T00:00:50Z' }, agent_info: { name: 'opencode-mounted', version: '2.2.0' },
+          config: { agent: { import_path: 'opencode_v2:OpenCodeMounted', model_name: item.model, kwargs: { native_agent: 'build' } } },
+          verifier_result: { rewards: { reward: Number(group === 'control') } },
+        }, evidence: { 'test-stdout.txt': Buffer.from('ok').toString('base64') },
+      });
+    }
+    await benchmark.completeHarborJob(context, clientId, command.messageId, command.attempt, { kind: 'harbor-job', status: 'succeeded' });
+    while (await benchmark.work('default')) {}
+    const scored = await benchmark.report(context, createdPair.id, {});
+    assert.equal(scored.agentSkill.delta, -100);
+    assert.deepEqual(scored.agentSkill.groups.map(row => row.snapshot?.version ?? null), [groups.control, groups.skill]);
+  }
   const copyEnv = await completePrep({ requestId: 'rel-prep-copy', sourceExperimentId: created.id });
   const copied = await benchmark.copy(context, created.id, copyEnv, 'rel-copy-k');
   assert.equal((await benchmark.report(context, copied.id, {})).progress.total, 6);
+});
+
+test('native Harbor Trial uses OpenCode and its collector with isolated Skill versions and a control group',
+  { timeout: 120_000, skip: !process.env.INSIGHT_TEST_OPENCODE_V2 }, async t => {
+    const { nativeHarborPython } = await import('../../../apps/client/src/capabilities/execution/harbor-runtime.ts');
+    const { createNativeOpenCodeEvaluationRuntime } = await import('../../../apps/client/src/capabilities/execution/native-opencode-evaluation.ts');
+    const root = await mkdtemp(join(tmpdir(), 'Harbor 本机-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const python = await nativeHarborPython(root, AbortSignal.timeout(5000));
+    const collector = join(root, 'config/opencode/plugins/opencode-collector.js');
+    await mkdir(join(root, 'config/opencode/plugins'), { recursive: true });
+    await promisify(execFile)('node_modules/esbuild/bin/esbuild', ['extensions/observation/agent-runtimes/opencode/collector-v2.ts',
+      '--bundle', '--platform=node', '--target=node20', '--format=esm', '--outfile=' + collector]);
+    const answer = '登录失败原因是密码错误。';
+    const prompt = '登录日志记录了密码错误，请解释登录失败的原因。';
+    const requests = [];
+    let loadSkill = false;
+    let interruptAfterSkill = false;
+    const server = createServer(async (request, response) => {
+      let body = '';
+      for await (const chunk of request) body += chunk;
+      requests.push(JSON.parse(body));
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      const call = loadSkill && !requests.at(-1).messages.some(message => message.role === 'tool');
+      if (interruptAfterSkill && !call && requests.at(-1).tools) {
+        interruptAfterSkill = false;
+        // OpenCode v2 retries a broken stream, but can still exit 1 after a successful retry.
+        response.write('data: ' + JSON.stringify({ id: 'broken', object: 'chat.completion.chunk', model: 'scripted',
+          choices: [{ index: 0, delta: { role: 'assistant', content: 'partial response' }, finish_reason: null }] }) + '\n\n');
+        await delay(250);
+        response.destroy();
+        return;
+      }
+      const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: 'call_1', type: 'function',
+        function: { name: 'skill', arguments: JSON.stringify({ id: 'login-review' }) } }] } : { role: 'assistant', content: answer };
+      for (const choice of [{ index: 0, delta, finish_reason: null },
+        { index: 0, delta: {}, finish_reason: call ? 'tool_calls' : 'stop' }]) {
+        response.write('data: ' + JSON.stringify({ id: 'test', object: 'chat.completion.chunk', model: 'scripted',
+          choices: [choice], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }) + '\n\n');
+      }
+      response.end('data: [DONE]\n\n');
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close());
+    const configPath = join(root, 'opencode.json');
+    await writeFile(configPath, JSON.stringify({ providers: { lab: {
+      package: '@opencode/ai/providers/openai-compatible', models: { scripted: {} },
+      settings: { baseURL: 'http://127.0.0.1:' + server.address().port + '/v1', apiKey: 'fixture-only' },
+    } } }));
+    const original = process.env;
+    process.env = { HOME: root, PATH: original.PATH, TMPDIR: root, NO_PROXY: '127.0.0.1', DEVICE_OPENCODE_CONFIG: configPath,
+      AGENT_INSIGHT_HOME: join(root, 'insight'), XDG_CONFIG_HOME: join(root, 'config'),
+      XDG_DATA_HOME: join(root, 'data'), XDG_STATE_HOME: join(root, 'state'), XDG_CACHE_HOME: join(root, 'cache'),
+      OPENCODE_DISABLE_CLAUDE_CODE: 'true', OPENCODE_DISABLE_PROJECT_CONFIG: 'true', OPENCODE_DISABLE_MODELS_FETCH: 'true' };
+    t.after(() => { process.env = original; });
+    const archives = join(root, 'archive');
+    const runtime = createNativeOpenCodeEvaluationRuntime({ binary: original.INSIGHT_TEST_OPENCODE_V2, cwd: root, configPath,
+      harbor: async () => ({ python, archives, script: fileURLToPath(new URL('../../../extensions/evaluation/benchmarks/harbor/native_trial.py', import.meta.url)) }) });
+    const input = { runtime: { platform: 'opencode', agent: 'build' }, model: 'lab/scripted', prompt,
+      runId: 'run-1', caseId: 'case-1', traceId: '1'.repeat(32), spanId: '2'.repeat(16), timeoutMs: 30000 };
+    const { createEvaluationCommandHandler } = await import('../../../apps/client/src/handlers/evaluation-execution.ts');
+    const { parseDeviceEvaluationResult } = await import('../../../apps/server/src/controllers/foundation/device-protocol/device-execution.ts');
+    const result = parseDeviceEvaluationResult(await createEvaluationCommandHandler(runtime, { clientId: 'device' }, { skillSnapshot: true, multiTurn: true })
+      .execute({ type: 'evaluation.execute', version: '5', correlationId: input.runId,
+        input: { ...input, executionMode: 'harbor' }, messageId: 'm1', attempt: 1 }));
+    assert.equal(result.outcome, 'processed', result.error?.code);
+    assert.ok(requests.some(request => request.model === 'scripted' && JSON.stringify(request.messages).includes(prompt)));
+    const spans = result.trace.resourceSpans[0].scopeSpans[0].spans;
+    const span = spans.find(item => !item.parentSpanId);
+    assert.ok(spans.length > 1 && spans.every(item => item.traceId === input.traceId));
+    assert.equal(span.spanId, input.spanId);
+    assert.equal(span.attributes.find(item => item.key === 'output').value.stringValue, answer);
+    const entries = await readdir(archives);
+    assert.equal(entries.length, 1);
+    const dir = join(archives, entries[0]);
+    const receipt = JSON.parse(await readFile(join(dir, 'complete.json'), 'utf8'));
+    assert.equal(receipt.traceId, span.traceId);
+    assert.equal(receipt.answerSha256, sha256(answer));
+    assert.equal(result.sourceTrial.answerSha256, receipt.answerSha256);
+    assert.equal(result.sourceTrial.result.id, receipt.trialId);
+    assert.equal(result.sourceTrial.result.config.agent.model_name, input.model);
+    assert.ok(result.sourceTrial.manifest.some(row => row.destination === 'artifacts/tmp/answer.txt'));
+    const snapshot = { name: 'login-review', version: 3, files: {
+      'SKILL.md': '---\nname: login-review\ndescription: Review login errors\n---\nUse the pinned login instructions.',
+      'scripts/check.sh': '#!/bin/sh\nexit 0\n',
+    } };
+    const runSkill = async skill => parseDeviceEvaluationResult(await createEvaluationCommandHandler(runtime,
+      { clientId: 'device' }, { skillSnapshot: true, multiTurn: true }).execute({
+      type: 'evaluation.execute', version: '5', correlationId: input.runId, messageId: 'm2', attempt: 1,
+      input: { ...input, executionMode: 'harbor', skillExecution: { skill } },
+    }));
+    loadSkill = true;
+    interruptAfterSkill = true;
+    const withSkill = await runSkill(snapshot);
+    assert.equal(interruptAfterSkill, false);
+    assert.equal(withSkill.outcome, 'processed', withSkill.error?.code);
+    assert.equal(withSkill.sourceTrial.answerSha256, sha256(answer));
+    const recovered = withSkill.trace.resourceSpans[0].scopeSpans[0].spans;
+    assert.ok(recovered.some(row => row.status?.code === 2 && row.attributes.some(item =>
+      item.key === 'output' && item.value.stringValue === 'partial response')));
+    assert.deepEqual(withSkill.sourceTrial.result.config.agent.skills, ['skills/login-review']);
+    const tool = withSkill.trace.resourceSpans[0].scopeSpans[0].spans.find(row => row.name === 'skill');
+    assert.equal(tool.attributes.find(row => row.key === 'skill.version').value.intValue, '3');
+    assert.equal(tool.attributes.find(row => row.key === 'agent_insight.skill.content_sha256').value.stringValue,
+      sha256(snapshot.files['SKILL.md']));
+    assert.ok(requests.some(row => JSON.stringify(row.messages).includes('Use the pinned login instructions.')));
+    assert.ok(requests.some(row => JSON.stringify(row.messages).includes('/runtime/skills/login-review')));
+    requests.length = 0;
+    const next = await runSkill({ ...snapshot, version: 4, files: {
+      'SKILL.md': snapshot.files['SKILL.md'].replace('pinned login', 'updated login'),
+    } });
+    assert.equal(next.outcome, 'processed', next.error?.code);
+    const updated = next.trace.resourceSpans[0].scopeSpans[0].spans.find(row => row.name === 'skill');
+    assert.equal(updated.attributes.find(row => row.key === 'skill.version').value.intValue, '4');
+    assert.ok(JSON.stringify(requests).includes('Use the updated login instructions.'));
+    assert.ok(!JSON.stringify(requests).includes('Use the pinned login instructions.'));
+    loadSkill = false;
+    requests.length = 0;
+    const control = await runSkill(null);
+    assert.equal(control.outcome, 'processed', control.error?.code);
+    assert.deepEqual(control.sourceTrial.result.config.agent.skills, []);
+    assert.ok(!JSON.stringify(requests).includes('login-review'));
+    const missed = await runSkill(snapshot);
+    assert.equal(missed.error?.code, 'DEVICE_SKILL_NOT_VERIFIED');
+    for (const entry of await readdir(archives)) {
+      assert.ok(!(await readdir(join(archives, entry))).some(name => name === 'skills' || name.startsWith('native-')));
+    }
+    process.env = original;
+    if (original.INSIGHT_TEST_HARBOR_VERIFIER_IMAGE) {
+      await checkVerifier(python, { sourceTrial: result.sourceTrial, answer });
+      await checkVerifier(python, { sourceTrial: withSkill.sourceTrial, answer });
+    }
+    assert.equal(await readFile(join(dir, 'source/artifacts/tmp/answer.txt'), 'utf8'), answer);
+  });
+
+async function checkVerifier(python, source) {
+  const { createHarborGradingSandbox } = await import('../../../extensions/evaluation/benchmarks/harbor/grading.ts');
+  const context = { projectId: 'test', principalId: 'owner', requestId: 'test' };
+  const files = [{ path: 'scripts/check.sh', bytes: Buffer.from(
+    'set -eu\ntest -r /app/verifier.mjs\npython3 scripts/check.py\nnode scripts/check.js\necho evidence-from-guarded-script').toString('base64') },
+    { path: 'scripts/check.py', bytes: Buffer.from(`import os, socket, sys, tempfile
+from pathlib import Path
+assert sys.version_info[:2] == (3, 12)
+assert os.getuid() != 0
+assert os.statvfs("/app").f_flag & os.ST_RDONLY
+assert set(os.listdir("/app")) == {"verifier.mjs", "skill_guard.py"}
+for name in os.listdir("/app"):
+    assert os.stat("/app/" + name).st_mode & 0o777 == 0o444
+    assert not os.access("/app/" + name, os.W_OK)
+assert not Path("/var/run/docker.sock").exists()
+assert not Path("/run/insight-verifier/docker.sock").exists()
+assert not os.environ.get("DOCKER_HOST")
+with tempfile.TemporaryFile(dir=os.environ["TMPDIR"]) as f:
+    f.write(b"ok")
+try:
+    socket.socket()
+except PermissionError:
+    pass
+else:
+    raise AssertionError("Skill subprocess created a socket")
+print("python-ok")`).toString('base64') },
+    { path: 'scripts/check.js', bytes: Buffer.from('console.log("node-ok")').toString('base64') }];
+  const stored = new Map();
+  function save(value) {
+    const blob = Buffer.from(JSON.stringify(value));
+    const digest = sha256(blob);
+    stored.set(digest, blob);
+    return { ...context, digest, sizeBytes: blob.length };
+  }
+  const prompts = [];
+  const options = {
+    image: process.env.INSIGHT_TEST_HARBOR_VERIFIER_IMAGE, python, concurrency: 1,
+    artifacts: { async read(_, ref) { return [stored.get(ref.digest)]; } },
+    builtin: {}, custom: { async recordTrace(scope, record) {
+      assert.equal(scope.principalId, 'owner');
+      assert.equal(record.caseId, 'case-1');
+      if (record.evaluator.id === 'preset-text-exact-match') {
+        assert.ok(record.timing.startedAt <= record.timing.endedAt);
+        assert.ok(record.gradingTrialId);
+      } else {
+        const { parseOtlp } = await import('../../../packages/core/observation/application/trace-input.ts');
+        const spans = parseOtlp(JSON.parse(record.otlp));
+        const root = spans.find(span => !span.parentSpanId);
+        assert.equal(root.attributes['agent.framework'], 'opencode');
+        assert.equal(root.attributes['evaluation.grading_trial.id'], record.gradingTrialId);
+        const tool = spans.find(span => span.attributes['gen_ai.tool.name'] === 'platform_run_skill');
+        assert.deepEqual(JSON.parse(tool.attributes['gen_ai.tool.call.arguments']), { skill: 'fixture', path: 'scripts/check.sh' });
+        assert.match(tool.attributes['gen_ai.tool.call.result'], /evidence-from-guarded-script/);
+        const calls = spans.filter(span => span.attributes['gen_ai.operation.name'] === 'chat');
+        assert.equal(calls.length, 2);
+        assert.equal(tool.parentSpanId, calls[0].spanId);
+        assert.equal(Number(calls[1].attributes['gen_ai.usage.output_tokens']), 18);
+        assert.match(calls[1].attributes['gen_ai.input.messages'], /evidence-from-guarded-script/);
+        assert.match(calls[1].attributes['gen_ai.output.messages'], /match/);
+        return root.traceId;
+      }
+      return randomBytes(16).toString('hex');
+    }, models: {
+      async readSettings() { return { activeConfigId: 'active', configs: [{ id: 'active', model: 'fixture', protocol: 'openai-compatible' }] }; },
+      async bindModel(_, configId) { return { configId, revision: 'version-1' }; },
+      async forwardBoundRequest(_, binding, path, request, options) {
+        assert.equal(binding.revision, 'version-1');
+        assert.equal(path, 'v1/chat/completions');
+        assert.equal(request.model, 'bound');
+        assert.deepEqual(request.payload.tools.map(t => t.function.name).sort(), ['platform_read_skill', 'platform_run_skill']);
+        prompts.push(request.payload.messages.at(-1).content);
+        const value = prompts.length === 1 ? skillCall('run', 'fixture', 'scripts/check.sh')
+          : { verdict: 'pass', summary: 'match', score: 100, evidence: { md: 'verified' } };
+        options.onUsage({ inputTokens: 32, outputTokens: 18 });
+        return { kind: 'stream', chunks: [Buffer.from(evaluatorResponse(value))] };
+      },
+    } },
+  };
+  const sandbox = createHarborGradingSandbox(options);
+  const input = { caseId: 'case-1', output: source?.answer ?? 'answer', reference: source?.answer ?? 'answer' };
+  const items = [{ ref: { key: 'preset-text-exact-match', version: '1.0.0' }, input },
+    { ref: { key: 'fixture', version: 'v1' }, input, custom: { id: 'fixture', name: 'fixture', version: 'v1',
+      systemPrompt: 'Check {{output}}', skills: [{ name: 'fixture', rubric: 'run the check', bundle: save(files) }] } }];
+  const scores = await sandbox.grade(context, items, {}, source && save(source));
+  assert.equal(scores[0].score, 100);
+  assert.match(scores[0].evaluationTraceId, /^[a-f0-9]{32}$/);
+  assert.match(scores[1].evaluationTraceId, /^[a-f0-9]{32}$/);
+  assert.notEqual(scores[0].evaluationTraceId, scores[1].evaluationTraceId);
+  assert.equal(scores[0].gradingTime, undefined);
+  assert.equal(scores[0].evidence.sourceTrialId, source?.sourceTrial.result.id);
+  assert.ok(scores[0].evidence.gradingTrialId);
+  assert.equal(scores[1].evidence.gradingTrialId, scores[0].evidence.gradingTrialId);
+  assert.match(prompts[1] ?? '', /python-ok[\s\S]*node-ok[\s\S]*evidence-from-guarded-script/);
+  assert.equal(scores[1].score, 100);
+  if (!source) {
+    // Cancel a running verifier and one queued Case without consuming the only slot.
+    const running = new AbortController();
+    const queued = new AbortController();
+    const started = Promise.withResolvers();
+    options.custom.models.forwardBoundRequest = async scope => {
+      started.resolve();
+      await delay(10000, undefined, { signal: scope.signal });
+      throw new Error('The gateway did not cancel');
+    };
+    const active = sandbox.grade({ ...context, signal: running.signal }, items.slice(1), {});
+    await Promise.race([started.promise, active.then(() => assert.fail('The verifier did not request a model'))]);
+    const pending = sandbox.grade({ ...context, signal: queued.signal }, items.slice(0, 1), {});
+    queued.abort();
+    await assert.rejects(pending, { name: 'AbortError' });
+    running.abort();
+    await assert.rejects(active, { name: 'AbortError' });
+  }
+  const retry = await sandbox.grade(context, items.slice(0, 1), {}, source && save(source));
+  assert.notEqual(retry[0].evidence.gradingTrialId, scores[0].evidence.gradingTrialId);
+  assert.notEqual(retry[0].evaluationTraceId, scores[0].evaluationTraceId);
+  await assert.rejects(createHarborGradingSandbox({ ...options, image: 'insight-missing:image' })
+    .grade(context, items.slice(0, 1), {}));
+}
+
+test('independent Harbor verifier grades frozen evidence and constrains Skill scripts',
+  // Includes a cold sandbox check, multiple Trials, cancellation and volume cleanup.
+  { timeout: 180000, skip: !process.env.INSIGHT_TEST_HARBOR_VERIFIER_IMAGE }, async () => {
+    const { nativeHarborPython } = await import('../../../apps/client/src/capabilities/execution/harbor-runtime.ts');
+    await checkVerifier(await nativeHarborPython(tmpdir(), AbortSignal.timeout(5000)));
+
+    const { withVerifierCode } = await import('../../../extensions/evaluation/benchmarks/harbor/verifier-code.ts');
+    const execute = promisify(execFile);
+    let stage, volume;
+    await assert.rejects(withVerifierCode(process.env.INSIGHT_TEST_HARBOR_VERIFIER_IMAGE, undefined, async name => {
+      stage = name;
+      const [carrier] = JSON.parse((await execute('docker', ['container', 'inspect', name])).stdout);
+      assert.equal(carrier.State.Status, 'created');
+      assert.deepEqual(carrier.Mounts.map(m => [m.Type, m.Destination]), [['volume', '/app']]);
+      volume = carrier.Mounts[0].Name;
+      throw new Error('Simulated Trial failure');
+    }), /Simulated Trial failure/);
+    await assert.rejects(execute('docker', ['container', 'inspect', stage]), /no such (container|object)/i);
+    await assert.rejects(execute('docker', ['volume', 'inspect', volume]), /no such volume/i);
+  });
+
+test('verifier warmup and environment checks share downloads, retry failures and validate the local image ID', async t => {
+  const { createVerifierRuntime, resolveVerifierImage } = await import('../../../extensions/evaluation/benchmarks/harbor/verifier-runtime.ts');
+  const manifest = new URL('../../../extensions/evaluation/benchmarks/harbor/verifier-runtime.json', import.meta.url);
+  const version = Object.keys(JSON.parse(await readFile(manifest, 'utf8'))).at(-1);
+  const { repository: defaultRepo } = JSON.parse(await readFile(new URL('./verifier-image.json', manifest), 'utf8'));
+  assert.match(defaultRepo, /^[a-z0-9.-]+(?::[0-9]+)?(?:\/[a-z0-9._-]+)+$/);
+  const repo = 'registry.example.test:5000/team/grading';
+  const digest = 'sha256:' + '1'.repeat(64);
+  for (const value of [undefined, '', '  ']) {
+    assert.equal(resolveVerifierImage(value, 'x64'), `${defaultRepo}:${version}-amd64`);
+    assert.equal(resolveVerifierImage(value, 'arm64'), `${defaultRepo}:${version}-arm64`);
+  }
+  assert.equal(resolveVerifierImage(' team/agent-insight-verifier ', 'x64'), `team/agent-insight-verifier:${version}-amd64`);
+  assert.equal(resolveVerifierImage(repo, 'arm64'), `${repo}:${version}-arm64`);
+  for (const pin of ['local-verifier', 'agent-insight-verifier:v1.0.0-ubi9-amd64', digest,
+    `${repo}:v2`, `${repo}:latest`, `${repo}@${digest}`, `${repo}:v2@${digest}`]) {
+    assert.equal(resolveVerifierImage(pin), pin);
+  }
+  const dir = await mkdtemp(join(tmpdir(), 'verifier-runtime-'));
+  const path = process.env.PATH;
+  t.after(async () => {
+    process.env.PATH = path;
+    await rm(dir, { recursive: true, force: true });
+  });
+  const image = resolveVerifierImage();
+  const expected = `${defaultRepo}:${version}-${process.arch === 'x64' ? 'amd64' : process.arch}`;
+  const local = join(dir, 'local');
+  const calls = async command => (await readFile(join(dir, 'calls'), 'utf8')).split('\n').filter(line => line.startsWith(command));
+  await writeFile(join(dir, 'docker'), `#!/bin/sh
+cd "$(dirname "$0")"
+echo "$1 $2 $3 $4" >> calls
+case "$1" in
+  image)
+    test "$4" = "${expected}" || exit 1
+    if test -f denied; then echo 'permission denied' >&2; exit 1; fi
+    if test -f local; then cat local; else echo 'No such image' >&2; exit 1; fi ;;
+  pull)
+    test "$3" = "${expected}" && test -f available || exit 1
+    echo '${digest}' > local ;;
+  create|cp|rm) ;;
+  run)
+    test -f broken && exit 1
+    echo 42
+    echo '{"results":[{"status":"scored","score":100}]}' ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+  process.env.PATH = dir + ':' + path;
+  const runtime = createVerifierRuntime(image, true);
+  const code = code => error => error.definition?.code === code;
+  await assert.rejects(createVerifierRuntime('', true).warmup(), code('VERIFIER_IMAGE_INVALID'));
+  await assert.rejects(createVerifierRuntime(image, false).prepare(), code('VERIFIER_IMAGE_MISSING'));
+  assert.equal((await calls('pull')).length, 0);
+  await assert.rejects(runtime.warmup(), code('VERIFIER_PULL_FAILED'));
+  assert.equal((await calls('pull')).length, 1);
+  await writeFile(join(dir, 'available'), '');
+  const results = await Promise.all([runtime.warmup(), ...Array.from({ length: 10 }, () => runtime.prepare())]);
+  assert.ok(results.every(id => id === digest));
+  await runtime.prepare();
+  assert.equal((await calls('pull')).length, 2);
+  assert.equal((await calls('run')).length, 1);
+  await writeFile(local, 'sha256:' + '2'.repeat(64));
+  await writeFile(join(dir, 'broken'), '');
+  await assert.rejects(runtime.prepare(), code('VERIFIER_CHECK_FAILED'));
+  await rm(join(dir, 'broken'));
+  await runtime.prepare();
+  assert.equal((await calls('run')).length, 3);
+  await writeFile(join(dir, 'denied'), '');
+  await assert.rejects(runtime.prepare(), code('VERIFIER_DOCKER_UNAVAILABLE'));
+  assert.equal((await calls('pull')).length, 2);
+  await rm(join(dir, 'denied'));
+  await rm(local);
+  assert.equal(await runtime.prepare(), digest);
+  assert.equal((await calls('pull')).length, 3);
 });

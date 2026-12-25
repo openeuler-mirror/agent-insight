@@ -68,11 +68,12 @@ export async function openDeviceSpool<StoredRecord extends { readonly command: {
     lock: () => lockEvaluationSpool(join(directory, '.lock')),
     read,
     workspace(messageId: string) { return path(messageId) + '.work'; },
-    async pending(reject?: (id: string, error: unknown) => Promise<void>): Promise<StoredRecord[]> {
+    async pending(reject?: (id: string, error: unknown) => Promise<void>, include?: (messageId: string) => boolean): Promise<StoredRecord[]> {
       const files = (await readdir(directory)).filter(name => filename.test(name)).sort();
       const records: StoredRecord[] = [];
       for (const name of files) {
         const id = name.slice(0, -5);
+        if (include && !include(id)) continue;
         try {
           const record = await read(id);
           if (record) records.push(record);

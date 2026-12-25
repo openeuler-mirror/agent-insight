@@ -8,7 +8,7 @@ import { createExperimentManagementApi } from '@/lib/api/modules/evaluation/expe
 import type { BenchmarkCaseResult } from '@/lib/api/modules/evaluation/benchmark';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 import { casePageParams, type ExperimentCasePage } from '@/lib/modules/evaluation/experiment-case-page';
-import { harborCaseCanRerun, harborCaseEvidence, harborCaseFailed, harborCaseProgressLabel, harborMetrics, isHarborTrajectoryScore } from '@/lib/modules/evaluation/harbor-report';
+import { harborSkillGroup, harborCaseCanRerun, harborCaseEvidence, harborCaseFailed, harborCaseProgressLabel, harborMetrics, isHarborTrajectoryScore } from '@/lib/modules/evaluation/harbor-report';
 import { useI18n } from '@/i18n/provider';
 import { evaluationFailureMessage, evaluationPublicText } from '@/lib/shared/evaluation-public-text';
 import { BenchmarkArtifactItem, stateNames, verdictNames } from './BenchmarkResultView';
@@ -83,8 +83,8 @@ function HarborScoreCard({ projectId, item, name, diagnosis, adjustment, onDiagn
   </div>;
 }
 
-export function HarborExperimentCaseDetail({ projectId, id, caseId, returnPage }: {
-  projectId: string; id: string; caseId: string; returnPage: ExperimentCasePage;
+export function HarborExperimentCaseDetail({ projectId, id, caseId, returnPage = { cursors: [] }, onBack }: {
+  projectId: string; id: string; caseId: string; returnPage?: ExperimentCasePage; onBack?: () => void;
 }) {
   const { t } = useI18n();
   const [revision, setRevision] = useState(0);
@@ -96,6 +96,7 @@ export function HarborExperimentCaseDetail({ projectId, id, caseId, returnPage }
   const operation = useEvaluationMutation();
   const { report, error } = useHarborReport(projectId, id, 1, 1, revision, caseId);
   const item = report?.cases.find(row => row.caseId === caseId);
+  const skillSnapshot = item?.skillGroup && harborSkillGroup(report?.agentSkill, item.skillGroup);
   const status = report?.status;
   const evaluatorKey = report?.benchmark.key === 'harbor' ? report.benchmark.evaluatorKey : undefined;
   const runId = item?.execution.runId;
@@ -155,11 +156,12 @@ export function HarborExperimentCaseDetail({ projectId, id, caseId, returnPage }
   const trajectoryPlaceholder = scoring && (descriptors || !scoring.evaluators.length)
     ? t(expectsTrajectory ? 'evaluation.harborReport.waitingForTrajectoryScores' : 'evaluation.harborReport.noTrajectoryEvaluator') : undefined;
   if (report && report.benchmark.key !== 'harbor') {
-    return <ExperimentCaseDetail projectId={projectId} id={id} caseId={caseId} returnPage={returnPage} />;
+    return <ExperimentCaseDetail projectId={projectId} id={id} caseId={caseId} returnPage={returnPage} onBack={onBack} />;
   }
   return <>
     <div className="mb-3.5 flex flex-wrap items-center gap-3">
-      <Link href={backPath} style={experimentCaseAction}>‹ {t('evaluation.experimentCaseDetail.backToExperiment')}</Link>
+      {onBack ? <button type="button" style={experimentCaseAction} onClick={onBack}>‹ {t('evaluation.experimentCaseDetail.backToSkillExperiment')}</button>
+        : <Link href={backPath} style={experimentCaseAction}>‹ {t('evaluation.experimentCaseDetail.backToExperiment')}</Link>}
       {title && <span className="max-w-[520px] truncate text-[13px] font-semibold" title={item?.instruction}>{title}</span>}
       <span className="flex-1" />
       {item && item.execution.submissionSource !== 'imported' && <button type="button" style={experimentCaseAction}
@@ -179,6 +181,13 @@ export function HarborExperimentCaseDetail({ projectId, id, caseId, returnPage }
     {!report && error === undefined && <p role="status" className="text-sm text-foreground-muted">{t('evaluation.experimentCaseDetail.loadingCase')}</p>}
     {report && !item && <p role="alert" className="text-sm text-error">{t('web.errors.evaluationDetails.experimentCaseNotFound')}</p>}
     {item && report && <>
+      {item.skillGroup && report.agentSkill && <div className="mb-3 break-all rounded-md border border-border p-3 text-sm">
+        <strong>{report.agentSkill.name}</strong>
+        {report.agentSkill.groups.length === 2 && <> · {t(item.skillGroup === 'skill' ? 'evaluation.benchmarkSkill.skill' : 'evaluation.benchmarkSkill.control')}</>}
+        {' · '}{skillSnapshot ? 'v' + skillSnapshot.version : t('skillWorkbench.workbenchExperiments.withoutSkill')}
+        {item.runStatus === 'evaluated' && <> · {t('evaluation.benchmarkSkill.verified')}</>}
+        {skillSnapshot?.contentSha256 && <div className="mt-1 font-mono text-xs text-foreground-muted">SKILL.md SHA-256 · {skillSnapshot.contentSha256}</div>}
+      </div>}
       {harborCaseFailed(item.runStatus) && <ExecutionFailureNotice
         failure={item.failure ? { code: evaluationPublicText(item.failure.code), message: item.failure.message
           ? evaluationFailureMessage(item.failure.code, item.failure.message, t) : undefined } : undefined}

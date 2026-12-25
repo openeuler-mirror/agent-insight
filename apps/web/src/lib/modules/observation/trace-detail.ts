@@ -62,6 +62,11 @@ export function spanText(...items: unknown[]): string | undefined {
 export function traceSpanName(span: ObservationSpan) {
   const fields = span.attributes;
   const kind = traceSpanKind(span);
+  if (kind === 'span' && !span.parentSpanId && fields['agent_insight.framework'] === 'jiuwen' &&
+      fields['openjiuwen.agent.mode'] === 'team') {
+    const leader = spanText(fields['agent.name'], fields['gen_ai.agent.name']);
+    if (leader) return evaluationPublicText(leader);
+  }
   if (kind === 'agent') {
     const role = fields[jiuwenSubjectKind];
     const displayName = role === 'subagent' || role === 'team_member' ? fields['openjiuwen.execution.subject.display_name'] : undefined;

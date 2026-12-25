@@ -20,7 +20,9 @@ AGENT_INSIGHT_API_URL=http://127.0.0.1:4310 npm run dev
 
 Open `http://127.0.0.1:4311/quickstart` and sign in with the configured deployment credentials. The Next server verifies the deployment token with the project identity endpoint and creates an HttpOnly, SameSite=Strict `obs_session` cookie. The cookie also uses Secure over HTTPS.
 
-The Web and API services use the fixed internal scope `default`. Users sign in and use the platform directly without setting a project ID. `AGENT_INSIGHT_API_URL` is server-only, defaults to `http://127.0.0.1:4310`, and supplies the destination of the same-origin `/v1/*` rewrite.
+The Web and API services use the fixed internal scope `default`. Users sign in and use the platform directly without setting a project ID.
+
+Set `AGENT_INSIGHT_API_URL` on the Web server at runtime. It defaults to `http://127.0.0.1:4310`. The Web proxy forwards `/install`, `/v1` and `/v1/*` to this base URL. Page and session checks use the same backend. To reuse a build with another API, restart Web with the new value. See [deployment](../../docs/en/how-to/platform/deploy.md).
 
 ## Verify
 

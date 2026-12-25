@@ -2252,7 +2252,7 @@
           },
           "traceLinksPending": {
             "type": "boolean",
-            "description": "One or more Harbor Case execution Traces are still being uploaded or linked."
+            "description": "One or more benchmark, ordinary or Skill workbench cases are waiting for an execution trace link. The experiment may already be complete."
           },
           "experiment": {
             "$ref": "#/components/schemas/Experiment"

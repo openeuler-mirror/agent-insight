@@ -3,6 +3,7 @@ import type {
   ExperimentRetryBase, ExperimentRetryOutcome, ExperimentRetryService, ExperimentRetryTarget,
 } from '../interfaces/experiment-retry-service';
 import { experimentError, isOrdinaryExperimentId, parseExperimentRetryKey } from '../validation/experiment-input';
+import { prepareGrading } from './sandbox-scoring';
 import { managedExperimentResultId } from './experiment-management';
 import type { OrdinaryCaseExecution } from '../interfaces/experiment-service';
 import { isEvaluatorExecutionFailure, trackOrdinaryCase } from './experiment-case-progress';
@@ -38,16 +39,20 @@ function select(id: string, target: ExperimentRetryTarget, { state, plan, result
   return { caseId: pinned.id, refs };
 }
 
-export function createExperimentRetries({ records, evaluators, customEvaluators, runtimes, scoreWatchCase, readTrajectory, readTrace, reporter, instanceId, leaseMs }: ExperimentRetryDependencies):
+export function createExperimentRetries({ records, evaluators, customEvaluators, runtimes, scoreWatchCase, readTrajectory, readTrace, resolveSourceTrace, reporter, instanceId, leaseMs }: ExperimentRetryDependencies):
   ExperimentRetryService & { workOnce(context: WorkspaceContext): Promise<boolean> } {
   const runtimeByKey = new Map(runtimes.map(runtime => [runtime.key + '@' + runtime.version, runtime]));
   return {
-    retry(context, id, target, key) {
+    async retry(context, id, target, key) {
       if (!isOrdinaryExperimentId(id)) throw experimentError('EXPERIMENT_NOT_FOUND', 'not-found', '未找到该实验。');
       if (!target.id.trim() || target.id.length > 256 || /[\x00-\x1f\x7f]/.test(target.id)) {
         throw experimentError('EXPERIMENT_RETRY_TARGET_INVALID', 'invalid-input', '重试目标编号无效。');
       }
-      return records.enqueue(context, id, target, parseExperimentRetryKey(key), base => {
+      const operation = parseExperimentRetryKey(key);
+      const saved = await records.findReceipt(context, id, target, operation);
+      if (saved) return saved;
+      await prepareGrading(evaluators);
+      return records.enqueue(context, id, target, operation, base => {
         const selected = select(id, target, base);
         if (base.plan.mode === 'score_only' && base.plan.watch) {
           if (!scoreWatchCase) throw experimentError('EXPERIMENT_WATCH_UNAVAILABLE', 'unavailable', '持续评估当前不可用。');
@@ -63,7 +68,8 @@ export function createExperimentRetries({ records, evaluators, customEvaluators,
             const rows = base.results.filter(result => result.caseId === selected.caseId);
             const hasTrace = rows.some(result => result.traceId);
             if ((savedExecutionOutput(rows) === undefined && !(hasTrace && readTrace)) ||
-                (scorers.some(scorer => scorer.required.includes('trajectory')) && !hasTrace)) {
+                (scorers.some(scorer => scorer.required.includes('trajectory')) && !hasTrace &&
+                  !(resolveSourceTrace && rows.some(row => row.sourceTrial)))) {
               throw experimentError('EXPERIMENT_RETRY_EVIDENCE_REQUIRED', 'conflict', '该结果没有已保存的原始输出或所需 Trace，请重跑整个用例。');
             }
           }
@@ -100,7 +106,10 @@ export function createExperimentRetries({ records, evaluators, customEvaluators,
         let preserveOutput: string | undefined;
         if (retry.plan.mode !== 'score_only' && retry.previousResults) {
           const rows = retry.previousResults;
-          const traceId = rows.find(row => row.traceId)?.traceId;
+          const sourceTrial = rows.find(row => row.sourceTrial)?.sourceTrial;
+          // Jiuwen can finish before its independently exported session is indexed.
+          const traceId = rows.find(row => row.traceId)?.traceId ??
+            (sourceTrial && await resolveSourceTrace?.({ ...worker, principalId: retry.ownerId }, sourceTrial));
           let output = savedExecutionOutput(rows);
           if (output === undefined && traceId && readTrace) {
             const trace = await readTrace({ ...worker, principalId: retry.ownerId }, traceId);
@@ -108,7 +117,7 @@ export function createExperimentRetries({ records, evaluators, customEvaluators,
             if (typeof recovered === 'string') output = recovered;
           }
           if (output === undefined) throw experimentError('EXPERIMENT_RETRY_EVIDENCE_REQUIRED', 'conflict', '该结果没有已保存的原始输出，请重跑整个用例。');
-          item = { ...pinned, output, traceId };
+          item = { ...pinned, output, traceId, sourceTrial };
           const holder = rows.find(row => typeof row.actualOutput === 'string');
           if (!holder || retry.refs.some(ref => ref.key === holder.evaluator.key && ref.version === holder.evaluator.version)) preserveOutput = output;
         }

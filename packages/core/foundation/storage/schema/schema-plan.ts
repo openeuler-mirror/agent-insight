@@ -28,3 +28,20 @@ export function assertSchemaHistory(applied: readonly AppliedMigration[], requir
     throw new Error('Storage schema migration history does not match the supported prefix');
   }
 }
+
+// Only the migration runner can reconcile the pre-release Harbor numbering.
+// Runtime schema checks must still reject a database missing the session migration.
+export function transactionalUpgrade(applied: readonly AppliedMigration[], plan: readonly SchemaMigration[]) {
+  const index = plan.findIndex(step => step.version === '073-account-session-deadlines.sql');
+  const oldVersions = ['073-device-result-saved.sql', '074-experiment-trace-links.sql'];
+  if (index >= 0 && applied[index]?.version === oldVersions[0] &&
+      plan[index + 1]?.version === '074-device-result-saved.sql' &&
+      plan[index + 2]?.version === '075-experiment-trace-links.sql') {
+    const previous = plan.slice(index + 1, index + 3).map((step, i) => ({ ...step, version: oldVersions[i] }));
+    assertSchemaHistory(applied, [...plan.slice(0, index), ...previous]);
+    const renames = applied.slice(index).map((entry, i) => ({ ...entry, to: plan[index + 1 + i].version }));
+    return { renames, pending: [plan[index], ...plan.slice(applied.length + 1)] };
+  }
+  assertSchemaHistory(applied, plan);
+  return { renames: [], pending: plan.slice(applied.length) };
+}

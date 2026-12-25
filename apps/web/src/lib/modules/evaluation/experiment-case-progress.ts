@@ -1,4 +1,4 @@
-import type { ExperimentCaseRow, OrdinaryCaseExecution } from '../../api/modules/evaluation/experiment-management';
+import type { ExperimentCaseFailure, ExperimentCaseRow, OrdinaryCaseExecution } from '../../api/modules/evaluation/experiment-management';
 import type { ExperimentResult } from '../../api/modules/evaluation/evaluation';
 import type { Translate } from '../../../i18n/messages';
 
@@ -6,15 +6,33 @@ type Stage = 'schedule' | OrdinaryCaseExecution['phase'];
 type StepState = 'completed' | 'running' | 'waiting' | 'pending' | 'failed' | 'cancelled' | 'skipped' | 'unreached' | 'unknown';
 
 export function evaluatorFailureMessage(t: Translate, code?: string, fallback?: string) {
-  switch (code) {
+  switch (code ?? (fallback && /^[A-Z][A-Z0-9_]+$/.test(fallback) ? fallback : undefined)) {
     case 'EXPERIMENT_EVALUATOR_TIMEOUT': return t('evaluation.ordinaryCaseProgress.failure.timeout');
     case 'MODEL_COMPLETION_TRUNCATED':
     case 'EXPERIMENT_JUDGE_OUTPUT_TRUNCATED': return t('evaluation.ordinaryCaseProgress.failure.truncated');
     case 'EXPERIMENT_JUDGE_OUTPUT_INVALID_JSON': return t('evaluation.ordinaryCaseProgress.failure.invalidJson');
     case 'EXPERIMENT_JUDGE_RESPONSE_INVALID': return t('evaluation.ordinaryCaseProgress.failure.empty');
+    case 'MODEL_COMPLETION_TIMEOUT': return t('evaluation.ordinaryCaseProgress.failure.modelTimeout');
+    case 'MODEL_COMPLETION_FAILED':
+    case 'MODEL_COMPLETION_INVALID_RESPONSE': return t('evaluation.ordinaryCaseProgress.failure.modelResponse');
+    case 'MODEL_COMPLETION_EMPTY_RESPONSE': return t('evaluation.ordinaryCaseProgress.failure.modelEmpty');
+    case 'MODEL_COMPLETION_TRANSPORT_ERROR': return t('evaluation.ordinaryCaseProgress.failure.modelTransport');
     case 'EXPERIMENT_EVALUATOR_FAILED': return t('evaluation.ordinaryCaseProgress.failure.generic');
     default: return fallback;
   }
+}
+
+export function caseExecutionFailure(row: ExperimentCaseRow | undefined, results: readonly ExperimentResult[]): ExperimentCaseFailure | undefined {
+  if (!row || row.state !== 'failed') return;
+  const failure = row.failure ?? row.progress?.failure;
+  if (failure) return failure;
+  const unscored = results.find(result => result.status === 'unscored' && Boolean(result.failureCode))
+    ?? results.find(result => result.status === 'unscored' && Boolean(result.reason));
+  if (unscored?.status !== 'unscored') return;
+  return {
+    code: unscored.failureCode ?? (/^[A-Z][A-Z0-9_]+$/.test(unscored.reason) ? unscored.reason : 'EXECUTION_FAILED'),
+    message: unscored.reason,
+  };
 }
 
 export function ordinaryCaseTimeline(row: ExperimentCaseRow, results: readonly ExperimentResult[],

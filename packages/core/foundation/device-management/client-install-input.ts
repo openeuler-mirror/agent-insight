@@ -26,11 +26,17 @@ export function installerIdentifier(segment: string) {
   return value;
 }
 
-export function parseInstallerSelection(variantInput: string, platformInput: string | undefined, frameworkInput?: string): InstallerSelection {
+export function parseInstallerSelection(
+  variantInput: string, platformInput: string | undefined, frameworkInput?: string, opencodeMajorInput?: string,
+): InstallerSelection {
   const variant = variants.find(item => item === variantInput);
   const platform = platforms.find(item => item === platformInput);
   if (!variant || !platform || (platform === 'windows' && !windowsVariants.includes(variant))) {
     invalid('INSTALLER_UNSUPPORTED', 'Installer or platform is not supported by this endpoint.');
+  }
+  const major = opencodeMajorInput?.trim();
+  if (major !== undefined && major !== '1' && major !== '2') {
+    invalid('INSTALLER_OPENCODE_MAJOR_INVALID', 'OpenCode major version must be 1 or 2.');
   }
   if (variant !== 'standard' && variant !== 'auto') return { variant, platform, frameworks: [] };
   const selected = frameworkInput === undefined ? [] : frameworkInput.split(',');
@@ -39,7 +45,8 @@ export function parseInstallerSelection(variantInput: string, platformInput: str
       (platform === 'windows' && selected.some(key => key === 'dify' || key === 'mcts-xgovernor'))) {
     invalid('INSTALLER_FRAMEWORKS_INVALID', 'Select a unique set of supported frameworks for this platform.');
   }
-  return { variant, platform, frameworks: selected };
+  const opencodeMajor = (variant === 'auto' && !selected.length) || selected.includes('opencode') ? major : undefined;
+  return { variant, platform, frameworks: selected, ...(opencodeMajor && { opencodeMajor }) };
 }
 
 export function installAssetFile(file: string | undefined) {

@@ -82,6 +82,25 @@ CORE_E2E_CASES=all node --test test/ST/e2e/core-e2e.test.mjs
 Replace `all` with comma-separated scenario IDs to run selected cases. Set `CORE_E2E_CHROME_PATH` or `CORE_E2E_OPENCODE_BINARY` to use a specific executable. The suite builds Web for production and runs each case with isolated SQLite, ClickHouse, and API instances. A local model protocol fixture supplies model responses while the browser, native tools, and Trace ingestion run normally. Set `CORE_E2E_ARTIFACTS` to keep the reports at a chosen path. A blocked case records which capability or dependency is missing and makes the suite exit nonzero.
 
 
+Local runs of cases 003, 004 and 005 use the Docker grading sandbox by default. Even with a standalone ClickHouse binary, the API needs the Docker CLI, access to an isolated Docker daemon and a verifier image for the target architecture. Set `DOCKER_HOST` to select the test daemon and `EVALUATION_HARBOR_VERIFIER_IMAGE` to override the default repository. Preload the image when using `EVALUATION_HARBOR_VERIFIER_PULL_POLICY=never`.
+
+Export `EVALUATION_HARBOR_PYTHON` with the path to a Python interpreter that has Harbor installed. If unset, the harness uses `/opt/harbor/bin/python` when present and falls back to the API default of `python3`. Replace the test image's Python path below for other environments.
+
+```sh
+export EVALUATION_HARBOR_PYTHON=/opt/harbor/bin/python
+"$EVALUATION_HARBOR_PYTHON" -I -B -c 'import harbor'
+docker info >/dev/null
+CORE_E2E_CASES=003,004,005 node --test test/ST/e2e/core-e2e.test.mjs
+```
+
+To reproduce the PR gate locally, use Node.js 24 and the same Harbor Python interpreter. Set `E2E_CLICKHOUSE_BINARY` to a standalone ClickHouse executable on hosts without Docker.
+
+```sh
+CORE_E2E_GRADING=process CORE_E2E_CASES=003,004,005 node --test test/ST/e2e/core-e2e.test.mjs
+```
+
+The test entry point permits only the pinned built-in evaluators used by these cases. Harbor runs the same verifier bundle in a Node.js subprocess. Production ignores this test setting and never switches to process mode on Docker errors.
+
 The AtomGit `PR Build UT E2E` workflow runs when a PR targeting `master` or `refactor/frontend-backend-separation` is opened, updated with a commit, or reopened. Open the run in Actions to see eight jobs.
 
 1. **Production build** pins the test commit, builds Web once and uploads `e2e-build`. Next.js embeds the API route at build time, so each isolated scenario container starts its own backend on the same port.
@@ -94,9 +113,19 @@ Every five minutes the separate `PR Result Comment` workflow runs from trusted `
 
 The workflow references a versioned Linux AMD64 image tag. The image includes Node.js, Chromium, OpenCode, and ClickHouse. CI and the platform API share the Harbor build stage. CI uses Python 3.12 at `/opt/harbor/bin/python`, uv 0.9.26 at `/opt/harbor/bin/uv`, and Harbor 0.27.0 without downloading Python dependencies at runtime. Node.js dependencies still come from the repository lockfiles.
 
+The PR workflow sets `CORE_E2E_GRADING=process` for 003–005 only. Each job runs an exact-match experiment through the API and checks the report and stored result. The gate requires process mode, a SHA-256 verifier bundle digest, a score of 100 and a valid stored Trial UUID. Public reports retain only `mode`, `bundleDigest`, `score` and `trialVerified` under `grading`. Check `errorCategory` for failures.
+
+Run the independent Docker integration test on a machine with a dedicated engine. Pull the verifier image for that architecture and export its full reference as `INSIGHT_TEST_HARBOR_VERIFIER_IMAGE`. This test covers frozen evidence, Skill script restrictions, cancellation and volume cleanup. Keep shared host Docker sockets out of PR jobs.
+
+```sh
+export DEVICE_HARBOR_PYTHON="${EVALUATION_HARBOR_PYTHON:?}"
+: "${INSIGHT_TEST_HARBOR_VERIFIER_IMAGE:?}"
+node --import tsx --test --test-name-pattern='independent Harbor verifier' test/ST/evaluation/harbor-job.test.mjs
+```
+
 From the repository root, maintainers build a new, unused SWR tag with `docker buildx build --platform linux/amd64 -f deploy/images/Dockerfile --target pr-ci --load -t "$CI_IMAGE" .`. Mount the checkout and run the Harbor workflow step with `--init --network none` so the test process has a PID greater than 1. Push the image and verify anonymous pulls before updating every `container.image` in `.atomgit/workflows/pr-e2e.yml` and `pr-result-comment.yml`. Keep the previous tag for rollback.
 
-CI uses the preinstalled browser via `CORE_E2E_CHROME_CHANNEL=chromium` and starts an isolated ClickHouse process using the `E2E_CLICKHOUSE_BINARY` value supplied by the image. Core E2E uses Docker Compose when `E2E_CLICKHOUSE_BINARY` is unset. The `e2e-result-001` through `e2e-result-005` artifacts include stage outcomes, durations, error categories and build identifiers. Raw requests, Trace payloads and credentials stay out of the reports.
+CI uses the preinstalled browser via `CORE_E2E_CHROME_CHANNEL=chromium` and starts an isolated ClickHouse process using the `E2E_CLICKHOUSE_BINARY` value supplied by the image. Core E2E uses Docker Compose when `E2E_CLICKHOUSE_BINARY` is unset. The `e2e-result-001` through `e2e-result-005` artifacts include stage outcomes, durations, error categories, build identifiers and grading results. Raw requests, Trace payloads and credentials stay out of the reports.
 
 ## Run the priority Mock workflows
 
@@ -190,7 +219,7 @@ OpenCode, JiuwenSwarm, Codex, Pi Agent, Qoder CLI, xiaoO, Hermes, QwenPaw and th
 
 The platform reconstructs sessions from indexed spans. Resume the original session after restarting and keep the collector directory in place. The platform cannot recover events that never reached it. Separate native tasks, workflow runs and collaborating sessions retain distinct Traces.
 
-After updating the JiuwenSwarm collector from the installation page, restart AgentServer. Consecutive turns of the same main Agent session appear under one Trace. USER nodes under the main Agent show the submitted prompts. Each request keeps its original span name and its model and tool calls. Diagnosis uses the user input and skips repeated user history in model requests. The summary shows the first input, latest output and active time excluding waits between turns. Repeated calls to the same model remain searchable by model. This requires Jiuwen SDK exporter hooks. Older SDKs retain their native Trace grouping.
+Once JiuwenSwarm loads the collector, consecutive turns of the same main Agent session appear under one Trace. USER nodes under the main Agent show the submitted prompts. Each request keeps its original span name and its model and tool calls. Diagnosis uses the user input and skips repeated user history in model requests. The summary shows the first input, latest output and active time excluding waits between turns. Repeated calls to the same model remain searchable by model. This requires Jiuwen SDK exporter hooks. Older SDKs retain their native Trace grouping.
 
 For JiuwenSwarm `skill_tool` calls, Trace reads `skill_name` from the arguments, accepts spaces within names, and preserves the original input and output. In team mode, the execution list uses the reported subject ID to filter by Skill. A call that uniquely identifies a member belongs to that member even if its parent span points to the leader. An ambiguous subject does not default to the leader. When the call omits the subject ID, the list checks for a unique `gen_ai.agent.id` match, then follows the parent chain to the nearest subject. The diagnosis timeline shows the load under the calling agent without counting an extra model response or ordinary tool call. Reading `SKILL.md` with a file tool remains an ordinary tool call. Independent Skills named `skill_tool` from other frameworks keep their own executions. When importing an older v2 Trace, the list and detail views use the same rules to identify Jiuwen Skills. The import does not assign the current active version to past calls.
 
@@ -253,7 +282,7 @@ CodeAgent uses a shell wrapper to enable native OTLP Logs on Linux and macOS. Af
 
 AcTrail one-click setup supports Linux and WSL with an existing `actraild` deployment and the official `otel-http` plugin. For manual configuration, set the exporter `endpoint` to the Trace URL shown on the install page. In `[[headers]]`, set `name = "Authorization"` and `value = "Bearer <personal reporting key>"`. The platform identifies AcTrail from its semantic events, retains the original capture profile name, and extracts models, token usage, tool calls, and tool results.
 
-JiuwenSwarm setup registers the observability extension in the data directory. Reinstalling also updates an existing copy under `application_plugins/agent-insight-observability`. Restart an AgentServer that uses `EXTENSION_DIRS` to load the extension and send traces through the built-in exporter. If the server sets an explicit extension allowlist, enable `agent-insight-observability` there.
+JiuwenSwarm setup registers the observability extension in the data directory. Reinstalling also updates an existing copy under `application_plugins/agent-insight-observability`. Once the updated extension is loaded, Workers with SDK exporter hooks read `capture.json` at session start. Rerun the installer to switch endpoints or keys without restarting. If the server sets an explicit extension allowlist, enable `agent-insight-observability` there.
 
 Pi Agent on Linux and macOS uses a local extension and requires Node.js 22.19 or later and Pi CLI 0.82.1 or later. Restart Pi after setup to start reporting traces per task. MCTS (xGovernor) uses the `agent-insight-mcts-run` proxy launcher. Enter the absolute MCTS repository path on the install page. Terminal setup checks the existing configuration and current directory before prompting for it.
 
@@ -558,7 +587,7 @@ After **Test & Save** succeeds, the model card and **Health Check** panel show t
 
 If the connection test succeeds but the save outcome is unconfirmed, return to Model Registry to check the latest configurations before trying again.
 
-Ordinary device experiments start a fresh OpenCode v2 session with the device’s local configuration and tool permissions. Install the OpenCode collector from the same platform version. Set `DEVICE_OPENCODE_BINARY` to the binary’s absolute path and optionally set `DEVICE_OPENCODE_WORKING_DIRECTORY` to the working directory’s absolute path. The device process’s startup directory is the default. `DEVICE_OPENCODE_CONFIG`, `DEVICE_OPENCODE_MODEL`, and `DEVICE_OPENCODE_AGENT` are optional overrides. A model selected by the experiment takes priority. OpenCode uses its local defaults for omitted settings.
+Ordinary device experiments start a fresh OpenCode v2 session with the device’s local configuration and tool permissions. Install the OpenCode collector from the same platform version. Set `DEVICE_OPENCODE_BINARY` to the binary’s absolute path and optionally set `DEVICE_OPENCODE_WORKING_DIRECTORY` to the working directory’s absolute path. The device process’s startup directory is the default. `DEVICE_OPENCODE_CONFIG`, `DEVICE_OPENCODE_MODEL`, and `DEVICE_OPENCODE_AGENT` are optional overrides. A model selected by the experiment takes priority. Fixed and generic targets use `DEVICE_OPENCODE_AGENT` or `build` by default. [Harbor v5](harbor-benchmark.md#device-execution-for-ordinary-experiments) creates a separate workspace for each invocation and returns the source Trial with the Trace.
 
 The long-running worker uses the project's Node.js `ws` dependency and its device Bearer credential to open a WebSocket at `/v1/projects/{projectId}/clients/{clientId}/commands`. The platform pushes the complete command after persisting it. The device saves the command locally and uses the same connection to acknowledge receipt and return the result. On reconnect the worker signals readiness so unacknowledged commands can be delivered after their lease expires. A reverse proxy must forward the WebSocket Upgrade headers for the command path and keep the connection open beyond the 30-second heartbeat interval. Verify a `101` response separately from HTTP reachability. Use HTTPS/WSS for non-loopback addresses.
 
@@ -567,6 +596,8 @@ Device heartbeats, capabilities, RAS configuration and events, and ordinary expe
 Before upgrading the server, update devices that still acknowledge commands, submit results or report capabilities over HTTP. The resident client sends `ACK`, `RESULT` and `device.capabilities` over WebSocket. Fault trials use `fault.execute` and receive `CANCEL` on the same connection. Standalone RAS sync retains HTTP heartbeats, configuration snapshots and load receipts. For legacy Claude hooks, the local relay converts context supplements into OTLP Logs before sending them to the platform.
 
 The device returns the captured OTLP Trace in the existing command result. The experiment report opens the root Agent, child Agents, model calls, and tools recorded during that same session. If the device process is interrupted after starting a command and has no saved result, it reports the interruption on restart to avoid running the tools again. Cancelling the experiment stops platform-side scoring. The device process ends according to its local timeout or shutdown.
+
+Custom evaluators use [OpenCode in the grading sandbox](deploy.md#run-custom-evaluator-skill-scripts) to run scripts from the pinned Skill snapshot. Model credentials stay with the API. No separate script runner is required.
 
 Built-in evaluators are versioned in `extensions/evaluation/evaluators/registry.json`. When scoring an existing Trace or running a device that produces Trace evidence, trajectory evaluators read the pinned snapshot through the evaluation interface. Server execution targets that only return text use result evaluators. Model judges use the experiment owner’s configuration or the deployment model. Turn rules, Skill triggers, and fault detection are left unscored when their required evidence is unavailable.
 

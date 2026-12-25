@@ -77,7 +77,8 @@ export function mergeExperimentAgents(devices: readonly ExperimentAgent[],
     const platform = experimentCandidateHarness(device);
     const name = experimentAgentName(platform, device.name);
     const id = experimentAgentKey(platform, name);
-    candidates.set(id, { ...device, name, platform, frameworks: platform ? [platform] : [], hasHistory: false });
+    const label = platform === 'xiaoo' && name === 'xiaoo' ? name : device.label;
+    candidates.set(id, { ...device, ...(label && { label }), name, platform, frameworks: platform ? [platform] : [], hasHistory: false });
   }
   const aliases = new Map<string, string[]>();
   for (const [id, candidate] of candidates) {
@@ -145,6 +146,7 @@ export function createEvaluationRequests(transport: typeof fetch = fetch) {
       for (const { name, platform, traceCount } of result.items) {
         if (typeof name !== 'string' || !name.trim() || name.trim().toLowerCase() === 'unknown') continue;
         const harness = experimentHarness(typeof platform === 'string' ? platform : undefined);
+        if (harness === 'evaluator') continue;
         const id = experimentAgentKey(harness, name);
         observed.set(id, { name: experimentAgentName(harness, name), platform: harness,
           ...(traceCount !== undefined && { traceCount: (observed.get(id)?.traceCount ?? 0) + traceCount }) });

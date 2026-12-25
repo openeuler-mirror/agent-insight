@@ -1163,6 +1163,7 @@
           "startedAt": { "type": "string", "format": "date-time" },
           "updatedAt": { "type": "string", "format": "date-time" },
           "traceId": { "type": "string" },
+          "traceLinkPending": { "type": "boolean", "description": "本次作答仍在后台关联 Trace，评分结果可先行展示。" },
           "actualOutput": { "type": "string", "description": "设备或 Agent 完成后已保存的作答文本。" },
           "partialResults": { "type": "array", "description": "用例仍在评分时已保存的单项评分。", "items": { "$ref": "./evaluation.openapi.json#/components/schemas/ExperimentCaseResult" } },
           "failed": { "type": "boolean" },
@@ -1250,7 +1251,7 @@
               "errorId": { "type": "string" }
             }
           },
-          "executionSpanId": { "type": "string", "pattern": "^[0-9a-f]{16}$", "description": "子 Agent 的根 Span。省略时保留整条 Trace 证据。" },
+          "executionSpanId": { "type": "string", "pattern": "^[0-9a-f]{16}$", "description": "子 Agent 的根 Span 或 Skill 工作台所选的输出 Span。省略时保留整条 Trace 证据。" },
           "traceRevision": {
             "type": "string"
           }
@@ -1318,7 +1319,7 @@
             "type": "string",
             "minLength": 1
           },
-          "executionSpanId": { "type": "string", "pattern": "^[0-9a-f]{16}$", "description": "子 Agent 的根 Span。省略时保留整条 Trace 证据。" },
+          "executionSpanId": { "type": "string", "pattern": "^[0-9a-f]{16}$", "description": "子 Agent 的根 Span 或 Skill 工作台所选的输出 Span。省略时保留整条 Trace 证据。" },
           "spanId": {
             "type": "string",
             "pattern": "^[a-f0-9]{16}$"

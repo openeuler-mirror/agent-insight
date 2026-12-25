@@ -107,3 +107,32 @@ test('evidence files use the workspace, and direct-only judging requires a model
     error.definition.code === 'EXPERIMENT_JUDGE_MODEL_UNAVAILABLE');
   assert.deepEqual(calls, ['workspace', 'agent']);
 });
+
+test('preset judge records bounded messages and usage without exposing attachments or modifying the verdict', async () => {
+  const secret = 'sk-abcdefghijklmnopqrstuvwxyz';
+  const answer = JSON.stringify({ verdict: 'pass', detail: secret });
+  const judge = createEvaluatorJudge({ resolveModel: async () => async (_scope, request) => {
+    assert.ok(request.user.includes('private file'));
+    request.onUsage?.({ model: 'sample', durationMs: 42, inputTokens: 9, outputTokens: 3, totalTokens: 12, result: 'completed' });
+    return { text: answer };
+  } });
+  let calls = 0;
+  const result = await judge(context, { system: 'Check ' + secret, user: 'Bearer private-token ' + 'a'.repeat(9000),
+    sessionTitle: 'exp-judge-statement-extraction', evidenceFiles: { 'sample.txt': 'private file' } }, call => {
+    calls++;
+    assert.equal(call.stage, 'statement-extraction');
+    assert.equal(call.usage?.totalTokens, 12);
+    assert.ok(call.user.endsWith('…') && call.user.length === 8001);
+    assert.ok(call.output?.includes('pass'));
+    assert.doesNotMatch(JSON.stringify(call), /private file|private-token|sk-abcdefghijklmnopqrstuvwxyz/);
+  });
+  assert.equal(calls, 1);
+  assert.equal(result, answer);
+  const failed = createEvaluatorJudge({ resolveModel: async () => async () => { throw new Error('upstream private error'); } });
+  await assert.rejects(failed(context, rubric, call => {
+    calls++;
+    assert.equal(call.output, undefined);
+    assert.doesNotMatch(JSON.stringify(call), /private error/);
+  }), /upstream private error/);
+  assert.equal(calls, 2);
+});

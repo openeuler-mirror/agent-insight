@@ -1,17 +1,10 @@
-import { isEnterpriseEvaluationAgent } from '../../foundation/device-protocol/evaluation-execution';
+import { isMountedHarborAgent } from '../interfaces/harbor-benchmark';
 import type { FrozenReliabilityConfig, ReliabilityCatalog, ReliabilityClass } from '../interfaces/harbor-benchmark';
 import { benchmarkError } from '../validation/benchmark-input';
 import { reliabilityClassConditions } from './harbor-reliability-slots';
 
 /** Whether the selected Harbor execution target supports reliability perturbation experiments. */
-export function supportsHarborReliability(platform: string, agent: string): boolean {
-  if (platform === 'opencode') return agent !== 'opencode' && Boolean(agent);
-  if (platform === 'xiaoo') return agent === 'xiaoo';
-  if (platform === 'openjiuwen' || platform === 'jiuwenswarm' || platform === 'jiuwen') {
-    return agent === 'jiuwenswarm' || isEnterpriseEvaluationAgent(agent);
-  }
-  return false;
-}
+export const supportsHarborReliability = isMountedHarborAgent;
 
 /** Freeze user-selected reliability classes and subtypes against the current catalog. */
 export function freezeReliabilityConfig(

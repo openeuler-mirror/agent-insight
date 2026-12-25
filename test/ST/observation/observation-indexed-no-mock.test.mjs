@@ -98,7 +98,7 @@ test('ClickHouse filters Jiuwen skill_tool calls by their owning Agent', { timeo
   const shared = { 'gen_ai.agent.id': 'shared-runtime' };
   const team = [
     span('1', undefined, 'Leader', { 'gen_ai.operation.name': 'invoke_agent', ...leader }),
-    span('2', '1', 'Member', { 'gen_ai.operation.name': 'invoke_agent', ...member, ...runtime }),
+    span('2', '1', 'Member', { 'gen_ai.operation.name': 'invoke_agent', ...member, ...runtime, 'gen_ai.agent.name': 'reporter' }),
     loader('3', '1', 'xlsx', { ...member, ...shared }),
     loader('4', '2', 'annual report', { ...leader, ...shared }),
     loader('5', '1', 'unresolved', { ...member, 'openjiuwen.execution.subject.id': 'other' }),
@@ -106,6 +106,7 @@ test('ClickHouse filters Jiuwen skill_tool calls by their owning Agent', { timeo
     span('7', '1', 'step', { kind: 'chain', ...member }),
     span('8', '7', 'nested step', { kind: 'chain' }),
     loader('9', '8', 'inherited', shared),
+    { ...span('a', '1', 'iteration', { ...leader, 'gen_ai.agent.name': 'Release Leader' }), startTimeUnixNano: '1794441600000000010' },
   ].map(item => ({ ...item, traceId: teamId }));
   // The member was declared by a step but has no indexed execution row of its own.
   const partial = [
@@ -120,6 +121,8 @@ test('ClickHouse filters Jiuwen skill_tool calls by their owning Agent', { timeo
     span('2', '1', 'subagent', { 'gen_ai.operation.name': 'invoke_agent', ...member, ...runtime,
       'openjiuwen.execution.subject.kind': 'subagent' }),
     loader('3', '1', 'xlsx', runtime),
+    span('4', '1', 'iteration', { 'openjiuwen.execution.subject.kind': 'main_agent',
+      'openjiuwen.execution.subject.id': 'leader', 'gen_ai.agent.name': 'Order Agent' }),
   ].map(item => ({ ...item, traceId: subagentId }));
   const packet = { resourceSpans: [{ scopeSpans: [{ spans: [
     span('1', undefined, 'main', { 'gen_ai.operation.name': 'invoke_agent' }), loader('2', '1', 'xlsx'),
@@ -157,7 +160,7 @@ test('ClickHouse filters Jiuwen skill_tool calls by their owning Agent', { timeo
     INSERT INTO published VALUES ${[traceId, teamId, partialId, subagentId, pendingId, loneId, countsId].map(id => "('" + id + "', 'batch')").join(',')};
     INSERT INTO observation_spans (trace_id, span_id, span_json) VALUES ${rows.join(',')};
     ${executionFactsSql(true)}
-    SELECT execution_key, skills, has(skills,'xlsx') AS workbook, has(skills,'annual report') AS annual,
+    SELECT execution_key, agent_name, agents, skills, has(skills,'xlsx') AS workbook, has(skills,'annual report') AS annual,
       toUInt32(tool_count) AS tools_count, toUInt32(tool_error_count) AS errors FROM facts ORDER BY execution_key${summarySettings} FORMAT JSONEachRow;`;
   const output = execFileSync('docker', ['run', '--rm', '--network', 'none', '-i', '--entrypoint', 'clickhouse',
     clickHouseImage, 'local', '--max_threads=1', '--param_project=fixture',
@@ -165,7 +168,13 @@ test('ClickHouse filters Jiuwen skill_tool calls by their owning Agent', { timeo
   const facts = output.trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(facts.filter(row => row.execution_key.startsWith(countsId))
     .map(row => [row.tools_count, row.errors]), [[1, 1], [2, 2]]);
-  assert.deepEqual(facts.filter(row => !row.execution_key.startsWith(countsId)).map(({ errors, ...row }) => row), [
+  const names = key => facts.find(row => row.execution_key === key);
+  assert.deepEqual(names(teamId).agents.sort(), ['Release Leader', 'reporter']);
+  assert.equal(names(teamId).agent_name, 'Release Leader');
+  assert.equal(names(teamId + ':' + '2'.repeat(16)).agent_name, 'reporter');
+  assert.equal(names(subagentId).agent_name, 'Order Agent');
+  assert.equal(names(partialId).agent_name, 'jiuwenswarm-agent');
+  assert.deepEqual(facts.filter(row => !row.execution_key.startsWith(countsId)).map(({ errors, agent_name, agents, ...row }) => row), [
     { execution_key: traceId, skills: ['xlsx'], workbook: 1, annual: 0, tools_count: 1 },
     { execution_key: traceId + ':' + '3'.repeat(16), skills: ['annual report'], workbook: 0, annual: 1, tools_count: 1 },
     { execution_key: teamId, skills: ['annual report'], workbook: 0, annual: 1, tools_count: 0 },

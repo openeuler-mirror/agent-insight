@@ -38,6 +38,8 @@ try {
     const script = fileURLToPath(new URL('./build-' + name + '.mjs', import.meta.url));
     execFileSync(process.execPath, [script, staging], { stdio: 'inherit' });
   }
+  execFileSync('python3', [fileURLToPath(new URL('./build-harbor-runtime.py', import.meta.url)), staging],
+    { stdio: 'inherit' });
   chmodSync(staging, 0o755);
   renameSync(staging, output);
 } finally {

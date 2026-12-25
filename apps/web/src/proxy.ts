@@ -1,11 +1,21 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { pageLoginRedirect } from './lib/api/modules/project-auth/session';
+import { getApiUrl } from './lib/shared/server/api-url';
 import { getDeploymentProjectId } from './lib/shared/server/deployment-project';
 
 export async function proxy(request: NextRequest) {
+  const api = getApiUrl();
+  const { pathname, search } = request.nextUrl;
+  // The API handles its own authentication, including requests without a browser session.
+  if (pathname === '/install' || pathname === '/v1' || pathname.startsWith('/v1/')) {
+    api.pathname = api.pathname.replace(/\/$/, '') + pathname;
+    api.search = search;
+    return NextResponse.rewrite(api);
+  }
+
   const token = request.cookies.get('obs_session')?.value ?? request.cookies.get('ai_account_session')?.value;
   const destination = await pageLoginRedirect(request.nextUrl, token, {
-    apiUrl: process.env.AGENT_INSIGHT_API_URL ?? 'http://127.0.0.1:4310',
+    apiUrl: api.href,
     projectId: getDeploymentProjectId(),
   });
   if (!destination) return NextResponse.next();
@@ -16,6 +26,8 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
+    '/install',
+    '/v1/:path*',
     '/accessconfig/client',
     '/accessconfig/install',
     '/agents',

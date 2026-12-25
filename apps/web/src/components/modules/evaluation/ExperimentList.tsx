@@ -10,7 +10,6 @@ import { WorkspaceTopBar } from '@/components/shared/layout/WorkspaceShell';
 import { Button } from '@/components/shared/ui/button';
 import { useI18n } from '@/i18n/provider';
 import { createEvaluationClient, type Experiment } from '@/lib/api/modules/evaluation/evaluation';
-import { createExperimentManagementApi } from '@/lib/api/modules/evaluation/experiment-management';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 import type { ExperimentAgent } from '@/lib/api/modules/evaluation/evaluation-requests';
 import { benchmarkAgentDisplayName, isEnterpriseExperimentTarget } from '@/lib/modules/evaluation/experiment-agent-choices';
@@ -19,10 +18,9 @@ import { ExperimentRenameButton } from './ExperimentRenameButton';
 import { PendingExperimentCancellations } from './PendingExperimentCancellations';
 import { useEvaluationMutation } from './useEvaluationMutation';
 import { useExperimentAgentCatalog } from './useExperimentAgentCatalog';
-import { useSameConfigExperiment } from './useSameConfigExperiment';
+import { ExperimentListActions } from './ExperimentListActions';
 
 const api = createEvaluationClient();
-const management = createExperimentManagementApi();
 
 const heading: CSSProperties = {
   textAlign: 'left', padding: '8px 12px', fontSize: 11, fontWeight: 600,
@@ -54,7 +52,6 @@ function ExperimentRow({ projectId, item, agentCatalog, onChanged }: {
   const router = useRouter();
   const { t, localeTag } = useI18n();
   const operation = useEvaluationMutation();
-  const sameConfig = useSameConfigExperiment(projectId, item.id, operation.run);
   const { plan, listSummary } = item;
   const id = encodeURIComponent(item.id);
   const path = '/experiments/' + id;
@@ -67,7 +64,6 @@ function ExperimentRow({ projectId, item, agentCatalog, onChanged }: {
     ? plan.deviceSelection.agent : plan.mode === 'execute_then_score' ? plan.executionTarget : undefined);
   const caseCount = listSummary?.caseCount ?? (plan.mode === 'benchmark' ? plan.caseIds.length : plan.mode === 'score_only' ? plan.evidence.length : undefined);
   const evaluatorCount = plan.mode === 'benchmark' ? 1 + (plan.additionalEvaluators?.length ?? 0) : plan.evaluators.length;
-  const active = ['running', 'queued'].includes(item.state);
   const overall = listSummary?.overallScore;
 
   return <tr className="cursor-pointer transition-colors hover:bg-background-secondary" onClick={() => router.push(path)}>
@@ -102,24 +98,8 @@ function ExperimentRow({ projectId, item, agentCatalog, onChanged }: {
       {new Date(item.createdAt).toLocaleString(localeTag, { hour12: false })}
     </time></td>
     <td style={{ ...cell, whiteSpace: 'nowrap' }} onClick={event => event.stopPropagation()}>
-      <div className="flex items-center gap-2">
-        <button type="button" disabled={operation.busy} title={sameConfig.title}
-          className="text-primary hover:underline disabled:opacity-50" onClick={() => sameConfig.start(plan.mode === 'benchmark')}>
-          {sameConfig.label ?? t('evaluation.experimentList.sameConfiguration')}
-        </button>
-        {operation.busy ? <span className="text-foreground-muted">{t('evaluation.experimentList.reuseConfiguration')}</span>
-          : <Link href={'/experiments/new?reuseFrom=' + id} className="text-primary hover:underline">{t('evaluation.experimentList.reuseConfiguration')}</Link>}
-        <button type="button" disabled={operation.busy} className="text-error hover:underline disabled:opacity-50" onClick={() => {
-          if (window.confirm(t(active ? 'evaluation.experimentManagement.deleteThisExperimentRunningTasksWill' : 'evaluation.experimentList.confirmDelete'))) {
-            void operation.run('delete', async signal => {
-              await management.deleteExperiment(projectId, item.id, signal);
-              if (!signal.aborted) onChanged();
-            });
-          }
-        }}>{t(active ? 'evaluation.experimentList.stopAndDelete' : 'common.delete')}</button>
-      </div>
-      {sameConfig.notice && <p role="status" className="mt-2 max-w-sm whitespace-normal text-foreground-muted">{sameConfig.notice}</p>}
-      {operation.error && <p role="alert" className="mt-2 max-w-sm whitespace-normal break-words text-error">{operation.error}</p>}
+      <ExperimentListActions projectId={projectId} id={item.id} status={item.state} benchmark={plan.mode === 'benchmark'}
+        operation={operation} onChanged={onChanged} />
     </td>
   </tr>;
 }

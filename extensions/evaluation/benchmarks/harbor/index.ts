@@ -87,6 +87,7 @@ export function createHarborBenchmark(
         const path = join(work, 'job.zip');
         const taskMaxExtractedBytes = settings.taskMaxExtractedBytes ?? defaultTaskMaxExtractedBytes;
         const result = await run(['bundle', store, path], { source: 'snapshot', cases, taskMaxExtractedBytes,
+          ...(settings.agentSkill && { agentSkill: settings.agentSkill }),
           executionConcurrency: Math.min(cases.length, settings.concurrency, 1000), agentTimeoutOverrideSeconds: settings.timeoutSeconds },
         context.signal) as HarborBundleResponse;
         const failure = result?.failure;

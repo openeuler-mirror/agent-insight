@@ -1,6 +1,16 @@
 import { spawn } from 'node:child_process';
+import { createHmac } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { probeEnvironment } from './environment-probe';
+
+// The installer provisions a matching capability for this exact platform, project and capture key.
+// Never give the Harbor process the device's OTLP key or trust a destination from the Job.
+export function enterpriseTraceToken(config: { url: string; projectId: string }, captureKey?: string) {
+  if (process.env.AGENT_INSIGHT_JIUWEN_TRACE_ROUTING !== '1') return;
+  if (!captureKey) throw new Error('DEVICE_HARBOR_ENTERPRISE_PREPARATION_FAILED');
+  const project = new URL(config.url).origin + '/v1/projects/' + config.projectId;
+  return createHmac('sha256', captureKey).update('jiuwen-trace-v1\n' + project).digest('hex');
+}
 
 export async function prepareHarborEnterprise(python: string, script: string, agent: string, signal: AbortSignal) {
   signal.throwIfAborted();

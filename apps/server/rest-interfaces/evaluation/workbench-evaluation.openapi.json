@@ -288,7 +288,7 @@
           }
         },
         "x-implementation-status": "implemented",
-        "x-native-scope": "A/B 支持按组固定 Skill 版本，对选中的评测集用例或已有 Trace 输入重新运行 Agent。原生实验保持相同的启动、停止、复制、结果和用例详情接口。"
+        "x-native-scope": "A/B 支持按组固定 Skill 版本，对选中的评测集用例或已有 Trace 输入重新运行 Agent。用例分析与 A/B 复用实验报告及用例详情接口。按用例返回 traceId，按评分结果返回可选的 evaluationTraceId。等待执行链路关联时，报告带 traceLinksPending，用例带 progress.traceLinkPending。"
       }
     },
     "/v1/projects/{projectId}/evaluation/skill-workbench/skills/{name}/trigger-datasets": {
@@ -611,6 +611,7 @@
                 "type": "integer",
                 "minimum": 0
               },
+              "datasetKind": { "type": "string", "enum": ["ideal_output", "benchmark"] },
               "eligiblePresets": {
                 "type": "array",
                 "items": {
@@ -975,7 +976,8 @@
                   },
                   "executionConcurrency": {
                     "type": "integer",
-                    "minimum": 1
+                    "minimum": 1,
+                    "maximum": 100
                   },
                   "agentOptions": {
                     "$ref": "./benchmark.openapi.json#/components/schemas/BenchmarkAgentOptions"
@@ -1056,7 +1058,8 @@
                   },
                   "executionConcurrency": {
                     "type": "integer",
-                    "minimum": 1
+                    "minimum": 1,
+                    "maximum": 100
                   },
                   "agentOptions": {
                     "$ref": "./benchmark.openapi.json#/components/schemas/BenchmarkAgentOptions"

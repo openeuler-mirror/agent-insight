@@ -14,7 +14,7 @@ import type { DeviceSocketState } from '../../foundation/device-protocol/schemas
 import { harborTraceFailure } from '../../foundation/device-protocol/benchmark-execution';
 import type { DatasetValue } from '../interfaces/dataset-service';
 import { benchmarkError } from '../validation/benchmark-input';
-import { benchmarkFingerprint, settledBenchmarkCase } from './benchmark';
+import { benchmarkFingerprint, benchmarkSkillEvidence, settledBenchmarkCase } from './benchmark';
 import type { NativeBenchmarkConfig } from '../interfaces/internal/benchmark-native';
 import { harborAdapterAgent, harborTaskSnapshot, harborTrialArtifactName, type ReliabilityEvidence } from '../interfaces/harbor-benchmark';
 import { queueHarborAdditionalEvaluation, resumeHarborTraceEvaluation } from './harbor-additional-evaluation';
@@ -423,7 +423,7 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
           completed ? null : { code: input.status === 'submission_invalid' ? 'BENCHMARK_SUBMISSION_INVALID' : 'BENCHMARK_EVALUATION_FAILED', message: summary };
         row.result.evidenceArtifacts = evidenceArtifacts;
         if (row.result.execution.traceId) resumeHarborTraceEvaluation(row, at);
-        queueHarborAdditionalEvaluation(row, plan, Date.now());
+        queueHarborAdditionalEvaluation(row, plan, at);
         return response(result);
       });
     },
@@ -518,6 +518,8 @@ export function createNativeBenchmarkCallbacks(config: NativeBenchmarkConfig): B
               const result = snapshot && artifact
                 ? await harbor.verify({ ...locator.context, signal: ownershipSignal }, {
                   ...snapshot, runId: locator.id, agent, model: plan.model,
+                  ...(plan.agentSkill && { skillGroup: row.result.skillGroup,
+                    expectedSkill: benchmarkSkillEvidence(record.pinnedAgentSkill!, row.result.skillGroup!) }),
                   ...(plan.platform === 'opencode' && plan.agent !== 'opencode' && { opencodeAgent: plan.agent.replace(/^opencode-host\./, '') }),
                   ...(row.reliability && { reliability: row.reliability }),
                 }, artifact)

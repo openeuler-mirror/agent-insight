@@ -3,7 +3,8 @@ import type { WorkspaceContext } from '../../../foundation/common/context/call-c
 import type { ArtifactRef } from '../../../foundation/common/shared-interfaces/artifact-ref';
 import type { ReadSession, WriteSession } from '../../../foundation/storage/interfaces/transactional/session';
 import type { EvaluationAsset, EvaluationValue, EvaluatorRef, EvaluatorResult } from '../evaluation-service';
-import type { CaseTraceSelection, ExperimentDeviceSelection } from '../experiment-service';
+import type { PendingTraceLink } from './experiment-trace-links';
+import type { ScoreExperimentCase, ExperimentDeviceSelection, OrdinaryCaseExecution } from '../experiment-service';
 import type { WorkbenchAsset, WorkbenchExperimentDraft, WorkbenchSession } from '../workbench-evaluation-service';
 
 export interface WorkbenchCaseTemplate {
@@ -18,10 +19,13 @@ export interface NativeWorkbenchCase extends WorkbenchCaseTemplate {
   comparisonSide?: 'a' | 'b';
   comparisonVersion?: number;
   executionAttempt?: string;
-  selection?: CaseTraceSelection;
+  selection?: ScoreExperimentCase;
   artifact?: ArtifactRef;
   output?: EvaluationValue;
   runtimeTraceId?: string;
+  progress?: OrdinaryCaseExecution;
+  traceLink?: PendingTraceLink;
+  sourceTrial?: ArtifactRef;
   state: 'pending' | 'completed' | 'failed' | 'cancelled';
   retryEvaluator?: EvaluatorRef;
   results: readonly EvaluatorResult[];
@@ -32,13 +36,14 @@ export interface NativeWorkbenchExperiment {
   asset: WorkbenchAsset;
   name: string;
   draft: WorkbenchExperimentDraft;
-  dataset: EvaluationAsset;
+  dataset?: EvaluationAsset;
   templates: readonly WorkbenchCaseTemplate[];
   evaluators: readonly EvaluatorRef[];
   customEvaluatorSnapshots?: readonly PinnedTrajectoryEvaluator[];
   cases: readonly NativeWorkbenchCase[];
   createdAt: string;
   runId?: string;
+  runningCaseIds?: readonly string[];
   cancelled?: boolean;
   deleted?: boolean;
   watch?: { since: string; cursor: string; dueAt: string };
@@ -73,6 +78,7 @@ export interface WorkbenchRecords {
     update: (experiment: NativeWorkbenchExperiment) => { experiment: NativeWorkbenchExperiment; result: R }): Promise<R>;
   claim(context: WorkspaceContext, token: string): Promise<WorkbenchClaim | undefined>;
   renew(context: WorkspaceContext, claim: WorkbenchClaim): Promise<boolean>;
+  checkpoint(context: WorkspaceContext, claim: WorkbenchClaim, update: (experiment: NativeWorkbenchExperiment) => NativeWorkbenchExperiment): Promise<boolean>;
   finish(context: WorkspaceContext, claim: WorkbenchClaim, update: (experiment: NativeWorkbenchExperiment) => NativeWorkbenchExperiment): Promise<void>;
 }
 

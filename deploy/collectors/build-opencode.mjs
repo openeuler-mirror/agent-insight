@@ -10,6 +10,7 @@ if (!output) throw new Error('Pass the collector asset output directory.');
 const executable = join(root, 'node_modules/esbuild/bin/esbuild');
 const plugin = join(root, 'apps/client/src/bootstrap/opencode-plugin.ts');
 for (const [entry, filename, major] of [
+  [join(root, 'apps/client/src/install/opencode-upgrade.cjs'), 'opencode-upgrade.cjs', 0],
   [plugin, 'opencode-collector.js', 2],
   [plugin, 'opencode-v1-collector.js', 1],
   [join(source, 'run-uploader.ts'), 'opencode-uploader.cjs', 0],
@@ -19,7 +20,6 @@ for (const [entry, filename, major] of [
     '--format=' + format, '--outfile=' + join(output, filename)], { stdio: 'inherit' });
 }
 
-writeFileSync(join(output, 'opencode-upgrade.cjs'), readFileSync(join(root, 'apps/client/src/install/opencode-upgrade.cjs')));
 const manifestPath = join(output, 'manifest.json');
 let manifest;
 try {

@@ -1,3 +1,4 @@
+import { harborHarness } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { dirname } from 'node:path';
 import { harborReliabilityProtocol, type HarborPreparationInput, type HarborPreparationResult } from '../../../../../packages/core/foundation/device-protocol/benchmark-execution';
 import { isEnterpriseEvaluationAgent } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
@@ -42,24 +43,22 @@ export function createHarborPreparation({
       let adapter: string;
       let validate: () => Promise<unknown>;
       if (platform === 'opencode') {
-        const mounted = agent !== 'opencode';
-        if (reliability && !mounted) return { kind: 'harbor-prepare', issue: 'DEVICE_HARBOR_RELIABILITY_AGENT_UNSUPPORTED' };
+        if (agent === 'opencode') return { kind: 'harbor-prepare', issue: reliability
+          ? 'DEVICE_HARBOR_RELIABILITY_AGENT_UNSUPPORTED' : 'DEVICE_HARBOR_OPENCODE_AGENT_UNAVAILABLE' };
         kind = 'opencode';
-        adapter = reliability
-          ? 'reliability.agents:ReliableOpenCodeMounted'
-          : (mounted ? 'opencode_v2:OpenCodeMounted' : 'opencode_v2:OpenCodeV2');
+        adapter = reliability ? 'reliability.agents:ReliableOpenCodeMounted' : harborHarness.opencode;
         validate = () => checkOpenCode(openCode, openCodeModel, agent, model, signal);
       } else if (platform === 'xiaoo' && agent === 'xiaoo') {
         kind = agent;
-        adapter = reliability ? 'reliability.agents:ReliableXiaoOMounted' : 'xiaoo_agent:XiaoO';
+        adapter = reliability ? 'reliability.agents:ReliableXiaoOMounted' : harborHarness.xiaoo;
         validate = () => checkXiaoO(script, model, signal);
       } else if (platform === 'openjiuwen' && agent === 'jiuwenswarm') {
         kind = agent;
-        adapter = reliability ? 'reliability.agents:ReliableJiuwenSwarm' : 'jiuwen_agent:JiuwenSwarm';
+        adapter = reliability ? 'reliability.agents:ReliableJiuwenSwarm' : harborHarness.jiuwen;
         validate = () => resolveJiuwen(model, signal, { verifyCatalog: true });
       } else if (platform === 'openjiuwen' && isEnterpriseEvaluationAgent(agent)) {
         kind = 'jiuwenswarm-enterprise';
-        adapter = reliability ? 'jiuwen_enterprise_agent:ReliableJiuwenEnterprise' : 'jiuwen_enterprise_agent:JiuwenEnterprise';
+        adapter = reliability ? 'jiuwen_enterprise_agent:ReliableJiuwenEnterprise' : harborHarness.enterprise;
         validate = () => checkEnterprise(script, agent, model, signal);
       } else {
         return { kind: 'harbor-prepare', issue: 'DEVICE_HARBOR_AGENT_OR_MODEL_UNAVAILABLE' };

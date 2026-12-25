@@ -185,6 +185,19 @@ def _process_scope() -> str | None:
     pid = os.getppid()
     if pid <= 1:
         return None
+    # Minimal Linux task images often omit ps. Field 22 is the process start
+    # time in clock ticks, so reusing a PID cannot revive an old session.
+    if sys.platform == "linux":
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text()
+            head, _, tail = stat.rpartition(")")
+            name = head.removeprefix(f"{pid} (")
+            fields = tail.split()  # starts at field 3, after the parenthesized comm
+            if not name.lower().startswith("xiaoo") or len(fields) < 20 or not fields[19].isdigit():
+                return None
+            return hashlib.sha256(f"{pid}:{fields[19]}".encode()).hexdigest()
+        except (OSError, UnicodeError):
+            pass
     try:
         identity = subprocess.check_output(
             ["ps", "-p", str(pid), "-o", "lstart=", "-o", "comm="],
