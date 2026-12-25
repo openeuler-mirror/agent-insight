@@ -1,6 +1,7 @@
 import type { ObservedExecution, ObservationExecutionProjection } from '../interfaces/observation-browser-service';
 import { belongsToJiuwenAgent, isAgentOperation, isJiuwenInternalAgentSpan, isJiuwenSkillLoader, type ObservationSpan, type ObservationTraceDetail, type ObservationValue, type TraceStatus } from '../interfaces/trace-service';
 import { benchmarkModelPrompt } from '../adapters/harbor-benchmark-otlp';
+import { provisionalJiuwenChild } from '../adapters/jiuwen-otlp';
 import { frameworkCompletion } from './stored-framework-intake';
 
 export function traceRunStatus(root: ObservationSpan | undefined, completedTeam?: ObservationSpan): TraceStatus {
@@ -119,7 +120,8 @@ export function indexedExecutions(trace: ObservationTraceDetail): ObservedExecut
     group.push(span);
     groups.set(owner, group);
   }
-  const names = [...new Set([root, ...agents].flatMap(span => agentName(span) ?? []))];
+  const primary = provisionalJiuwenChild(root) ? text(root.attributes['service.name']) : agentName(root);
+  const names = [...new Set([...(primary ? [primary] : []), ...agents.flatMap(span => agentName(span) ?? [])])];
   const ended = frameworkCompletion(trace.spans, root);
   const reportedOutput = trace.spans.filter(item => typeof item.attributes['agent_insight.framework.output'] === 'string')
     .reduce<ObservationSpan | undefined>((last, item) => !last || BigInt(item.startTimeUnixNano) > BigInt(last.startTimeUnixNano) ? item : last, undefined);
@@ -163,7 +165,7 @@ export function indexedExecutions(trace: ObservationTraceDetail): ObservedExecut
       traceStatus,
       spanCount: children.length,
       framework, platform: text(a.platform, framework),
-      agentName: agentName(span),
+      agentName: isSubagent ? agentName(span) : primary,
       name: span.name,
       input: text(a.query, a.input, selected?.input) ?? (!isSubagent ? harborOpenCodeInput(span, framework, children) : undefined) ?? text(span.name),
       output: text(a.finalResult, a.output, selected?.output, !isSubagent ? reportedOutput?.attributes['agent_insight.framework.output'] : undefined),

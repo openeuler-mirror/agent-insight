@@ -22,6 +22,8 @@
 
 ## 持久状态与重试
 
+同一实验内，官方评分和追加评分的单项重评按幂等键摘要保存目标结果 ID 和重评任务 ID。同键同目标返回原回执，同键换目标返回 `BENCHMARK_IDEMPOTENCY_CONFLICT`。旧版只保存目标和键的组合摘要，仍可按原请求重放。追加评分先检查已有回执，未命中时在事务外预检评分环境，写入时在实验锁内再次核对回执和目标状态。
+
 实验、每题的运行记录和 Job 在同一个事务内创建。Job 元数据保存在首个 Case 的记录中，其余 Case 记录引用相同的锚点。用既有设备锁领取命令，ACK 在实验事务内确认整批 Case 与投递次数。能力声明用事务库持久化供页面判断，实际派单以当前 WebSocket 的声明为准。
 
 同设备的 Harbor Job 可以并行执行，环境检查可以与多个 Job 同时进行。既有设备锁仅用于事务内原子领取 Job，环境检查按准备记录领取。执行通过各自的命令 ID 和投递次数维护租约、取消及回执。每个 Job 保留实验设置的题内并行度。共享 Harbor 运行时的首次安装只运行一次，所有仍在等待的任务复用安装结果。
@@ -39,6 +41,12 @@ Harbor 进程退出后，设备保留已落盘的 Trial 结果。上传遇到 50
 此前已确认且仍待取消确认的 Job 会在重连 ACK 时再次收到 `CANCEL`。客户端停止本地任务并清理工作目录后回传 `cancelled`。平台收到终态回执后清除后台取消状态。
 
 新 Job 可在冻结命令中附带 `deferredTrace: true`。支持的设备将 Trace 保存到独立的本地队列，官方 Trial 回执和校验可先完成。网络故障、限流与服务端错误会后台重试，队列在客户端重启后继续投递。上传重试最长七天。OTLP 响应的 `X-Agent-Insight-Trace-Id` 确认了预期的 Trace ID 后，设备通过原 Case Run 的 progress 回调绑定链路。回调凭据只适用于原 Job 的有效 Case Run，晚到时保留已完成的官方和追加结果，仅补评缺少链路证据的追加项。
+
+JiuwenSwarm 企业版共享 Worker 支持按会话注册 Trace 目标。中继的 `ready` 回执以 `traceRouting: 1` 声明协议支持。启用路由的客户端用登记平台、项目和设备采集 Key 派生路由凭据。普通实验和普通数据集 Skill 实验在上传文件和 `chat.send` 前向中继提交 `POST /trace`，正文含 `session`、`traceRoute` 和 `traceProof`。Benchmark 和可靠性实验通过原有 `POST /bind` 同时提交这两个路由字段。只有收到相同 `traceRoute` 才能继续作答。两者都使用原有客户端中继鉴权，Worker 的 Rail 凭据无权注册。平台 API 和实验回执保持兼容。
+
+中继在共享卷 `insight-harbor-rail/` 中按 `trace-target-<路由标识>.json` 查找已登记目标，校验会话签名后独占创建 `sessions/trace-<会话摘要>`，内容只有路由标识和签名。只有 Benchmark 才创建工具转发标记。采集扩展按主 Agent 会话固定目标，子 Span 和异步队列复用该目标。关闭工具租约后保留路由以接收迟到的 Span。没有注册的会话沿用默认配置，已注册但验证失败的会话停止导出。
+
+报告中的 `runStatus` 表示官方核验结果。配置普通评估器且已进入追加评分阶段时，Case 返回 `additionalEvaluation.state` 和已写回的结果数 `resultCount`（含未出分的终态结果）。实验和报告进度都等普通评估器结束后才计入已完成数。评分期间 Case 继续计时，综合分等对应结果同步后展示。仅在后台补关联 Trace 的任务不影响完成进度。官方核验时间与追加评分时间分别保存，报告按两者的结束时间计算总耗时。
 
 官方结果核验和追加评估器分别领取工作，执行期间续租，写回时检查领取编号及有效期。另一实例可在租约到期后接续核验或未完成的评估器，仍使用原 Trial 产物和已经冻结的证据。
 
@@ -66,7 +74,11 @@ Harbor 报告与普通实验共用整体表现卡片、Case 表格样式和分�
 
 ## 追加评估器
 
-创建实验时冻结追加评估器的标识和版本。对已发布的自定义 LLM 评估器，同时冻结 Prompt、模型和 Skill 内容。官方结果提交时登记追加评分，独立后台任务按 Case Run 领取，通过持久化租约保护写回。必要时等待 Trace 完成索引，最多两分钟。各追加评估器复用同一个冻结 Trace 和输出，逐项存储结果。调度中断后已记录的评估项继续保留。官方分数及聚合指标独立发布，追加结果复用现有实验报告的 `results`。Case 故障诊断通过现有接口读取该题的官方和追加评分。同配置复用沿用评估器版本，重跑 Case 使用新 Run 的 Trace。
+创建实验时冻结追加评估器的标识和版本。对已发布的自定义 LLM 评估器，同时冻结 Prompt、模型和 Skill 内容。官方结果提交时登记追加评分，独立后台任务按 Case Run 领取，通过持久化租约保护写回。必要时等待 Trace 完成索引，最多两分钟。同一次作答尚未完成的追加评估器共用冻结的 Trace 和输出，通过一次 `evaluateExperimentCase` 提交给同一个服务端评分 Trial。每组评分的总时间预算按有效评估器数乘以 90 秒计算，仍受 Harbor 评分超时限制。单项失败或不可用时，其他项可以正常计分。整批结果由持有租约的 Worker 一次写回。中断恢复保留已入库的结果，单项重评只提交选中的评估器。
+
+Skill A/B 的两次作答各自创建评分 Trial。Worker 用 `datasetCaseId` 查原题，用各自的 `caseId` 记录结果，用执行 Run ID 关联 Trace 快照和重评记录。未分组时沿用原题 ID。
+
+官方分数及聚合指标独立发布，追加结果复用现有实验报告的 `results`。Case 故障诊断通过现有接口读取该题的官方和追加评分。同配置复用沿用评估器版本，重跑 Case 使用新 Run 的 Trace。
 
 企业版设备随 Case 回传经过 Trial 校验的会话和请求编号。平台在所属账号的观测索引中匹配已完成的主 Agent Trace，再关联 Case。没有追加评估器时也可补回链接。
 
@@ -79,6 +91,20 @@ Harbor 报告与普通实验共用整体表现卡片、Case 表格样式和分�
 Harbor 的有限数值 reward 在 0 至 1 之间时折算为百分制。仅两个端点产生通过或未通过结论。客户端在写入待上传目录前清理敏感 Trace 属性，按本次运行重建 xiaoO 会话与 span 关系，并校验 JiuwenSwarm 个人版的遥测来源。企业版使用设备上报的 Agent 身份关联 session 和 request。
 
 企业版 Agent 的单条 bash 超时按工具错误回传，重复调用编号复用工具回执。在作答阶段发生异常、运行时允许采用评分且评估器随后完成时，设备可在 Trial 包附带脱敏的 `agentIssue`（`tool_timeout` 或 `interrupted`）。服务端核对评分文件与结果一致后将诊断随 Case 返回，正式分数按原规则计入汇总。
+
+## Benchmark 作答时加载 Skill
+
+带有 `plan.agentSkill` 的 Benchmark 只在对应 Skill 版本的实验记录中展示。普通实验列表在计数和分页前排除这些记录。两处共用 Harbor 的执行和报告接口。
+
+Skill 实验与普通实验共用列表操作。点击实验名称或所在行查看详情。「同配置实验」重新检查执行环境并复用原实验的快照。「复用评测配置」在当前 Skill 工作台回填原计划，由用户确认后创建新实验并重新固定版本内容。排队或运行中显示「停止并删除」，其他状态显示「删除」，均需确认。
+
+Skill 工作台的用例分析和 A/B 测试可选择已就绪的 Harbor Benchmark。工作台数据集列表通过 `datasetKind` 区分 `benchmark` 和 `ideal_output`，选中时直接确定向导流程。用例分析加载当前 Skill 版本。A/B 测试与工作台普通数据集共用版本选择，A 组选择当前工作版本或无 Skill，B 组选择可用版本或无 Skill。两组必须不同。两者复用 Benchmark 的设备准备、官方评估器、可选追加评估器和报告，按 Skill 名称及版本查询历史。触发分析仍使用带触发标签的评测集。普通实验和 Skill 实验均从待执行 Agent 和可选 Trace 中排除来源为 `evaluator` 的评分记录，链路跟踪保留这些记录。
+
+Harbor Benchmark 的环境准备和创建请求使用相同的可选字段 `agentSkill = { name, version, compare, groups? }`。`version` 标识工作台版本并用于查询历史。开启对照时，`groups = { control, skill }` 依次指定 A、B 两组的版本号，`null` 表示不加载。省略 groups 的旧对照配置仍按 A 组不加载、B 组加载当前版本处理。显式分组要求客户端上报 `harborSkillGroups`，执行目标返回 `supportsSkillGroups`。设备通过 `benchmark.execute` 的 `harborAgentSkill` 声明支持，平台在执行目标上返回 `supportsAgentSkill`。选择进入准备摘要，服务端创建实验时从项目 Skill 库读取指定版本，按设备协议校验文件并保存私有快照。重试和同配置复制复用快照，公开计划只包含引用。
+
+Job 在 `plan.json` 中按组携带所选快照，旧配置沿用单份快照。开启对照时每题展开为两个独立 Trial，以原题 ID 配对，分别记录 `control` 和 `skill`。插件为每个 Trial 复制 Agent 配置，通过 Harbor 的 `agent.skills` 注入对应组的目录，未选择版本的组使用空列表。四个已有 Harness 在题目沙箱中验证工具结果，回执携带名称、版本、SKILL.md 摘要、组别和加载状态。服务端核对回执后才接收官方分数。此项验证依赖执行端提供的工具记录，无法证明 Agent 遵循了所有指令。
+
+报告的 `agentSkill.groups` 汇总各组有效分数，显式分组的 `snapshot` 包含该组版本和摘要或为 `null`，`pairs` 只计双方都有分数的题，`delta` 为这些题逐题计算 B 减 A 后的均值。配对执行可单独重试，不能单独删除。首期不和可靠性扰动组合。
 
 ## 可靠性评测
 
@@ -99,3 +125,68 @@ Harbor 的有限数值 reward 在 0 至 1 之间时折算为百分制。仅两�
 | `test/support/reliability-metrics.fixture.json` | 多条件可靠性统计的共享样例 | 夹具归入测试支持目录，Core UT 校验统计结果。 |
 
 可靠性环境检查由平台发出设备预检，成功回执带 `harbor-reliability/v1` 和实际通过检查的目录版本。旧设备回执只适用于普通 Harbor。平台验证 Trial 回执时检查总评分有效性与逐步骤异常策略，保留原始验证器证据。报告按明确的对错判定计算二元指标。
+
+## 普通实验的作答与评分
+
+普通实验沿用 [Harbor Harness](../../extensions/evaluation/benchmarks/harbor/) 的 `setup` 和 `run`。OpenCode、xiaoO、Jiuwen 个人版和企业版在 Benchmark 和普通实验中各自使用同一个类。客户端负责选择已发现的程序或网关并建立专用通道，Harbor 负责装配环境和 Agent。服务端从可信配置选择评分镜像、环境和 Verifier。
+
+### 设备协议和恢复
+
+- [设备安装器](../../apps/client/src/install/harbor.ts) 在登记锁内检查本机环境。未安装 Harbor 时执行 `uv tool install harbor --with harbor-atif2otel`，由 uv 管理工具路径和版本，同一系统用户跨平台复用。已有环境检查失败且无可用替代时，提示用户处理，保留原安装。只有 Linux 在线安装不可用时才从平台下载离线包。离线安装校验依赖后原子切换 `bin/harbor`，失败时继续安装采集器和常驻服务。纯采集模式跳过 Harbor。
+- 安装器凭登记后取得的采集 Key 调用 `GET /v1/platform/install-assets/harbor-runtime?file=linux-amd64.tar.gz`，ARM64 使用 `linux-arm64.tar.gz`。服务端从发布清单读取文件和 SHA-256，流式响应 `application/gzip`，返回 `Content-Length` 和 `X-Checksum-Sha256`。未认证返回 401，清单缺项或不支持的架构返回 404。客户端限制为 512 MiB，摘要不符时停止解压。
+- [设备运行时](../../apps/client/src/capabilities/execution/harbor-runtime.ts) 只检查环境并动态上报能力。普通实验检查 Harbor Trial 和环境接口，Benchmark 还需要 CLI、ATIF 和 Docker。v5 作答前单独预留 60 秒检查环境，服务端使用同一预算。缺失时提示重新运行安装命令，任务不触发安装。
+- [设备契约](../../packages/core/foundation/device-protocol/evaluation-execution.ts)统一使用 `evaluation.execute` v5。固定设备与注册设备共用同一执行入口。未指定具体 Agent 时由客户端解析本机 OpenCode 配置，默认选择 `build`。v5 的 `inventory` 按平台声明能力。OpenCode 使用 `skillSnapshot` 和 `multiTurn`，xiaoO 使用 `xiaooSkillSnapshot`，Jiuwen 个人版和企业版使用 `jiuwenSkillSnapshot`，未声明的能力默认关闭。服务端与设备端都校验任务要求。
+- Skill 用例分析和 A/B 测试复用 `parallelCases`。设备在 v5 的 `inventory` 上报 `parallelSkillCases: true` 并支持对应平台的 Skill 快照时才开放并发，旧设备上限为 1。触发分析直接调用模型，独立于设备能力。三种实验的 `executionConcurrency` 默认 1，最大 100，且不能超过执行目标上限。
+- Skill 工作台的每个实验由一个工作进程持有租约。一个并发名额覆盖一次作答或触发判定及后续评分，A/B 两侧各占一个名额。每条完成后独立保存结果并补入下一条，报告按原始顺序展示。取消或失去租约后停止补入，已保存的结果可用于恢复。
+- 同一项目、Run 和 Case 生成固定命令 ID。旧命令不再派发或执行。客户端持久化的历史回执沿 v5 通道补交，服务端按原命令版本、摘要、编号和投递次数校验。v5 成功回执必须携带源 Trial。历史回执不补造源 Trial。升级前排空旧队列。
+- [客户端](../../apps/client/src/capabilities/execution/harbor-native-trial.ts) 创建禁用评分的源 Trial，通过 `NativeEnvironment` 传递探测及作答请求。命令结果附带 `sourceTrial = { result, manifest, answerSha256 }`，上限 64 KiB。与 Trace 或原生会话回执共用原持久化队列，整个结果上限 2 MiB。本地完整归档留在设备。
+- [接收端](../../packages/core/evaluation/adapters/device-execution.ts) 校验派发身份、Harness、所选 Agent 和指定模型、环境、产物清单及回答摘要。服务端写入回答、源记录、接收时间和追踪回执，Case 进度与结果的可选 `sourceTrial` 只保存项目内的 `ArtifactRef`。需要轨迹的任务从接收时开始计算索引等待预算。超时后标记 `traceUnavailable`，文本项可继续，缺证项不计分。Jiuwen 的会话索引迟到时，单项重评可从归档中取回会话引用，按原用户身份重新匹配 Trace。
+
+### 普通实验逐题异步评分
+
+普通实验的 `concurrency` 只限制同时作答的题数。比如并发为 1，第一题在设备上保存后，第二题可以立即开始。如果第二题的证据先到，报告先显示第二题的分数。两题都结束后，报告仍按题目原顺序展示。
+
+1. 服务端按剩余作答名额派题，普通实验设备命令带 `reportAnswerSaved: true`。客户端把完整回执原子写入本地队列并同步到磁盘，再通过 v5 的 `PROGRESS` 发送 `answer_saved`，同时恢复接单。每个客户端最多同时上传两份普通实验回执。
+2. 服务端按项目、设备、命令和投递次数校验通知。迁移 `074-device-result-saved.sql` 增加 `device_command_deliveries.result_saved`，已有命令默认为 0。已确认收件的命令收到通知后保持 `received`，回执附带 `resultSaved: true`。持有实验租约的进程据此释放一次作答名额。重复通知幂等。未收到通知时，终态回执也能释放名额。
+3. 完整 `RESULT` 通过校验后，服务端才使用回答和证据。设备收到终态确认后清理本地回执。断线重启只补交已保存的回执。每题独立等待所需的 Trace，证据就绪后才进入服务端评分池。Skill 用例分析和 A/B 测试复用普通实验的作答并发池、进度记录和 Case 评分流程。工作台继续管理 Skill 快照、分组、租约与 Watch Mode。
+4. 同一实验的作答、证据等待和评分共用可续期的实验租约。进度和结果写入均校验租约，取消或失去租约后停止补题。接管时沿用原命令和已保存的回答、评估项，跳过已完成的题。所有题处理结束后才结算实验。
+
+### 普通实验结束后的 Trace 关联
+
+规则评分可以早于 Jiuwen 的独立 Trace 上报完成。服务端提交每题评分时，若有源 Trial 且尚无 Trace ID，就在同一事务中保存待关联记录。报告的 `traceLinksPending` 和用例进度的 `traceLinkPending` 提醒页面继续刷新。实验照常结算，作答和评分名额均已释放。
+
+[后台任务](../../packages/core/evaluation/application/experiment-trace-links.ts) 按实验所有者读取源 Trial，复用已有的会话和请求匹配规则。首次查询未命中或遇到临时错误，约 3 秒后重试。每次最多领取 4 题，领取后 15 秒未提交可重新领取。自评分落库起最多查找 120 秒，重启不会重新计时。
+
+[存储适配器](../../packages/core/evaluation/adapters/experiment-trace-links.ts) 在写回前核对领取标识和源 Trial 版本，只补齐同次作答的 Trace ID 和进度。重跑整题会替换旧任务，取消实验或移除用例会清除相应任务。关联成功和超时均不触发重评。缺证的评分项仍可在轨迹到达后手动重评。
+
+迁移 `075-experiment-trace-links.sql` 为 `evaluation_experiments` 增加 `trace_links_json` 和有索引的 `trace_link_due_ms`。升级前的 Jiuwen 实验首次扫描时仅为有源 Trial 且缺少关联的用例开启一次补查窗口。
+
+### Skill 用例分析与 A/B 链路
+
+[工作台](../../packages/core/evaluation/application/workbench-native.ts) 用设备适配器注入冻结的 Skill 快照和本次命令标识，调用普通实验的 `runCasePool`、`trackOrdinaryCase` 和 `evaluateExperimentCase`。A/B 按组保留独立 Case ID，设备命令标识还包含执行尝试编号。选择历史 Trace 做用例分析时保留所选 Trace 和 Span。A/B 选择历史输入时，每组重新作答并展示本组新链路。
+
+工作台在 `evaluation_workbench_experiments.body_json` 的每个 Case 内保存已核验的回答、`sourceTrial`、`runtimeTraceId`、`progress` 和可选的 `traceLink`。保存作答后中断可直接恢复评分。评分先完成时，沿用 `due_at` 和工作台租约，批次释放后按普通实验的 120 秒窗口和 3 秒间隔补查，每次最多 4 题。写回前核对实验所有者、租约、Case ID 和源归档版本。首次读取缺少进度且有源归档的旧结果时，安排一次补查。取消、删除不再调度，整组重跑清空该组旧链路。公开报告和明细分别用 `traceLinksPending` 与 `progress.traceLinkPending` 提示刷新，均不暴露归档位置。
+
+每个评分结果的 `traceId` 指向被测 Agent，`evaluationTraceId` 指向评估器。Verifier 回传单项起止时间，服务端核验奖励后登记预置评估器的 Trace。规则检查只记录实际评分区间，调用模型或工具时记录对应步骤。预置评估器的直连模型步骤按实际调用保存阶段、系统提示词、用户消息和模型回复，模型返回用量时一并记录。系统提示词最多保留 4000 个字符，用户消息与回复各保留 8000 个字符，过滤常见凭据格式，不额外保存附件、请求头或上游异常原文。历史步骤只有计时时不推断输入输出。自定义评估器在容器内使用[内置 OpenCode 和受限 Skill 工具](evaluator-skill-runner.md)，核验后走 OpenCode 的 OTLP 采集链路。单项重评复用作答，只替换目标评分的评估链路。历史评分缺少计时数据时不生成推测的评估链路。
+
+### 被测 Skill 的动态注入
+
+1. 平台在创建实验时固定 Skill 的名称、版本和文本文件。客户端校验 `skillExecution` 后把该版本写入本次 Trial 的临时源目录。命令不接受用户指定的宿主机路径或 Git 地址。
+2. [客户端 Trial](../../extensions/evaluation/benchmarks/harbor/native_trial.py) 将相对目录交给 `TrialConfig.agent.skills`。Harbor 在 Agent 准备前调用 `empty_dirs()` 和 `upload_dir()`。本机环境保留脚本执行位，当前用户拥有文件，Harbor 0.27.0 上传后的跨用户权限请求无需提权或执行 Shell。
+3. [OpenCodeMounted](../../extensions/evaluation/benchmarks/harbor/opencode_v2.py) 使用 Harbor 提供的 `skills_dir`。本机路径由 `NativeEnvironment` 映射，客户端把它注册到临时 OpenCode 配置。版本校验沿用原有 Trace 证据。作答结束后清理快照源目录和临时运行目录。
+4. [XiaoO](../../extensions/evaluation/benchmarks/harbor/xiaoo_agent.py) 在临时配置中清空额外搜索目录，使用独立 HOME，将 Harbor 快照注册在工作区 `.xiaoo/skills`。采集器在截断前计算工具输出摘要，客户端比对 `skill` 工具的名称、正文及运行时附带的目录标记。验证后沿用服务端对 Skill Span 的检查。
+5. [JiuwenSwarm](../../extensions/evaluation/benchmarks/harbor/jiuwen_agent.py) 和 [JiuwenEnterprise](../../extensions/evaluation/benchmarks/harbor/jiuwen_enterprise_agent.py) 为每题新建会话。本地个人版使用 Trial 路径，远程及企业版通过网关 `file.upload_chunk` 写入会话上传目录，保留相对路径。每个文件须返回匹配的路径、上传编号和字节数。客户端只给模型指定入口路径，通过同一会话内的 `chat.tool_call` 和 `chat.tool_result` 配对验证 `read_file` 的路径和完整正文。此流程不修改共享 Skill 库。远程副本由网关按会话策略保留。
+6. Jiuwen 回执新增 `nativeTrace.skillEvidence`。实验组携带 `{name, version, contentSha256}`，服务端与任务快照核对。无 Skill 对照组必须明确返回 `null`，普通实验省略此字段。网关缺少工具事件或正文不完整时，实验组执行失败。
+7. A/B 两组分别创建 Trial。无 Skill 对照组传入空列表，发现加载 Skill 的证据时拒绝结果。普通实验未指定 `skillExecution` 时沿用用户配置。服务端重评复用答案和证据，不需要重新下载被测 Skill。评估器自己的 Skill 仍由评分沙箱按需读取。
+
+### 独立评分 Trial
+
+[评分契约](../../packages/core/evaluation/interfaces/internal/grading-sandbox.ts) 的 `grade(context, items, reader, source?)` 接收同一道题的评估器版本、输入、重试设置和可选源归档。普通实验、工作台、历史轨迹和持续评估通过服务端注册表或显式注入的同一个适配器评分。重评只传入选定项。
+
+[镜像准备](../../extensions/evaluation/benchmarks/harbor/verifier-runtime.ts) 仅接受服务端配置的镜像。API 启动时优先读取 `EVALUATION_HARBOR_VERIFIER_IMAGE`。未设置或留空时，读取随 API 发布的 [verifier-image.json](../../extensions/evaluation/benchmarks/harbor/verifier-image.json) 中的 `repository`。该文件只指定仓库，修改仓库不改变运行环境版本。默认配置缺失或无效且未提供覆盖值时，评分环境检查返回 `VERIFIER_IMAGE_INVALID`，平台仍可启动。带命名空间的仓库名缺少标签和摘要时，API 根据运行环境版本清单末项和进程架构补全标签。显式标签、摘要和本地短名保持原样。API 启动后异步查找镜像，按拉取策略补齐缺失的仓库镜像，失败记入日志。普通实验、工作台和需要追加评分的 Benchmark 在下发前调用评分环境检查。首次使用和镜像 ID 变化时执行禁网自检。同进程并发请求共享进行中的检查，失败后释放等待状态，后续请求可以重试。任务最终按本地镜像 ID 运行，评分容器始终使用 `--pull=never`。
+
+评分镜像只提供运行依赖。[API 侧的代码注入](../../extensions/evaluation/benchmarks/harbor/verifier-code.ts) 在获得并发名额后创建一个不启动的临时容器，用 `docker cp` 将随 API 发布的 `verifier.mjs` 和 `skill_guard.py` 写入其匿名卷，文件权限为 `0444`。评分容器通过 `--volumes-from=<临时容器>:ro` 在 `/app` 读取。这样 API 在容器内运行时也无需与宿主机共享源码路径。挂载来源由 API 生成，设备和评估器无法指定。Trial 结束、失败或取消后清理临时容器和卷。
+
+1. [调度适配器](../../extensions/evaluation/benchmarks/harbor/grading.ts) 校验归属和大小，按进程限制并发。有源归档时重建允许恢复的回答，走 Regrade。历史快照和旧设备结果走 nop。两种方式均跳过被测模型。
+2. [服务端 Trial](../../extensions/evaluation/benchmarks/harbor/grading_trial.py) 通过 `import_path` 选择 `GradingEnvironment` 和 `CaseVerifier`。API 通过部署平台时使用的 Docker 为每题启动一个 Verifier 容器。只有 API 挂载 Docker 套接字。[评分程序](../../extensions/evaluation/evaluators/harbor-verifier.ts) 和本题评估器 Skill 脚本共用容器。模型、轨迹和附件请求经管道回到平台处理。脚本在子进程中执行，使用独立临时目录、Seccomp 和资源限制。同题各项共享文件系统，脚本之间不提供文件访问隔离。Seccomp 加载失败时拒绝该次脚本调用。沙箱启动失败时本次评分失败。
+3. 平台按顺序核对 Case、评估器版本、分数范围与 Harbor 奖励。评分依据带 `gradingTrialId`，有源归档时增加 `sourceTrialId`。评分临时文件随 Trial 清理。部署方法和运行时配置见[操作说明](../../docs/zh/how-to/platform/harbor-benchmark.md#普通实验的服务端评分)。

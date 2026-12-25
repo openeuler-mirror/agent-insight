@@ -1,7 +1,7 @@
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
 import { getServerI18n } from '@/i18n/server';
-import { DatasetGeneration } from '@/components/evaluation/DatasetGeneration';
-import { PageContainer } from '@/components/shell/PageContainer';
+import { DatasetGeneration } from '@/components/modules/evaluation/DatasetGeneration';
+import { PageContainer } from '@/components/shared/layout/PageContainer';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata() {

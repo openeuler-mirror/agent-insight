@@ -1,5 +1,5 @@
 import type { ProjectIdentity } from '../access-service';
-import type { AccountSessionService } from '../account-session-service';
+import type { AccountSessionPolicy, AccountSessionService } from '../account-session-service';
 import type { IntegrationAccountService } from '../integration-account-service';
 import type { ProjectMembershipService } from '../project-membership-service';
 
@@ -14,6 +14,7 @@ export interface BootstrapCredentials {
 }
 
 export interface LocalAccountSettings {
+  sessionPolicy?: AccountSessionPolicy;
   projectId: string;
   administrator: string;
   password: string;

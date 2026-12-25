@@ -1,6 +1,6 @@
 import { getServerI18n } from '@/i18n/server';
-import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
-import { UsageAccessGate } from '@/components/usage/UsageAccessGate';
+import { WorkspaceTopBar } from '@/components/shared/layout/WorkspaceShell';
+import { UsageAccessGate } from '@/components/modules/platform/UsageAccessGate';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata() {

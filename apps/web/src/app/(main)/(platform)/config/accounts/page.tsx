@@ -1,5 +1,5 @@
-import { AccountManagement } from '@/components/platform/AccountSettings';
-import { AccountSettingsShell } from '@/components/platform/AccountSettingsShell';
+import { AccountManagement } from '@/components/modules/platform/AccountSettings';
+import { AccountSettingsShell } from '@/components/modules/platform/AccountSettingsShell';
 
 export const dynamic = 'force-dynamic';
 

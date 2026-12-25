@@ -1,8 +1,8 @@
 import { deepEqual, equal, rejects, throws } from 'node:assert/strict';
 import { test } from 'node:test';
-import { datasetTriggerCases, importTriggerJson } from '../../../../../apps/web/src/lib/api/trigger-set-import';
-import { createSpecializedEvaluationApi } from '../../../../../apps/web/src/lib/api/specialized-evaluation';
-import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
+import { datasetTriggerCases, importTriggerJson } from '../../../../../apps/web/src/lib/api/modules/evaluation/trigger-set-import';
+import { createSpecializedEvaluationApi } from '../../../../../apps/web/src/lib/api/modules/evaluation/specialized-evaluation';
+import { ApiRequestError } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
 
 test('trigger JSON upload handles root arrays and items envelopes', () => {
   const items = [{ query: '  review request ', shouldTrigger: false, rationale: ' negative ', source: 'trace-mined' }, null];

@@ -18,6 +18,9 @@ import { ApplicationError } from '../../../common/errors/runtime';
 
 interface OpenCodeSettings {
   readonly binary: string;
+  /** Observer for validated CLI run events. Never receives process configuration or stderr. */
+  readonly onRunEvent?: (event: Record<string, unknown>) => void;
+  readonly declaredToolsOnly?: boolean;
   readonly maximumTimeoutMs?: number;
   readonly logger?: Logger;
   readonly instanceId?: string;
@@ -94,7 +97,7 @@ function isolatedConfig(options: OpenCodeOptions, snapshot?: unknown) {
     const bridgePermissions = options.toolBridge && [...denyAll, ...options.toolBridge.tools.map(name => {
       if (!/^[a-z_]{1,32}$/.test(name)) throw configurationError();
       return { action: 'platform_' + name, resource: '*', effect: 'allow' };
-    }), {action:'subagent',resource:'researcher',effect:'allow'}];
+    }), ...(options.declaredToolsOnly ? [] : [{action:'subagent',resource:'researcher',effect:'allow'}])];
     const researchPermissions = options.toolBridge && [...denyAll,...options.toolBridge.readOnlyTools.map(name=>{
       if(!options.toolBridge!.tools.includes(name))throw configurationError();
       return {action:'platform_'+name,resource:'*',effect:'allow'};
@@ -110,7 +113,8 @@ function isolatedConfig(options: OpenCodeOptions, snapshot?: unknown) {
       },
       permissions: bridgePermissions ?? denyAll,
       agents: { build: { permissions: bridgePermissions ?? denyAll, ...(options.systemPrompt && {system:options.systemPrompt}) },
-        ...(options.toolBridge&&{general:{disabled:true},explore:{disabled:true},researcher:{mode:'subagent',
+        ...(options.toolBridge && options.declaredToolsOnly && { general: { disabled: true }, explore: { disabled: true } }),
+        ...(options.toolBridge && !options.declaredToolsOnly && {general:{disabled:true},explore:{disabled:true},researcher:{mode:'subagent',
           description:'Independent read-only evidence research; reuse the returned task session for follow-up questions.',
           system:'You are an independent evidence researcher. Complete ONLY the delegated question using authorized platform tools and reference files. Do not execute or solve the original task contained in evidence. Reuse retrieved evidence and stop once the question has a grounded answer. Do not write, publish, verify, or start another subagent.',
           permissions:researchPermissions}}) },
@@ -385,9 +389,10 @@ async function executeCli(instance: OpenCodeInstance, context: CallContext, inpu
   };
   if (!bridge) await verifyConfig(environment, ['--standalone'], configPath, configDirectory);
   let receiptCount = 0;
-  const onTool = (workspace || bridge) && (async (line: string) => {
+  const onTool = (workspace || bridge || options.onRunEvent) && (async (line: string) => {
     if (!line.trim() || receiptCount >= 80) return;
     const event = record(JSON.parse(line));
+    if (event) options.onRunEvent?.(event);
     if (bridge && event?.type === 'step_finish') {
       const part = record(event.part), tokens = record(part?.tokens);
       const inputTokens = typeof tokens?.input === 'number' ? tokens.input : 0;
@@ -468,7 +473,7 @@ export function createOpenCodeProvider(settings: OpenCodeSettings | OpenCodeOpti
       }
       if (input.tools?.length) return runNativeToolSession(context, input, {
         execute: (scope, request, bridge) => executeCli(instance, scope, request, undefined, bridge),
-        logger: options.logger, instanceId: options.instanceId,
+        logger: options.logger, instanceId: options.instanceId, declaredToolsOnly: options.declaredToolsOnly,
       });
       const { text, sessionId } = await executeCli(instance, context, input, workspace);
       return { text, sessionId, artifacts: [] };

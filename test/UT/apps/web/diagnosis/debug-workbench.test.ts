@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createDebugWorkbenchApi } from '../../../../../apps/web/src/lib/api/debug-workbench';
+import { createDebugWorkbenchApi } from '../../../../../apps/web/src/lib/api/modules/diagnosis/debug-workbench';
 
 test('isolates debug execution, polling, and diagnosis by encoded project and record IDs', async () => {
   const calls: { url: string; init?: RequestInit }[] = [];

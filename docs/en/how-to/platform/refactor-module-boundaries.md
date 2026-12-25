@@ -9,6 +9,8 @@ The [Chinese guide](../../../zh/how-to/platform/refactor-module-boundaries.md) s
 | Change | Owner and review criterion |
 | --- | --- |
 | HTTP contract and endpoint | Declare the operation under apps/server/rest-interfaces. Controllers use public Core contracts in `interfaces/` and reuse business input validation and error definitions from `validation/`. HTTP-only decoding belongs in `apps/server/src/http/`. The web app calls REST. |
+| Web components and helpers | Use `shared/` and `modules/<domain>/` under both `apps/web/src/components/` and `apps/web/src/lib/`. Keep shared code independent of pages, domain components and domain helpers. Helpers must not import components. See [Web file placement](extend-web.md#choose-a-file-location). |
+| Web REST clients | Keep common request and event stream handling in `apps/web/src/lib/api/shared/` independent of module clients. Place clients in `apps/web/src/lib/api/modules/<owner>/` using the Server contract's module path, including `project-auth/` and `foundation/<submodule>/`. The shared layout may call account, installation and usage clients. |
 | Business method | Declare public services, extension contracts, and their input and output types at the root of `packages/core/<module>/interfaces/`. Implement authorization, transactions, and use-case sequencing in `application/`. |
 | Internal contract | Define storage interfaces, collaborators, and assembly dependencies in `interfaces/internal/` with explicit inputs and results. Application code and adapters share these contracts within the module. Bootstrap code and tests use them to supply dependencies. Keep types derived from adapter factories within implementation details. |
 | Replaceable functionality | Declare the contract in the owning business module’s `interfaces/` directory. Add the implementation under extensions/module/category/key and declare it in the category registry. Bootstrap selects implementations. Host-specific conversions belong to the module’s adapters. |
@@ -31,6 +33,18 @@ Register storage operations in the business adapter at assembly. Use `registerTr
 The public experiment plan owns its evaluator snapshot in `evaluation/interfaces/experiment-service.ts`. Importing this contract from Web must not load internal judges or validation libraries. Observation queries use the `AnalyticalQueryClient` contract exported by `foundation/storage`. The storage runtime supplies the driver. Coding Agent demo sessions, device execution and comparison belong to `coding-demo`.
 
 The experiment picker labels Trace IDs separately from session or task IDs and validates outputs on selection. Execution progress identifies the failed stage and shows guidance for known device errors. Unknown failures retain a generic explanation. Skill Workbench states when only rule checks ran. Device setup waits up to 120 seconds for heartbeat and capability confirmation. An online device with no reported frameworks has no RAS configuration to load.
+
+## Server file placement
+
+Under `apps/server/`, group files by the Core capability that serves the operation. Use `observation`, `evaluation`, `diagnosis`, `optimization`, `project-auth`, or `foundation/<submodule>`. For example, the batch evaluation contract and controller belong to `evaluation/` even though the URL contains `diagnosis/batch-tasks`. Device commands, management and transport belong to `foundation/device-commands/`, `foundation/device-management/` and `foundation/device-protocol/`, respectively.
+
+| Location | Ownership |
+| --- | --- |
+| `rest-interfaces/<owner>/` and `src/controllers/<owner>/` | Apply the same ownership rules to both trees. A controller can handle several contracts. Create directories only as needed. Keep the existing `coding-demo.openapi.json` and `coding-demo.ts` entry points in place. |
+| `src/http/` | Put shared credential handling, body readers and JSON responses in `shared/`. Put module-specific path, query and payload decoders in `modules/<owner>/`, using the same ownership rules as contracts and controllers. For example, device query parsing belongs in `modules/foundation/device-management/`. |
+| `src/runtime/` and `src/bootstrap/` | Runtime holds scheduling utilities used by workers and device connections. Bootstrap wires dependencies, registers handlers in order, starts listeners and coordinates shutdown. Core owns business workflows. |
+
+When moving files, check static and dynamic imports, relative OpenAPI `$ref` paths and fragments, protocol references in the [design contract](../../../../design/platform/frontend-backend-separation/重构接口.openapi.json), test paths and documentation links. Preserve entry points, route precedence and public contracts. Run the [Server boundary tests](../../../../test/UT/apps/server/shared/controller-core-boundaries.test.ts) and exercise the affected requests and device connections.
 
 ## Platform Agent runtime
 
@@ -68,6 +82,25 @@ CORE_E2E_CASES=all node --test test/ST/e2e/core-e2e.test.mjs
 Replace `all` with comma-separated scenario IDs to run selected cases. Set `CORE_E2E_CHROME_PATH` or `CORE_E2E_OPENCODE_BINARY` to use a specific executable. The suite builds Web for production and runs each case with isolated SQLite, ClickHouse, and API instances. A local model protocol fixture supplies model responses while the browser, native tools, and Trace ingestion run normally. Set `CORE_E2E_ARTIFACTS` to keep the reports at a chosen path. A blocked case records which capability or dependency is missing and makes the suite exit nonzero.
 
 
+Local runs of cases 003, 004 and 005 use the Docker grading sandbox by default. Even with a standalone ClickHouse binary, the API needs the Docker CLI, access to an isolated Docker daemon and a verifier image for the target architecture. Set `DOCKER_HOST` to select the test daemon and `EVALUATION_HARBOR_VERIFIER_IMAGE` to override the default repository. Preload the image when using `EVALUATION_HARBOR_VERIFIER_PULL_POLICY=never`.
+
+Export `EVALUATION_HARBOR_PYTHON` with the path to a Python interpreter that has Harbor installed. If unset, the harness uses `/opt/harbor/bin/python` when present and falls back to the API default of `python3`. Replace the test image's Python path below for other environments.
+
+```sh
+export EVALUATION_HARBOR_PYTHON=/opt/harbor/bin/python
+"$EVALUATION_HARBOR_PYTHON" -I -B -c 'import harbor'
+docker info >/dev/null
+CORE_E2E_CASES=003,004,005 node --test test/ST/e2e/core-e2e.test.mjs
+```
+
+To reproduce the PR gate locally, use Node.js 24 and the same Harbor Python interpreter. Set `E2E_CLICKHOUSE_BINARY` to a standalone ClickHouse executable on hosts without Docker.
+
+```sh
+CORE_E2E_GRADING=process CORE_E2E_CASES=003,004,005 node --test test/ST/e2e/core-e2e.test.mjs
+```
+
+The test entry point permits only the pinned built-in evaluators used by these cases. Harbor runs the same verifier bundle in a Node.js subprocess. Production ignores this test setting and never switches to process mode on Docker errors.
+
 The AtomGit `PR Build UT E2E` workflow runs when a PR targeting `master` or `refactor/frontend-backend-separation` is opened, updated with a commit, or reopened. Open the run in Actions to see eight jobs.
 
 1. **Production build** pins the test commit, builds Web once and uploads `e2e-build`. Next.js embeds the API route at build time, so each isolated scenario container starts its own backend on the same port.
@@ -80,15 +113,25 @@ Every five minutes the separate `PR Result Comment` workflow runs from trusted `
 
 The workflow references a versioned Linux AMD64 image tag. The image includes Node.js, Chromium, OpenCode, and ClickHouse. CI and the platform API share the Harbor build stage. CI uses Python 3.12 at `/opt/harbor/bin/python`, uv 0.9.26 at `/opt/harbor/bin/uv`, and Harbor 0.27.0 without downloading Python dependencies at runtime. Node.js dependencies still come from the repository lockfiles.
 
+The PR workflow sets `CORE_E2E_GRADING=process` for 003–005 only. Each job runs an exact-match experiment through the API and checks the report and stored result. The gate requires process mode, a SHA-256 verifier bundle digest, a score of 100 and a valid stored Trial UUID. Public reports retain only `mode`, `bundleDigest`, `score` and `trialVerified` under `grading`. Check `errorCategory` for failures.
+
+Run the independent Docker integration test on a machine with a dedicated engine. Pull the verifier image for that architecture and export its full reference as `INSIGHT_TEST_HARBOR_VERIFIER_IMAGE`. This test covers frozen evidence, Skill script restrictions, cancellation and volume cleanup. Keep shared host Docker sockets out of PR jobs.
+
+```sh
+export DEVICE_HARBOR_PYTHON="${EVALUATION_HARBOR_PYTHON:?}"
+: "${INSIGHT_TEST_HARBOR_VERIFIER_IMAGE:?}"
+node --import tsx --test --test-name-pattern='independent Harbor verifier' test/ST/evaluation/harbor-job.test.mjs
+```
+
 From the repository root, maintainers build a new, unused SWR tag with `docker buildx build --platform linux/amd64 -f deploy/images/Dockerfile --target pr-ci --load -t "$CI_IMAGE" .`. Mount the checkout and run the Harbor workflow step with `--init --network none` so the test process has a PID greater than 1. Push the image and verify anonymous pulls before updating every `container.image` in `.atomgit/workflows/pr-e2e.yml` and `pr-result-comment.yml`. Keep the previous tag for rollback.
 
-CI uses the preinstalled browser via `CORE_E2E_CHROME_CHANNEL=chromium` and starts an isolated ClickHouse process using the `E2E_CLICKHOUSE_BINARY` value supplied by the image. Core E2E uses Docker Compose when `E2E_CLICKHOUSE_BINARY` is unset. The `e2e-result-001` through `e2e-result-005` artifacts include stage outcomes, durations, error categories and build identifiers. Raw requests, Trace payloads and credentials stay out of the reports.
+CI uses the preinstalled browser via `CORE_E2E_CHROME_CHANNEL=chromium` and starts an isolated ClickHouse process using the `E2E_CLICKHOUSE_BINARY` value supplied by the image. Core E2E uses Docker Compose when `E2E_CLICKHOUSE_BINARY` is unset. The `e2e-result-001` through `e2e-result-005` artifacts include stage outcomes, durations, error categories, build identifiers and grading results. Raw requests, Trace payloads and credentials stay out of the reports.
 
 ## Run the priority Mock workflows
 
 Set the corresponding platform startup flags and sign in with project credentials. The Mock uses process-local data and clears it on restart. The [workflow matrix](../../../../design/platform/frontend-backend-separation/Agent-Insight前后端重构方案.md#第-2-步优先能力联调) lists the flags and sample pages.
 
-- Benchmark generates sample results by default. To send execution and evaluation callbacks from a test program, also set `EVALUATION_BENCHMARK_CALLBACK_DEVICE_SECRET` and `EVALUATION_BENCHMARK_CALLBACK_EVALUATION_SECRET`. Each secret needs at least 24 characters and must differ from the other secret and the project token. Send `base64url(resourceId).base64url(HMAC-SHA256(secret, JSON.stringify([projectId, kind, resourceId])))` as a bearer credential. Use `execution` with the run ID and `evaluation` with the evaluation ID. The six operations and the multipart fields are listed in the [Benchmark REST contract](../../../../apps/server/rest-interfaces/benchmark.openapi.json).
+- Benchmark generates sample results by default. To send execution and evaluation callbacks from a test program, also set `EVALUATION_BENCHMARK_CALLBACK_DEVICE_SECRET` and `EVALUATION_BENCHMARK_CALLBACK_EVALUATION_SECRET`. Each secret needs at least 24 characters and must differ from the other secret and the project token. Send `base64url(resourceId).base64url(HMAC-SHA256(secret, JSON.stringify([projectId, kind, resourceId])))` as a bearer credential. Use `execution` with the run ID and `evaluation` with the evaluation ID. The six operations and the multipart fields are listed in the [Benchmark REST contract](../../../../apps/server/rest-interfaces/evaluation/benchmark.openapi.json).
 - Open Workbench session `workbench-mock-session-static-repair` to run a static evaluation that fails the quality gate. Start AI repair and open the linked session to inspect the simulated candidate and retest.
 - In Workbench Watch Mode, start with an existing Trace. The Mock adds and scores one sample Trace. Open the experiment report to inspect the results and stop automatic tracking.
 - Enable `OBSERVATION_EXECUTION_ARCHIVE_MOCK=1` to use task `mock-trace-diagnosis-task` in the trajectory picker and execution `mock-trace-diagnosis-execution` for session and reliability evidence.
@@ -124,7 +167,7 @@ Install and worker samples print an explanation. Two VSIX packages and two manif
 
 CSV imports with a header need both input and expected output columns. Without a header, enter input and expected output in that order. Quote fields containing commas, newlines, or quotation marks, and double any quotation marks inside a quoted field. Ordinary and trajectory datasets keep cases containing only an expected output. When generating a dataset from Traces, the source options count only successful Traces whose batches have all been indexed. A case also needs a complete input and output.
 
-Open `/quality` and filter by Agent, time range, and Skill. The verdict shows the composite score, sample count, and highest-priority issues. Open an issue’s archived execution to view its diagnosis. The problem summary shows the error node distribution, frequency, impact, and related Trace count. Select **Diagnose top cluster** to start diagnosis for a leading issue with archived evidence. Select a process, cost, or errors card to jump to its details. Toggle the composite, process, and cost series in **Cost & quality trend**. Hover over an interval or focus it to see its sample count, anomaly flag, and recorded P95 latency. Select a populated interval to inspect its executions. **Process analysis** shows metric priorities and conditions, with N/A for metrics without valid samples. Expand **Execution scores** to see the Trace ID, task, score, and tool, cost, and safety signals. Select a row or its Trace ID to open its diagnosis. Clear the interval in the table header to return to the full report window. The native report reads indexed Traces and trajectory evaluations owned by the signed-in account. Run `node --test test/ST/evaluation/evaluation-dataset-generation-no-mock.test.mjs` to verify readback across two instances. [Quality monitoring REST contract](../../../../apps/server/rest-interfaces/evaluation-insights.openapi.json)
+Open `/quality` and filter by Agent, time range, and Skill. The verdict shows the composite score, sample count, and highest-priority issues. Open an issue’s archived execution to view its diagnosis. The problem summary shows the error node distribution, frequency, impact, and related Trace count. Select **Diagnose top cluster** to start diagnosis for a leading issue with archived evidence. Select a process, cost, or errors card to jump to its details. Toggle the composite, process, and cost series in **Cost & quality trend**. Hover over an interval or focus it to see its sample count, anomaly flag, and recorded P95 latency. Select a populated interval to inspect its executions. **Process analysis** shows metric priorities and conditions, with N/A for metrics without valid samples. Expand **Execution scores** to see the Trace ID, task, score, and tool, cost, and safety signals. Select a row or its Trace ID to open its diagnosis. Clear the interval in the table header to return to the full report window. The native report reads indexed Traces and trajectory evaluations owned by the signed-in account. Run `node --test test/ST/evaluation/evaluation-dataset-generation-no-mock.test.mjs` to verify readback across two instances. [Quality monitoring REST contract](../../../../apps/server/rest-interfaces/evaluation/evaluation-insights.openapi.json)
 
 ## Use persisted observation data
 
@@ -164,7 +207,7 @@ RAS delivery IDs deduplicate events within a project and task. The execution det
 
 Use `PATCH /v1/projects/{projectId}/observation/data` with an execution ID or an unambiguous task ID to save an execution's display query, label, or feedback. These annotations appear in the caller's browser and query results. Trace details and exports retain the collected evidence.
 
-Use OTLP/HTTP for OpenTelemetry SDKs and Collectors. For SDK environment configuration, set `OTEL_EXPORTER_OTLP_PROTOCOL` to `http/protobuf` or `http/json` and `OTEL_EXPORTER_OTLP_ENDPOINT` to `https://platform.example/v1/projects/your-project/observation/otlp`. The SDK appends `/v1/traces`, `/v1/logs`, or `/v1/metrics`. Use a full URL for any signal-specific endpoint. Set `OTEL_EXPORTER_OTLP_HEADERS` to `Authorization=Bearer%20<project-capture-credential>`. The credential and URL determine the project and reporting identity. [Ingestion REST contract](../../../../apps/server/rest-interfaces/observation-ingestion.openapi.json)
+Use OTLP/HTTP for OpenTelemetry SDKs and Collectors. For SDK environment configuration, set `OTEL_EXPORTER_OTLP_PROTOCOL` to `http/protobuf` or `http/json` and `OTEL_EXPORTER_OTLP_ENDPOINT` to `https://platform.example/v1/projects/your-project/observation/otlp`. The SDK appends `/v1/traces`, `/v1/logs`, or `/v1/metrics`. Use a full URL for any signal-specific endpoint. Set `OTEL_EXPORTER_OTLP_HEADERS` to `Authorization=Bearer%20<project-capture-credential>`. The credential and URL determine the project and reporting identity. [Ingestion REST contract](../../../../apps/server/rest-interfaces/observation/observation-ingestion.openapi.json)
 
 All three signals accept gzip and return HTTP 200 on success. Trace indexing runs asynchronously. The artifact store retains the original Trace bytes and the decoded OTLP JSON envelopes for Logs and Metrics, including resource and scope. Use the `X-Error-Id` and `X-Error-Code` response headers to locate server logs. Run `node --test test/ST/observation/observation-indexed-no-mock.test.mjs` to verify ingestion across two instances. Langfuse uses its dedicated HTTPS endpoint and the `OBSERVATION_LANGFUSE_PUBLIC_KEY` and `OBSERVATION_LANGFUSE_SECRET_KEY` credentials.
 
@@ -176,7 +219,7 @@ OpenCode, JiuwenSwarm, Codex, Pi Agent, Qoder CLI, xiaoO, Hermes, QwenPaw and th
 
 The platform reconstructs sessions from indexed spans. Resume the original session after restarting and keep the collector directory in place. The platform cannot recover events that never reached it. Separate native tasks, workflow runs and collaborating sessions retain distinct Traces.
 
-After updating the JiuwenSwarm collector from the installation page, restart AgentServer. Consecutive turns of the same main Agent session appear under one Trace. USER nodes under the main Agent show the submitted prompts. Each request keeps its original span name and its model and tool calls. Diagnosis uses the user input and skips repeated user history in model requests. The summary shows the first input, latest output and active time excluding waits between turns. Repeated calls to the same model remain searchable by model. This requires Jiuwen SDK exporter hooks. Older SDKs retain their native Trace grouping.
+Once JiuwenSwarm loads the collector, consecutive turns of the same main Agent session appear under one Trace. USER nodes under the main Agent show the submitted prompts. Each request keeps its original span name and its model and tool calls. Diagnosis uses the user input and skips repeated user history in model requests. The summary shows the first input, latest output and active time excluding waits between turns. Repeated calls to the same model remain searchable by model. This requires Jiuwen SDK exporter hooks. Older SDKs retain their native Trace grouping.
 
 For JiuwenSwarm `skill_tool` calls, Trace reads `skill_name` from the arguments, accepts spaces within names, and preserves the original input and output. In team mode, the execution list uses the reported subject ID to filter by Skill. A call that uniquely identifies a member belongs to that member even if its parent span points to the leader. An ambiguous subject does not default to the leader. When the call omits the subject ID, the list checks for a unique `gen_ai.agent.id` match, then follows the parent chain to the nearest subject. The diagnosis timeline shows the load under the calling agent without counting an extra model response or ordinary tool call. Reading `SKILL.md` with a file tool remains an ordinary tool call. Independent Skills named `skill_tool` from other frameworks keep their own executions. When importing an older v2 Trace, the list and detail views use the same rules to identify Jiuwen Skills. The import does not assign the current active version to past calls.
 
@@ -239,7 +282,7 @@ CodeAgent uses a shell wrapper to enable native OTLP Logs on Linux and macOS. Af
 
 AcTrail one-click setup supports Linux and WSL with an existing `actraild` deployment and the official `otel-http` plugin. For manual configuration, set the exporter `endpoint` to the Trace URL shown on the install page. In `[[headers]]`, set `name = "Authorization"` and `value = "Bearer <personal reporting key>"`. The platform identifies AcTrail from its semantic events, retains the original capture profile name, and extracts models, token usage, tool calls, and tool results.
 
-JiuwenSwarm setup registers the observability extension in the data directory. Reinstalling also updates an existing copy under `application_plugins/agent-insight-observability`. Restart an AgentServer that uses `EXTENSION_DIRS` to load the extension and send traces through the built-in exporter. If the server sets an explicit extension allowlist, enable `agent-insight-observability` there.
+JiuwenSwarm setup registers the observability extension in the data directory. Reinstalling also updates an existing copy under `application_plugins/agent-insight-observability`. Once the updated extension is loaded, Workers with SDK exporter hooks read `capture.json` at session start. Rerun the installer to switch endpoints or keys without restarting. If the server sets an explicit extension allowlist, enable `agent-insight-observability` there.
 
 Pi Agent on Linux and macOS uses a local extension and requires Node.js 22.19 or later and Pi CLI 0.82.1 or later. Restart Pi after setup to start reporting traces per task. MCTS (xGovernor) uses the `agent-insight-mcts-run` proxy launcher. Enter the absolute MCTS repository path on the install page. Terminal setup checks the existing configuration and current directory before prompting for it.
 
@@ -346,7 +389,7 @@ Run `npm run observation:migrate`. Platform replicas share PostgreSQL, ClickHous
 
 Start the enrolled device before selecting it in the experiment form. The platform persists the case before pushing the complete command over WebSocket. The device acknowledges receipt and sends progress and the result on that connection. It uploads artifact files through HTTP and returns their references in the result. The scorer verifies the downloaded bytes and their digests before executing the configured scoring command. The report shows scores, failure codes, and submitted files. A device processes one case at a time. The platform rejects late results after cancellation. The device runner enforces its local timeout.
 
-The enrolled device sends raw file bytes to `POST /v1/projects/{projectId}/artifacts`. Its credential is scoped to one Benchmark run. If the upload response is lost, retrying the same file returns the original receipt. An external scorer can use the same endpoint for evidence with its evaluation-specific credential. The existing multipart endpoints remain available to older callers. [Artifact upload REST contract](../../../../apps/server/rest-interfaces/artifact-upload.openapi.json)
+The enrolled device sends raw file bytes to `POST /v1/projects/{projectId}/artifacts`. Its credential is scoped to one Benchmark run. If the upload response is lost, retrying the same file returns the original receipt. An external scorer can use the same endpoint for evidence with its evaluation-specific credential. The existing multipart endpoints remain available to older callers. [Artifact upload REST contract](../../../../apps/server/rest-interfaces/foundation/storage/artifact-upload.openapi.json)
 
 Official Benchmark acceptance requires its runtime, source data or images, the Agent and model, a compatible scorer, and network access for dispatch and callbacks. The isolated system test uses two platform replicas and executes real local commands to compute 0 and 100 from uploaded files. Run `node --import tsx --test test/ST/evaluation/benchmark-native.test.mjs`.
 
@@ -530,7 +573,7 @@ In a standalone account deployment, sign in with your username or email and pass
 
 Choose **Change password** from the personal menu. A regular change requires the current password. After signing in with an activation password, enter and confirm the new password. If saving fails, the form shows the error and keeps your entries so you can correct them.
 
-Opening a protected page such as Experiments, Debug Workbench, or Traces while signed out or after your session expires takes you to the sign-in page. After signing in, you return to the original link with its query parameters.
+A protected page opens the sign-in page when you are signed out or your session expires during use. After signing in, you return to the original link with its query parameters. Only a 401 with `AUTH_REQUIRED` from a workspace API triggers this redirect. See [Sign in and verify](deploy.md#sign-in-and-verify).
 
 Read and update model registration and web search settings at `/v1/projects/{projectId}/platform/model-config`. Test provider connectivity at `/test` under the same path. Saved model configurations are scoped by project and account. Evaluation, diagnosis, and optimization use these models through their own workflows.
 
@@ -544,7 +587,7 @@ After **Test & Save** succeeds, the model card and **Health Check** panel show t
 
 If the connection test succeeds but the save outcome is unconfirmed, return to Model Registry to check the latest configurations before trying again.
 
-Ordinary device experiments start a fresh OpenCode v2 session with the device’s local configuration and tool permissions. Install the OpenCode collector from the same platform version. Set `DEVICE_OPENCODE_BINARY` to the binary’s absolute path and optionally set `DEVICE_OPENCODE_WORKING_DIRECTORY` to the working directory’s absolute path. The device process’s startup directory is the default. `DEVICE_OPENCODE_CONFIG`, `DEVICE_OPENCODE_MODEL`, and `DEVICE_OPENCODE_AGENT` are optional overrides. A model selected by the experiment takes priority. OpenCode uses its local defaults for omitted settings.
+Ordinary device experiments start a fresh OpenCode v2 session with the device’s local configuration and tool permissions. Install the OpenCode collector from the same platform version. Set `DEVICE_OPENCODE_BINARY` to the binary’s absolute path and optionally set `DEVICE_OPENCODE_WORKING_DIRECTORY` to the working directory’s absolute path. The device process’s startup directory is the default. `DEVICE_OPENCODE_CONFIG`, `DEVICE_OPENCODE_MODEL`, and `DEVICE_OPENCODE_AGENT` are optional overrides. A model selected by the experiment takes priority. Fixed and generic targets use `DEVICE_OPENCODE_AGENT` or `build` by default. [Harbor v5](harbor-benchmark.md#device-execution-for-ordinary-experiments) creates a separate workspace for each invocation and returns the source Trial with the Trace.
 
 The long-running worker uses the project's Node.js `ws` dependency and its device Bearer credential to open a WebSocket at `/v1/projects/{projectId}/clients/{clientId}/commands`. The platform pushes the complete command after persisting it. The device saves the command locally and uses the same connection to acknowledge receipt and return the result. On reconnect the worker signals readiness so unacknowledged commands can be delivered after their lease expires. A reverse proxy must forward the WebSocket Upgrade headers for the command path and keep the connection open beyond the 30-second heartbeat interval. Verify a `101` response separately from HTTP reachability. Use HTTPS/WSS for non-loopback addresses.
 
@@ -553,6 +596,8 @@ Device heartbeats, capabilities, RAS configuration and events, and ordinary expe
 Before upgrading the server, update devices that still acknowledge commands, submit results or report capabilities over HTTP. The resident client sends `ACK`, `RESULT` and `device.capabilities` over WebSocket. Fault trials use `fault.execute` and receive `CANCEL` on the same connection. Standalone RAS sync retains HTTP heartbeats, configuration snapshots and load receipts. For legacy Claude hooks, the local relay converts context supplements into OTLP Logs before sending them to the platform.
 
 The device returns the captured OTLP Trace in the existing command result. The experiment report opens the root Agent, child Agents, model calls, and tools recorded during that same session. If the device process is interrupted after starting a command and has no saved result, it reports the interruption on restart to avoid running the tools again. Cancelling the experiment stops platform-side scoring. The device process ends according to its local timeout or shutdown.
+
+Custom evaluators use [OpenCode in the grading sandbox](deploy.md#run-custom-evaluator-skill-scripts) to run scripts from the pinned Skill snapshot. Model credentials stay with the API. No separate script runner is required.
 
 Built-in evaluators are versioned in `extensions/evaluation/evaluators/registry.json`. When scoring an existing Trace or running a device that produces Trace evidence, trajectory evaluators read the pinned snapshot through the evaluation interface. Server execution targets that only return text use result evaluators. Model judges use the experiment owner’s configuration or the deployment model. Turn rules, Skill triggers, and fault detection are left unscored when their required evidence is unavailable.
 
@@ -651,7 +696,7 @@ Select **Retry** to show the case as evaluating and update the execution panel�
 
 Open `/diagnosis` to diagnose an execution or selected zero-based steps. Task details use `/diagnosis/runs/[runId]`. Trace and experiment entry points submit to the same diagnosis task service. Trace details and diagnosis reports offer independent Skills step verification. Completed reports with a pinned Skill version and linked findings can create a Skill optimization plan; confirm it in Copilot to generate a candidate. An experiment context is optional for plan creation, and a retest source can be selected later.
 
-Project REST endpoints under `/v1/projects/{projectId}/diagnosis/` submit/list `runs`, read `runs/{id}`, read `runs/{id}/artifacts/{key}`, and stop `runs/{id}/stop`. Lists return `{items,nextCursor?}` with an optional execution filter and page size from 1 to 100; filtering and pagination include only protocol tasks for registered analyzers. Catalog names are optional task-bound artifacts, not a global plugin HTTP endpoint. Retry submissions with the same `Idempotency-Key` and body. See the [OpenAPI contract](../../../../apps/server/rest-interfaces/diagnosis.openapi.json).
+Project REST endpoints under `/v1/projects/{projectId}/diagnosis/` submit/list `runs`, read `runs/{id}`, read `runs/{id}/artifacts/{key}`, and stop `runs/{id}/stop`. Lists return `{items,nextCursor?}` with an optional execution filter and page size from 1 to 100; filtering and pagination include only protocol tasks for registered analyzers. Catalog names are optional task-bound artifacts, not a global plugin HTTP endpoint. Retry submissions with the same `Idempotency-Key` and body. See the [OpenAPI contract](../../../../apps/server/rest-interfaces/diagnosis/diagnosis.openapi.json).
 
 Trace-backed Case diagnoses and ordinary Trace diagnoses use the same Trace strategy. Benchmark cases with readable text artifacts can use the artifact strategy without a Trace. Both strategies share the task lifecycle and report workbench, and preview and submission use the same evidence capability checks.
 

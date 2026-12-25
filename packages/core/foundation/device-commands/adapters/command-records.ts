@@ -23,9 +23,10 @@ interface Row {
   state: StoredDelivery['state'];
   attempt: number;
   result: string | null;
+  result_saved: number;
 }
 
-const fields = 'message_id, request_key, fingerprint, envelope, state, attempt, result';
+const fields = 'message_id, request_key, fingerprint, envelope, state, attempt, result, result_saved';
 const inScope = 'project_id = $1 AND client_id = $2';
 const inIdentity = inScope + ' AND message_id = $3';
 
@@ -78,11 +79,12 @@ const readReadyClients = statement<'read', { projectId: string; clientIds: reado
 
 const saveTransition = statement<'write', Identity & StoredDelivery & { requireActiveLease: boolean }, never>(
   'write', 'device-commands.save-transition',
-  `UPDATE device_command_deliveries SET state = $4, result = $5, lease_until = NULL
+  `UPDATE device_command_deliveries SET state = $4, result = $5, lease_until = NULL, result_saved = $7
    WHERE ${inIdentity} AND (NOT $6::boolean OR lease_until > clock_timestamp())`,
   input => [
     input.projectId, input.clientId, input.messageId, input.state,
     'result' in input ? JSON.stringify(input.result) : null, input.requireActiveLease,
+    'resultSaved' in input && input.resultSaved ? 1 : 0,
   ],
 );
 
@@ -96,7 +98,7 @@ function fromRow(row: Row | undefined): StoredDelivery | undefined {
     if (result.outcome !== state) throw new Error('Stored command result state mismatch');
     return { envelope, attempt, state, result };
   }
-  return { envelope, attempt, state };
+  return { envelope, attempt, state, ...(state === 'received' && row.result_saved === 1 && { resultSaved: true }) };
 }
 
 function scoped(context: CallContext, clientId: string): Scope {
@@ -171,7 +173,7 @@ export function createDeviceCommandRecords(runner: TransactionRunner<CallContext
       return clientIds.length ? runReadReadyClients(context, [...new Set(clientIds)], kind) : [];
     },
     acknowledge(context, clientId, messageId, ack) {
-      return transition(context, clientId, messageId, previous => acknowledgeDelivery(previous, ack), ack.attempt !== undefined);
+      return transition(context, clientId, messageId, previous => acknowledgeDelivery(previous, ack), ack.attempt !== undefined && !ack.resultSaved);
     },
     complete(context, clientId, messageId, result) {
       return transition(context, clientId, messageId, previous => finishDelivery(previous, result));

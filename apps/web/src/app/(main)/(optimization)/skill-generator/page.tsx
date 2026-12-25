@@ -1,6 +1,6 @@
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
 import { getServerI18n } from '@/i18n/server';
-import { SkillGenerator } from '@/components/optimization/SkillGenerator';
+import { SkillGenerator } from '@/components/modules/optimization/SkillGenerator';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata() {

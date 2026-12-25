@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { canRecheckStaticQuality, createSkillCandidateClient } from '../../../../../apps/web/src/lib/api/skill-candidates';
+import { canRecheckStaticQuality, createSkillCandidateClient } from '../../../../../apps/web/src/lib/api/modules/optimization/skill-candidates';
 
 test('scope review to the selected version and require an inactive publication', async () => {
   assert.equal(canRecheckStaticQuality({ hasRetestableSource: true, sourceExperimentId: 'exp-1' }), false);

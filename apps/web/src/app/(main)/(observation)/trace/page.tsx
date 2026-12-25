@@ -1,6 +1,6 @@
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
-import { TraceSearch } from '@/components/observation/TraceSearch';
-import { TraceLegacyLink } from '@/components/observation/TraceLegacyLink';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
+import { TraceSearch } from '@/components/modules/observation/TraceSearch';
+import { TraceLegacyLink } from '@/components/modules/observation/TraceLegacyLink';
 
 export const dynamic = 'force-dynamic';
 

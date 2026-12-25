@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
-import { createDiagnosisController } from '../../../../../apps/server/src/controllers/diagnosis';
-import { createProjectAccess, json } from '../../../../../apps/server/src/http/project-request';
+import { createDiagnosisController } from '../../../../../apps/server/src/controllers/diagnosis/diagnosis';
+import { createProjectAccess, json } from '../../../../../apps/server/src/http/shared/project-request';
 import { createDiagnosisMock } from '../../../../../packages/core/diagnosis/adapters/diagnosis-mock';
 import { createErrorReporter, httpStatusForError } from '../../../../../packages/core/foundation/common/errors/runtime';
 import { createBootstrapAccess } from '../../../../../packages/core/project-auth/adapters/credentials/bootstrap-token';
-import { createDiagnosisClient } from '../../../../../apps/web/src/lib/api/diagnosis';
-import { readServerEvents } from '../../../../../apps/web/src/lib/api/event-stream';
-import { createFaultHistoryClient } from '../../../../../apps/web/src/lib/api/fault-history';
+import { createDiagnosisClient } from '../../../../../apps/web/src/lib/api/modules/diagnosis/diagnosis';
+import { readServerEvents } from '../../../../../apps/web/src/lib/api/shared/event-stream';
+import { createFaultHistoryClient } from '../../../../../apps/web/src/lib/api/modules/observation/fault-history';
 
 test('diagnosis Mock follows run lifecycle and persists idempotent conversation replies through REST and the shared SSE decoder', async () => {
   const projectId = 'diagnosis-mock-test';
@@ -127,7 +127,7 @@ test('diagnosis Mock follows run lifecycle and persists idempotent conversation 
 
 
 test('diagnosis execution REST returns one filtered page and total with authorized, bounded query parameters', async t => {
-  const { createDiagnosisExecutionController } = await import('../../../../../apps/server/src/controllers/diagnosis-executions');
+  const { createDiagnosisExecutionController } = await import('../../../../../apps/server/src/controllers/diagnosis/diagnosis-executions');
   const { createDiagnosisExecutionQueries } = await import('../../../../../packages/core/diagnosis/application/diagnosis-execution-queries');
   const owner = { projectId: 'p', workspaceId: 'p', principalId: 'owner', requestId: 'r' };
   let reads = 0; const queries: unknown[] = [];
@@ -159,7 +159,7 @@ test('diagnosis execution REST returns one filtered page and total with authoriz
 
 
 test('unreviewed REST cursors retain their first-page membership version across changes and service instances', async t => {
-  const { createDiagnosisExecutionController } = await import('../../../../../apps/server/src/controllers/diagnosis-executions');
+  const { createDiagnosisExecutionController } = await import('../../../../../apps/server/src/controllers/diagnosis/diagnosis-executions');
   const { createDiagnosisExecutionQueries } = await import('../../../../../packages/core/diagnosis/application/diagnosis-execution-queries');
   const { createClickHouseTraceBrowserIndex } = await import('../../../../../packages/core/observation/adapters/clickhouse-browser-index');
   const owner = { projectId: 'p', workspaceId: 'p', principalId: 'owner', requestId: 'r' };

@@ -2,7 +2,9 @@
 
 [Documentation](../../../README.md) · [简体中文](../../../zh/how-to/evaluation/experiments.md)
 
-A recorded trace can be scored offline. To generate a new one, check **Client Config** for an online device advertising the Agent. Some Agents appear only as historical sources.
+The device can be offline when you score a recorded trace. To generate a new one, check **Client Config** for an online device advertising the Agent. Some Agents appear only as historical sources.
+
+Before scoring, ask the administrator to [prepare the verifier image](../platform/deploy.md#prepare-the-verifier-image). The server sandbox scores recorded traces, including exact matches.
 
 ## First score
 

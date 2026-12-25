@@ -1,3 +1,5 @@
+import { pendingTraceLink } from '../application/experiment-trace-links';
+import { readTraceLinks, traceSchedule, type TraceSchedule } from './experiment-trace-links';
 import { notifyWork } from '../../foundation/storage/runtime/work-notifications';
 import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { hasStorageUniqueConflict } from '../../foundation/storage/runtime/transaction-failure';
@@ -41,7 +43,7 @@ interface ListRow extends ViewRow {
   watch_mode: boolean;
 }
 
-interface ReportRow extends ViewRow {
+interface ReportRow extends ViewRow, TraceSchedule {
   case_progress_json: string | null;
   job_id: string | null;
   completed_cases: number;
@@ -81,7 +83,7 @@ type OwnedExperiment = OwnerScope & { id: string };
 type OperationKey = OwnerScope & { key: string };
 type Job = WorkspaceScope & { jobId: string; leaseToken: string };
 type JobClaim = WorkspaceScope & { leaseToken: string; leaseMs: number; runtimes: readonly { key: string; version: string }[] };
-type CaseCheckpoint = Job & { caseId: string; results: readonly CaseResult[] };
+type CaseCheckpoint = Job & { caseId: string; results: readonly CaseResult[]; caseOrder: ReadonlyMap<string, number> };
 type JobCompletion = Job & { errorId?: string; errorCode?: string };
 const workspaceValues = (input: WorkspaceScope) => [input.projectId, input.workspaceId];
 const ownerValues = (input: OwnerScope) => [...workspaceValues(input), input.ownerId];
@@ -134,7 +136,7 @@ const listScoreAdjustments = statement<'read', OwnerScope & { ids: string[] }, {
   input => [...ownerValues(input), input.ids],
 );
 const findReport = statement<'read', OwnedExperiment, ReportRow>(
-  'read', 'evaluation.experiment-report', `SELECT ${viewColumns}, job_id, completed_cases, total_cases, results_json, error_id, error_code, case_progress_json
+  'read', 'evaluation.experiment-report', `SELECT ${viewColumns}, job_id, completed_cases, total_cases, results_json, error_id, error_code, case_progress_json, trace_links_json, trace_link_due_ms
     FROM evaluation_experiments WHERE ${owned}`,
   experimentValues,
 );
@@ -236,9 +238,13 @@ const renameExperiment = statement<'write', OwnedExperiment & { name: string }, 
   'write', 'evaluation.rename-experiment', `UPDATE evaluation_experiments SET name=$5 WHERE ${owned} RETURNING ${viewColumns}`,
   input => [...experimentValues(input), input.name],
 );
-const lockExperiment = statement<'lock', OwnedExperiment, { state: Experiment['state']; job_id: string | null }>(
-  'lock', 'evaluation.lock-experiment', `SELECT state, job_id FROM evaluation_experiments WHERE ${owned}`,
-  experimentValues,
+type StartTarget = { state: Experiment['state']; job_id: string | null };
+const targetSql = `SELECT state, job_id FROM evaluation_experiments WHERE ${owned}`;
+const findTarget = statement<'read', OwnedExperiment, StartTarget>(
+  'read', 'evaluation.find-start-target', targetSql, experimentValues,
+);
+const lockExperiment = statement<'lock', OwnedExperiment, StartTarget>(
+  'lock', 'evaluation.lock-experiment', targetSql, experimentValues,
 );
 type CopyOperation = OwnedExperiment & {
   copyId: string; name: string; createdAt: string; runId: string; key: string; requestDigest: string;
@@ -275,7 +281,7 @@ const findStart = statement<'read', OperationKey, StartRow>(
 );
 const cancelExperiment = statement<'write', OwnedExperiment, never>(
   'write', 'evaluation.cancel-experiment', `UPDATE evaluation_experiments
-    SET state='cancelled', lease_token=NULL, lease_until=NULL
+    SET state='cancelled', lease_token=NULL, lease_until=NULL, trace_links_json=NULL, trace_link_due_ms=NULL
     WHERE ${owned} AND state IN ('draft', 'queued', 'running')`,
   experimentValues,
 );
@@ -297,15 +303,15 @@ const lockProgress = statement<'lock', Job, { case_progress_json: string | null 
 const writeProgress = statement<'write', Job & { json: string }, never>(
   'write', 'evaluation.write-case-progress', `UPDATE evaluation_experiments SET case_progress_json=$5 WHERE ${ownsJob}`,
   q => [...jobValues(q), q.json]);
-const lockCheckpoint = statement<'lock', CaseCheckpoint, { results_json: string | null; case_progress_json: string | null }>(
-  'lock', 'evaluation.lock-experiment-checkpoint', `SELECT results_json, case_progress_json FROM evaluation_experiments WHERE ${ownsCheckpoint}`,
+const lockCheckpoint = statement<'lock', CaseCheckpoint, TraceSchedule & { results_json: string | null; case_progress_json: string | null }>(
+  'lock', 'evaluation.lock-experiment-checkpoint', `SELECT results_json, case_progress_json, trace_links_json, trace_link_due_ms FROM evaluation_experiments WHERE ${ownsCheckpoint}`,
   jobValues,
 );
-const checkpointExperimentCase = statement<'write', CaseCheckpoint & { resultsJson: string; progressJson: string | null }, never>(
+const checkpointExperimentCase = statement<'write', CaseCheckpoint & TraceSchedule & { resultsJson: string; progressJson: string | null }, never>(
   'write', 'evaluation.checkpoint-experiment-case', `UPDATE evaluation_experiments
-    SET completed_cases=completed_cases+1, results_json=$5, case_progress_json=$6
+    SET completed_cases=completed_cases+1, results_json=$5, case_progress_json=$6, trace_links_json=$7, trace_link_due_ms=$8
     WHERE ${ownsCheckpoint}`,
-  input => [...jobValues(input), input.resultsJson, input.progressJson],
+  input => [...jobValues(input), input.resultsJson, input.progressJson, input.trace_links_json, input.trace_link_due_ms],
 );
 const finishExperiment = statement<'write', JobCompletion, never>(
   'write', 'evaluation.finish-experiment', `UPDATE evaluation_experiments SET
@@ -392,17 +398,25 @@ async function readReport(session: ReadSession, selector: OwnedExperiment, inclu
   if (!row.job_id || row.state === 'draft') return { experiment, results };
   const progress = JSON.parse(row.case_progress_json ?? '{}') as Record<string, OrdinaryCaseExecution>;
   for (const caseId of retries?.cases.keys() ?? []) delete progress[caseId];
+  const pendingIds = new Set(readTraceLinks(row, Date.now()).map(link => link.caseId));
+  for (const id of pendingIds) {
+    if (Object.hasOwn(progress, id)) progress[id] = { ...progress[id], traceLinkPending: true };
+  }
   const completedCases = countCompletedCases(experiment.plan.evaluators, results, retries);
   // The latest operation may have succeeded for a different evaluator on the same case.
   for (const [caseId, retry] of retries?.cases ?? []) {
     if (retry.state !== 'completed' || !retry.progress) continue;
+    const traceId = results.find(result => result.caseId === caseId && result.traceId)?.traceId;
+    const current = { ...retry.progress, ...(pendingIds.has(caseId) && { traceLinkPending: true }),
+      ...(traceId && { traceId, traceUnavailable: false }) };
+    retries?.cases.set(caseId, { ...retry, progress: current });
     const pending = experiment.plan.evaluators.flatMap(evaluator => {
       const error = retries?.failed.get(resultKey({ caseId, evaluator }));
       return error ? [{ evaluator, error }] : [];
     });
     if (!pending.length) continue;
     const { code, message } = pending[0].error;
-    retries?.cases.set(caseId, { ...retry, progress: { ...retry.progress, phase: 'evaluation', failed: true,
+    retries?.cases.set(caseId, { ...retry, progress: { ...current, phase: 'evaluation', failed: true,
       failure: { code, message }, evaluators: [...retry.progress.evaluators,
         ...pending.map(({ evaluator }) => ({ ...evaluator, state: 'failed' as const }))] } });
   }
@@ -418,8 +432,14 @@ async function readReport(session: ReadSession, selector: OwnedExperiment, inclu
       ...(row.error_code ? { errorCode: row.error_code } : {}),
     },
     results,
+    ...(pendingIds.size > 0 && { traceLinksPending: true }),
     ...(baselineTrend && { baselineTrend }),
   };
+}
+
+function requireTarget(row: StartTarget | undefined) {
+  if (!row) throw failure('EXPERIMENT_NOT_FOUND', 'not-found', '找不到该实验。');
+  return row;
 }
 
 async function readCopy(session: ReadSession, selector: OperationKey & { requestDigest: string }) {
@@ -434,6 +454,14 @@ async function readCopy(session: ReadSession, selector: OperationKey & { request
 function startReceipt(row: StartRow, id: string) {
   if (row.experiment_id !== id) throw failure('EXPERIMENT_OPERATION_CONFLICT', 'conflict', '该操作编号已用于启动其他实验。');
   return { id: row.job_id };
+}
+
+async function inspectStart(session: ReadSession, selector: OwnedExperiment & OperationKey, target: StartTarget) {
+  const [previous] = await session.query(findStart, selector);
+  if (previous) return { kind: 'replay', receipt: startReceipt(previous, selector.id) } as const;
+  if (target.job_id) return { kind: 'register-key' } as const;
+  if (target.state !== 'draft') throw failure('EXPERIMENT_STATE_CONFLICT', 'conflict', '当前状态无法启动实验。');
+  return { kind: 'queue' } as const;
 }
 
 export function createExperimentRecords(runner: TransactionRunner<WorkspaceContext>, projectId: string): ExperimentRecords {
@@ -493,20 +521,23 @@ export function createExperimentRecords(runner: TransactionRunner<WorkspaceConte
     const { rows: [row] } = await session.execute(renameExperiment, { ...scope(context), id, name });
     return row && view(row);
   });
+  // Release the snapshot before grading preparation. Recheck under lock when dispatching.
+  const inspectStartOperation = storage.snapshot('inspect-start',
+    async (session, _context, selector: OwnedExperiment & OperationKey) => {
+      const [row] = await session.query(findTarget, selector);
+      return inspectStart(session, selector, requireTarget(row));
+    });
   const startOperation = storage.transaction('start',
     async (
       session, _context,
       selector: OwnedExperiment & OperationKey,
-      id: string,
       runId: string,
     ) => {
       const [row] = await session.lockRows(lockExperiment, selector, 'exclusive');
-      if (!row) throw failure('EXPERIMENT_NOT_FOUND', 'not-found', '找不到该实验。');
-      const [previous] = await session.query(findStart, selector);
-      if (previous) return startReceipt(previous, id);
+      const action = await inspectStart(session, selector, requireTarget(row));
+      if (action.kind === 'replay') return action.receipt;
       const jobId = row.job_id ?? runId;
       if (!row.job_id) {
-        if (row.state !== 'draft') throw failure('EXPERIMENT_STATE_CONFLICT', 'conflict', '当前状态无法启动实验。');
         const queued = await session.execute(queueExperiment, { ...selector, jobId });
         if (!queued.affectedRows) throw failure('EXPERIMENT_STATE_CONFLICT', 'conflict', '当前状态无法启动实验。');
         await activateExperimentWatch(session, selector);
@@ -514,17 +545,6 @@ export function createExperimentRecords(runner: TransactionRunner<WorkspaceConte
       }
       await session.execute(insertStart, { ...selector, jobId });
       return { id: jobId };
-    });
-  const replayStartOperation = storage.snapshot('replay-start',
-    async (
-      session, _context,
-      selector: OwnedExperiment & OperationKey,
-      error: unknown,
-      id: string,
-    ) => {
-      const [previous] = await session.query(findStart, selector);
-      if (!previous) throw error;
-      return startReceipt(previous, id);
     });
   const copyAndStartOperation = storage.transaction('copy-and-start',
     async (
@@ -539,14 +559,15 @@ export function createExperimentRecords(runner: TransactionRunner<WorkspaceConte
       return { id: copied.experiment_id, runId: copied.job_id };
     });
   const replayCopyOperation = storage.snapshot('replay-copy',
-    (
-      session, _context,
-      selector: CopyOperation,
-    ) =>
-      readCopy(session, selector));
+    async (session, _context, selector: OwnedExperiment & OperationKey & { requestDigest: string }) => {
+      const [row] = await session.query(findTarget, selector);
+      requireTarget(row);
+      return readCopy(session, selector);
+    });
   const cancelOperation = storage.transaction('cancel',
     async (session, _context, selector: OwnedExperiment) => {
-      await session.execute(cancelExperiment, selector);
+      const cancelled = await session.execute(cancelExperiment, selector);
+      if (cancelled.affectedRows) await notifyWork(session, 'device-execution');
       return readReport(session, selector);
     });
   const claimOperation = storage.transaction('claim',
@@ -573,9 +594,9 @@ export function createExperimentRecords(runner: TransactionRunner<WorkspaceConte
       (await session.execute(renewExperiment, selector)).affectedRows === 1);
   const progressOperation = storage.transaction('case-progress', async (session, _context, q: Job, caseId: string, progress: OrdinaryCaseExecution) => {
     const [row] = await session.lockRows(lockProgress, q, 'exclusive');
-    if (!row) return;
+    if (!row) return false;
     const previous = row.case_progress_json ? JSON.parse(row.case_progress_json) as Record<string, OrdinaryCaseExecution> : {};
-    await session.execute(writeProgress, { ...q, json: JSON.stringify({ ...previous, [caseId]: progress }) });
+    return (await session.execute(writeProgress, { ...q, json: JSON.stringify({ ...previous, [caseId]: progress }) })).affectedRows === 1;
   });
   const checkpointOperation = storage.transaction('checkpoint-case',
     async (session, _context, selector: CaseCheckpoint) => {
@@ -586,7 +607,10 @@ export function createExperimentRecords(runner: TransactionRunner<WorkspaceConte
         throw new Error('Case checkpoint requires matching evaluation results');
       }
       if (completed.some(row => row.caseId === selector.caseId)) return true;
-      const resultsJson = JSON.stringify([...completed, ...selector.results]);
+      // Grades arrive out of order. Keep reports in the frozen dataset order, including after takeover.
+      const { caseOrder } = selector;
+      const resultsJson = JSON.stringify([...completed, ...selector.results].sort((a, b) =>
+        (caseOrder.get(a.caseId) ?? caseOrder.size) - (caseOrder.get(b.caseId) ?? caseOrder.size)));
       let progressJson = row.case_progress_json;
       const caseId = selector.results[0]?.caseId;
       if (caseId && progressJson) {
@@ -601,7 +625,13 @@ export function createExperimentRecords(runner: TransactionRunner<WorkspaceConte
           progressJson = JSON.stringify(progress);
         }
       }
-      return (await session.execute(checkpointExperimentCase, { ...selector, resultsJson, progressJson })).affectedRows === 1;
+      const now = Date.now();
+      const pending = readTraceLinks(row, now);
+      const link = pendingTraceLink(selector.results, now);
+      if (link) pending.push(link);
+      return (await session.execute(checkpointExperimentCase, {
+        ...selector, resultsJson, progressJson, ...traceSchedule(pending),
+      })).affectedRows === 1;
     });
   const finishOperation = storage.transaction('finish',
     async (
@@ -639,13 +669,21 @@ export function createExperimentRecords(runner: TransactionRunner<WorkspaceConte
       return reportOperation(context, selector, includeBaseline);
     },
     rename: renameOperation,
+    async inspectStart(context, id, key) {
+      return inspectStartOperation(context, { ...scope(context), id, key });
+    },
+    async findCopy(context, id, key, requestDigest) {
+      return replayCopyOperation(context, { ...scope(context), id, key, requestDigest });
+    },
     async start(context, id, { runId, key }) {
       const selector = { ...scope(context), id, key };
       try {
-        return await startOperation(context, selector, id, runId);
+        return await startOperation(context, selector, runId);
       } catch (error) {
         if (!isUniqueViolation(error)) throw error;
-        return replayStartOperation(context, selector, error, id);
+        const action = await inspectStartOperation(context, selector);
+        if (action.kind !== 'replay') throw error;
+        return action.receipt;
       }
     },
     async copyAndStart(context, id, input) {
@@ -672,10 +710,10 @@ export function createExperimentRecords(runner: TransactionRunner<WorkspaceConte
       return renewOperation(context, selector);
     },
     async recordCaseProgress(context, jobId, leaseToken, caseId, progress) {
-      await progressOperation(context, { ...scope(context), jobId, leaseToken }, caseId, progress);
+      return progressOperation(context, { ...scope(context), jobId, leaseToken }, caseId, progress);
     },
-    async checkpointCase(context, jobId, leaseToken, caseId, results) {
-      return checkpointOperation(context, { ...scope(context), jobId, leaseToken, caseId, results });
+    async checkpointCase(context, jobId, leaseToken, caseId, results, caseOrder) {
+      return checkpointOperation(context, { ...scope(context), jobId, leaseToken, caseId, results, caseOrder });
     },
     async finish(context, jobId, leaseToken, result) {
       const selector = { ...scope(context), jobId, leaseToken, ...result };

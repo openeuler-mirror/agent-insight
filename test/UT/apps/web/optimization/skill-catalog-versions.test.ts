@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   adjacentSkillVersions, compareSkillVersions, skillCatalogVersionLabel, skillVersionFileChange, toggleSkillVersionSelection,
-} from '../../../../../apps/web/src/components/skills/skill-catalog-versions';
+} from '../../../../../apps/web/src/lib/modules/optimization/skill-catalog-versions';
 
 test('version navigation follows catalog order without moving outside the ends', () => {
   const versions = [10, 8, 5, 2].map(version => ({ version }));

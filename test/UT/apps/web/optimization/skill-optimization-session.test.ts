@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createSkillOptimizationSessionApi, isRepairSession } from '../../../../../apps/web/src/lib/api/skill-optimization-session';
+import { createSkillOptimizationSessionApi, isRepairSession } from '../../../../../apps/web/src/lib/api/modules/optimization/skill-optimization-session';
 
 test('uses the selected version for session and plan actions including v0', async () => {
   assert.equal(isRepairSession('wb-native-repair-1'), true);

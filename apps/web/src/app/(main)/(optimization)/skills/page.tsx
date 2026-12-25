@@ -1,7 +1,7 @@
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
-import { SkillLibraryCatalog } from '@/components/skills/SkillLibrary';
-import { SkillLibraryShell } from '@/components/skills/SkillLibraryShell';
-import { SkillWorkbench } from '@/components/skill-workbench/SkillWorkbench';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
+import { SkillLibraryCatalog } from '@/components/modules/optimization/library/SkillLibrary';
+import { SkillLibraryShell } from '@/components/modules/optimization/library/SkillLibraryShell';
+import { SkillWorkbench } from '@/components/modules/optimization/workbench/SkillWorkbench';
 
 export const dynamic = 'force-dynamic';
 

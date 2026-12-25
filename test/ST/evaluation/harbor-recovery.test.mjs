@@ -70,7 +70,7 @@ async function runReplica(options) {
     harborExecutionLeaseMs: leaseMs, harborWorkerLeaseMs: leaseMs,
     devices: { async listRegistered() {
       return [{ id: clientId, name: 'Device', hostname: null, status: 'online', platforms: [
-        { id: 'opencode', models: ['model'] },
+        { id: 'opencode', models: ['model'], benchmarkAgents: [{ id: 'build', models: ['model'] }] },
         { id: 'openjiuwen', models: ['enterprise-model', 'personal-model'],
           evaluationAgents: [{ id: enterpriseAgent, label: 'Fixture enterprise agent', models: ['enterprise-model'] }], benchmarkAgents: [
           { id: 'jiuwenswarm', models: ['personal-model'] }, { id: enterpriseAgent, models: ['enterprise-model'] },
@@ -125,7 +125,7 @@ async function runReplica(options) {
     register: (preparation = true) => service.deviceSocket.register(context, clientId, true, preparation),
     async prepareCheck(requestId) {
       const dataset = await service.dataset(context);
-      return service.prepare(context, { clientId, platform: 'opencode', agent: 'opencode', model: 'model',
+      return service.prepare(context, { clientId, platform: 'opencode', agent: 'build', model: 'model',
         timeoutSeconds: 4, concurrency: 2, caseIds: [dataset.cases[0].id], requestId, datasetId: dataset.id, mode: 'trigger' });
     },
     claimCheck: () => service.deviceSocket.claim(context, clientId, true, true),
@@ -133,7 +133,7 @@ async function runReplica(options) {
     preparation: id => service.preparation(context, id),
     async create(key = 'create', count = 2, enterprise = false) {
       const dataset = await service.dataset(context);
-      const selection = { clientId, platform: 'opencode', agent: 'opencode', model: 'model',
+      const selection = { clientId, platform: 'opencode', agent: 'build', model: 'model',
         timeoutSeconds: 4, concurrency: 2, caseIds: dataset.cases.slice(0, count).map(row => row.id),
         ...(enterprise && { platform: 'openjiuwen', agent: enterpriseAgent, model: 'enterprise-model' }) };
       const prep = await service.prepare(context, { ...selection, requestId: 'prepare-' + key, datasetId: dataset.id, mode: 'trigger' });

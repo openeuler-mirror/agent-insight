@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import type { CodingDemoService } from '../../../../packages/core/coding-demo/interfaces/coding-demo-service';
 import { DEMO_STEPS } from '../../../../packages/core/coding-demo/interfaces/types';
-import { json, readJsonPayload, type ProjectRequest } from '../http/project-request';
+import { json, readJsonPayload, type ProjectRequest } from '../http/shared/project-request';
 
 const session = /^\/v1\/platform\/coding-demo\/sessions\/(demo_[a-f0-9]{24})(\/actions)?$/;
 const createInput = z.object({ clientId: z.string().regex(/^[A-Za-z0-9_.-]{1,128}$/).optional() }).strict();

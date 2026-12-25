@@ -6,7 +6,7 @@ Start with an [online device](device.md). This walkthrough follows the reasoning
 
 ## Distinguish account settings from device overrides
 
-The [account contract](../../../../apps/server/rest-interfaces/ras-capabilities.openapi.json) exposes `/v1/platform/agent-ras/catalog` and `/v1/platform/agent-ras/config`. For Client Config, follow the [device contract](../../../../apps/server/rest-interfaces/platform-clients.openapi.json) and [page requests](../../../../apps/web/src/lib/api/client-ras-config.ts). The paths below share the prefix `/v1/platform/reliability`.
+The [account contract](../../../../apps/server/rest-interfaces/foundation/device-management/ras-capabilities.openapi.json) exposes `/v1/platform/agent-ras/catalog` and `/v1/platform/agent-ras/config`. For Client Config, follow the [device contract](../../../../apps/server/rest-interfaces/foundation/device-management/platform-clients.openapi.json) and [page requests](../../../../apps/web/src/lib/api/modules/foundation/device-management/client-ras-config.ts). The paths below share the prefix `/v1/platform/reliability`.
 
 | Operation | Method and relative path | Check |
 | --- | --- | --- |

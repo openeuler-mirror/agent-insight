@@ -78,6 +78,7 @@ export interface ExperimentDeviceTarget {
   readonly teamAssets?: readonly TeamAsset[];
   readonly supportsMultiTurn?: boolean;
   readonly supportsSkillSnapshot?: boolean;
+  readonly supportsParallelSkillCases?: boolean;
   readonly supportsFaultInjection: boolean;
 }
 
@@ -135,6 +136,7 @@ export interface ExperimentCase extends Pick<EvaluatorInput, 'conversation' | 's
   readonly id: string;
   readonly input: string;
   readonly datasetInput?: string;
+  readonly sourceTrial?: ArtifactRef;
   readonly recordedInput?: string;
   readonly reference: string;
   readonly output?: EvaluationValue;
@@ -150,7 +152,7 @@ export type FrozenExperimentPlan = ExperimentPlan & {
 };
 
 export type ExperimentState = 'draft' | 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
-export type CaseResult = EvaluatorResult & { readonly teamSnapshot?: TraceEvidence; readonly traceId?: string; readonly actualOutput?: string };
+export type CaseResult = EvaluatorResult & { readonly teamSnapshot?: TraceEvidence; readonly sourceTrial?: ArtifactRef; readonly traceId?: string; readonly actualOutput?: string };
 
 export interface ExperimentExecutor {
   readonly key: string;
@@ -164,11 +166,14 @@ export interface ExperimentExecutor {
     readonly timeoutMs: number;
     readonly parallelCases?: true;
     readonly conversation?: ExecutionConversation;
+    readonly needsTrace?: boolean;
+    /** Frees one answer slot. The executor still owes a validated result before scoring. */
+    readonly onAnswered?: () => void;
     readonly waitingForTrace?: () => Promise<void>;
     readonly collaboration?: TeamExecution;
     readonly deviceSelection?: ExperimentDeviceSelection;
     readonly skillExecution?: DeviceSkillExecution;
-  }): Promise<AgentRuntimeOutput>;
+  }): Promise<AgentRuntimeOutput & { sourceTrial?: ArtifactRef; traceUnavailable?: boolean }>;
 }
 
 export interface ExperimentListSummary {
@@ -207,6 +212,9 @@ export interface SkillExperimentComparison {
 }
 
 export interface OrdinaryCaseExecution {
+  readonly traceLinkPending?: boolean;
+  readonly sourceTrial?: ArtifactRef;
+  readonly traceUnavailable?: boolean;
   readonly phase: 'agent' | 'trace' | 'evaluation' | 'result';
   readonly startedAt: string;
   readonly updatedAt: string;
@@ -219,6 +227,7 @@ export interface OrdinaryCaseExecution {
 }
 
 export interface ExperimentReport {
+  readonly traceLinksPending?: boolean;
   readonly experiment: Experiment;
   readonly job?: {
     readonly id: string;

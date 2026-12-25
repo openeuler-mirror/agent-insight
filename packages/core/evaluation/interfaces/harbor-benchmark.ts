@@ -129,7 +129,12 @@ export interface ReliabilitySummary {
   diagnostics: { pairwiseAgreement: ReliabilityMetricValue; allRepeatsCorrect: ReliabilityMetricValue };
 }
 
+type SkillSnapshot = import('../../foundation/device-protocol/evaluation-execution').DeviceSkillSnapshot;
+export type HarborSkillBinding = SkillSnapshot | { groups: { control: SkillSnapshot | null; skill: SkillSnapshot | null } };
+
 export interface HarborTrial extends HarborTaskSnapshot {
+  skillGroup?: 'control' | 'skill';
+  expectedSkill?: { name: string; version: number; contentSha256: string; loaded?: boolean } | null;
   runId: string;
   agent: string;
   model: string;
@@ -140,7 +145,8 @@ export interface HarborTrial extends HarborTaskSnapshot {
 export interface HarborBenchmark {
   readDatasetAgentTimeout?(cases: readonly HarborTaskSnapshot[]): Promise<{ uniformAgentTimeoutSeconds: number | null; mixedAgentTimeouts: boolean }>;
   bundle(context: WorkspaceContext, cases: readonly HarborTrial[],
-    settings: Pick<BenchmarkSelection, 'concurrency' | 'timeoutSeconds'> & { taskMaxExtractedBytes?: number }):
+    settings: Pick<BenchmarkSelection, 'concurrency' | 'timeoutSeconds'> & { taskMaxExtractedBytes?: number;
+      agentSkill?: HarborSkillBinding }):
     Promise<{ artifact: ArtifactRef; timeoutSeconds: number; taskMaxExtractedBytes?: number }>;
   verify(context: WorkspaceContext, trial: HarborTrial, result: ArtifactRef): Promise<
     ({ rewards: Record<string, number>; agentIssue?: BenchmarkCaseResult['agentIssue'] } | { failure: { code: string; message: string } }) & {
@@ -155,6 +161,15 @@ export interface HarborBenchmark {
 }
 
 export const harborTrialArtifactName = 'harbor-trial.json';
+
+export function isMountedHarborAgent(platform: string, agent: string): boolean {
+  if (platform === 'opencode') return agent !== 'opencode' && Boolean(agent);
+  if (platform === 'xiaoo') return agent === 'xiaoo';
+  if (platform === 'openjiuwen' || platform === 'jiuwenswarm' || platform === 'jiuwen') {
+    return agent === 'jiuwenswarm' || isEnterpriseEvaluationAgent(agent);
+  }
+  return false;
+}
 
 export function harborAdapterAgent(platform: string, agent: string) {
   if (agent === 'opencode' || (platform === 'opencode' && !agent.startsWith('opencode-host.'))) return 'opencode-v2';

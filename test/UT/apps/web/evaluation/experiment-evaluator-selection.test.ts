@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   evaluatorSelectionContext, evaluatorSelectionIssue, refreshExperimentEvaluators, selectedEvaluatorIssue,
-} from '../../../../../apps/web/src/lib/experiment-evaluator-selection';
-import type { EvaluatorDescriptor, ExperimentEvidence } from '../../../../../apps/web/src/lib/api/evaluation';
+} from '../../../../../apps/web/src/lib/modules/evaluation/experiment-evaluator-selection';
+import type { EvaluatorDescriptor, ExperimentEvidence } from '../../../../../apps/web/src/lib/api/modules/evaluation/evaluation';
 
 const evaluator = (key: string, required: string[] = []): EvaluatorDescriptor => ({ key, version: '1.0.0', required });
 const exact = evaluator('preset-text-exact-match', ['output', 'reference']);
@@ -17,7 +17,7 @@ const trace = (caseId: string, fields: Partial<ExperimentEvidence> = {}): Experi
   ({ caseId, traceId: 'trace', revision: 'revision', spanId: 'span', ...fields });
 
 test('cluster experiments keep quota at source selection and share the answer and evaluator steps', () => {
-  const form = readFileSync('apps/web/src/components/evaluation/ExperimentForm.tsx', 'utf8');
+  const form = readFileSync('apps/web/src/components/modules/evaluation/ExperimentForm.tsx', 'utf8');
   const source = form.slice(form.indexOf('{step === 2 && <section'), form.indexOf('{step === 3 &&'));
   assert.match(source, /\{teamSummary\}/);
   assert.equal(form.match(/\{teamSummary\}/g)?.length, 1);

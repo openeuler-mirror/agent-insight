@@ -323,7 +323,12 @@ def prepare_selected(args):
             except (ValueError, KeyError, OSError):
                 raise AdministratorRequired("工具桥客户端配置无效，请核对连接地址、凭据和文件权限") from None
             try:
-                ready = post(config["url"], config["clientToken"], "ready", {}, 5).get("version") == RELAY_VERSION
+                capabilities = post(config["url"], config["clientToken"], "ready", {}, 5)
+                ready = capabilities.get("version") == RELAY_VERSION
+                if os.environ.get("AGENT_INSIGHT_JIUWEN_TRACE_ROUTING") == "1" and capabilities.get("traceRouting") != 1:
+                    raise AdministratorRequired("请先由管理员升级共享工具桥，启用企业实验 Trace 路由")
+            except AdministratorRequired:
+                raise
             except (ValueError, OSError):
                 ready = False
             if ready:

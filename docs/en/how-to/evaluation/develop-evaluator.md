@@ -44,7 +44,7 @@ For output `103`, reference `103` scores 100 and `104` scores zero. A missing re
 ```
 
 4. The [loader](../../../../extensions/evaluation/evaluators/index.ts) checks the identity and input order. Duplicate identities fail registration. Entries with `requiresJudge` are skipped without a judge. For model metrics cover missing models, valid answers and malformed responses. Retain reasons for failures.
-5. Check [experiment input validation](../../../../packages/core/evaluation/validation/experiment-input.ts), [catalog](../../../../apps/web/src/components/evaluation/EvaluatorCatalog.tsx), [picker](../../../../apps/web/src/components/evaluation/ExperimentEvaluatorPicker.tsx) and [evidence presentation](../../../../apps/web/src/lib/preset-scoring-evidence.ts). Registry lookup proves the service can find the implementation. Users also need to select the metric and inspect its requirements and evidence.
+5. Check [experiment input validation](../../../../packages/core/evaluation/validation/experiment-input.ts), [catalog](../../../../apps/web/src/components/modules/evaluation/EvaluatorCatalog.tsx), [picker](../../../../apps/web/src/components/modules/evaluation/ExperimentEvaluatorPicker.tsx) and [evidence presentation](../../../../apps/web/src/lib/modules/evaluation/preset-scoring-evidence.ts). Registry lookup proves the service can find the implementation. Users also need to select the metric and inspect its requirements and evidence.
 
 ## Verify
 

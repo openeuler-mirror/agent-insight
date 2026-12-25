@@ -1,6 +1,6 @@
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
-import { experimentCasePage, type ExperimentCasePageQuery } from '@/lib/experiment-case-page';
-import { ExperimentWorkspace } from '@/components/evaluation/ExperimentWorkspace';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
+import { experimentCasePage, type ExperimentCasePageQuery } from '@/lib/modules/evaluation/experiment-case-page';
+import { ExperimentWorkspace } from '@/components/modules/evaluation/ExperimentWorkspace';
 
 export const dynamic = 'force-dynamic';
 

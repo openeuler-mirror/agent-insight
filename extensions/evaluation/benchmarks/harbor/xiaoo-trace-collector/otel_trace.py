@@ -219,7 +219,7 @@ def note_completion(session_id: str, text: str, usage: Any, *, has_tools: bool) 
         counts = {}
     if text or counts or has_tools:
         _note_run_activity(session_id)
-        _touch(session_id, lambda buf: buf.on_llm_completion(text, counts))
+        _touch(session_id, lambda buf: buf.on_llm_completion(text, counts, has_tools=has_tools))
 
 
 def note_tool(session_id: str, payload: dict[str, Any]) -> None:

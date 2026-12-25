@@ -1,8 +1,8 @@
 import { deepEqual, equal } from 'node:assert/strict';
 import { test } from 'node:test';
-import { createCaseDiagnosisApi } from '../../../../../apps/web/src/lib/api/case-diagnosis';
-import { createEvaluationBatchApi } from '../../../../../apps/web/src/lib/api/evaluation-batches';
-import { createSpecializedEvaluationApi } from '../../../../../apps/web/src/lib/api/specialized-evaluation';
+import { createCaseDiagnosisApi } from '../../../../../apps/web/src/lib/api/modules/diagnosis/case-diagnosis';
+import { createEvaluationBatchApi } from '../../../../../apps/web/src/lib/api/modules/evaluation/evaluation-batches';
+import { createSpecializedEvaluationApi } from '../../../../../apps/web/src/lib/api/modules/evaluation/specialized-evaluation';
 
 test('previews case evidence before confirming a background diagnosis', async () => {
   const bodies: unknown[] = [];

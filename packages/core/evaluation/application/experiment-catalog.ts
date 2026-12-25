@@ -28,7 +28,8 @@ export function createExperimentCatalog(
       }
 
       const [ordinary, benchmarks] = await Promise.all([experiments.list(context), benchmark?.listExperiments(context) ?? []]);
-      const items = [...benchmarks, ...ordinary];
+      // The indexed path applies the same scope before counting and paging.
+      const items = [...benchmarks.filter(item => !item.plan.agentSkill), ...ordinary];
       if (!query) return { items };
       items.sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id));
       return { items: items.slice(query.offset, query.offset + query.limit), total: items.length };

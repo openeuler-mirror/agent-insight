@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ObservationSpan, TeamRunEvidence, TraceDetail } from '../../../../../apps/web/src/lib/api/observation';
-import { traceSpawnedChild } from '../../../../../apps/web/src/lib/observation/trace-event-detail';
+import type { ObservationSpan, TeamRunEvidence, TraceDetail } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
+import { traceSpawnedChild } from '../../../../../apps/web/src/lib/modules/observation/trace-event-detail';
 import { defaultTraceBranches, indexTraceSpans, traceDisplayDurationMs, isTeamAgent, teamAgentRows, teamAgentView, linkedMemberSpans, teamTraceView, teamDispatchCount, traceSpanName,
-  traceUsage, traceOwningAgent, traceChildAgent } from '../../../../../apps/web/src/lib/observation/trace-detail';
-import { traceAgentProfile, traceAgentTimelineTree } from '../../../../../apps/web/src/lib/observation/trace-agent-detail';
+  traceUsage, traceOwningAgent, traceChildAgent } from '../../../../../apps/web/src/lib/modules/observation/trace-detail';
+import { traceAgentProfile, traceAgentTimelineTree } from '../../../../../apps/web/src/lib/modules/observation/trace-agent-detail';
 
 function span(spanId: string, parentSpanId: string | undefined, kind: string, index: number,
   attributes: ObservationSpan['attributes'] = {}): ObservationSpan {

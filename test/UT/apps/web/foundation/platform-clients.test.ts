@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createPlatformClientsApi } from '../../../../../apps/web/src/lib/api/platform-clients';
-import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
+import { createPlatformClientsApi } from '../../../../../apps/web/src/lib/api/modules/foundation/device-management/platform-clients';
+import { ApiRequestError } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
 
 test('device list sends filters and uses the same-origin project session', async () => {
   const signal = new AbortController().signal;

@@ -220,6 +220,10 @@ test('native organization and OIDC authenticate through real TLS providers with 
   assert.deepEqual(attempts.map(response => response.status).sort(), [200, 401]);
   assert.equal(tokenCalls, 1);
   const session = readCookie(attempts.find(response => response.ok), 'ai_account_session');
+  const activity = await request(two, '/v1/auth/session', session, 'POST');
+  assert.equal(activity.status, 200);
+  assert.equal((await activity.json()).idleSeconds, 28_800);
+  assert.equal((await request(one, '/v1/auth/session', session)).status, 200);
   const idRoute = '/v1/projects/' + projectId + '/access/identity';
   const identity = await (await request(two, idRoute, session)).json();
   assert.match(identity.principalId, /^external:/);

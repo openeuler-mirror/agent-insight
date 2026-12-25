@@ -1,3 +1,5 @@
+import type { AccountSessionPolicy } from '../account-session-service';
+
 export interface OrganizationIdentity {
   mode: 'organization';
   namespace: string;
@@ -16,6 +18,7 @@ export interface OidcIdentity {
 export type ExternalIdentityProvider = OrganizationIdentity | OidcIdentity;
 
 export interface ExternalIdentitySettings {
+  sessionPolicy?: AccountSessionPolicy;
   projectId: string;
   origin: string;
   provider: ExternalIdentityProvider;

@@ -1,5 +1,5 @@
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
-import { ExperimentWorkspace } from '@/components/evaluation/ExperimentWorkspace';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
+import { ExperimentWorkspace } from '@/components/modules/evaluation/ExperimentWorkspace';
 
 export const dynamic = 'force-dynamic';
 

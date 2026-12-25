@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { collaborationEvidenceBody } from '../../../../../apps/web/src/lib/observation/collaboration-evidence';
+import { collaborationEvidenceBody } from '../../../../../apps/web/src/lib/modules/observation/collaboration-evidence';
 
 const root = { id: 'root-user', role: 'user', content: 'root conversation' };
 const child = { id: 'child-user', role: 'user', content: 'child conversation' };

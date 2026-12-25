@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createClientUsageApi } from '../../../../../apps/web/src/lib/api/client-usage';
+import { createClientUsageApi } from '../../../../../apps/web/src/lib/api/modules/foundation/usage/client-usage';
 
 test('sends a keepalive batch using the current session without attaching a claimed user', async () => {
   const events = [{ eventId: 'event', featureKey: 'version-analysis', eventKey: 'version.compare', route: '/version-analysis' }];

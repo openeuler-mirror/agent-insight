@@ -331,9 +331,10 @@ export function createBenchmarkMock(config: {
         () => createRecord(context, draft).experiment);
       return structuredClone(initial);
     },
-    async listExperiments(context, ids) {
+    async listExperiments(context, ids, skill) {
       const owner = scope(context);
       return structuredClone([...experiments.values()].filter(item => item.owner === owner &&
+        (!skill || (item.record.experiment.plan.agentSkill?.name === skill.name && item.record.experiment.plan.agentSkill.version === skill.version)) &&
         (!ids || ids.includes(item.record.experiment.id))).map(({ record }) => {
           const experiment = experimentView(record);
           const { plan } = experiment;

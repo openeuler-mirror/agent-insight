@@ -4,6 +4,8 @@ export interface ExperimentTraceAgent {
   readonly traceAgentName?: string;
 }
 
+// The xiaoO TUI reports main for Core, while the CLI runs the default agent as defaultagent.
+const xiaooDefaultNames = ['xiaoo', 'defaultagent', 'xiaoO', 'main'];
 const jiuwenHarnesses = ['openjiuwen', 'jiuwen', 'jiuwenswarm'] as const;
 const mctsHarnesses = new Set(['pi-mcts', 'xiao-mcts']);
 
@@ -13,7 +15,7 @@ export function experimentHarness(value?: string): string {
 }
 
 export function experimentAgentName(harness: string, name: string): string {
-  if (harness === 'xiaoo' && ['defaultagent', 'xiaoo'].includes(name.toLowerCase())) return 'xiaoo';
+  if (harness === 'xiaoo' && xiaooDefaultNames.includes(name.toLowerCase())) return 'xiaoo';
   if (harness === 'openjiuwen' && name === 'main_agent') return 'jiuwenswarm';
   if (mctsHarnesses.has(harness) && name.toLowerCase() === harness) return 'mcts-coordinator';
   return name;
@@ -28,8 +30,7 @@ export function experimentTraceScope({ agentName, agentHarness, traceAgentName }
   if (agentHarness === undefined) return { names: [agentName], harnesses: undefined };
   const harness = experimentHarness(agentHarness);
   const name = experimentAgentName(harness, agentName);
-  const names = new Set([name]);
-  if (harness === 'xiaoo' && name === 'xiaoo') { names.add('defaultagent'); names.add('xiaoO'); }
+  const names = new Set(harness === 'xiaoo' && name === 'xiaoo' ? xiaooDefaultNames : [name]);
   if (harness === 'openjiuwen' && name === 'jiuwenswarm') names.add('main_agent');
   if (mctsHarnesses.has(harness) && name === 'mcts-coordinator') names.add(harness);
   if (traceAgentName) names.add(traceAgentName);

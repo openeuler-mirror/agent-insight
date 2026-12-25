@@ -2,6 +2,12 @@
 
 The independent Next.js frontend owns its dependencies. Quickstart links to project login, Trace, and datasets. Trace supports importing and exporting JSON and inspecting Span relationships, timestamps, and attributes. Datasets support listing, creating, and editing manual ideal-output and trajectory cases, with readback of past revisions. The evaluator page lists registered evaluators and their required inputs.
 
+## Source layout
+
+Routes and page composition live in `src/app/`. Keep rendering and interaction in `src/components/` and non-rendering logic in `src/lib/`. Both use `shared/` for cross-domain code and `modules/<domain>/` for domain-specific code.
+
+Keep common HTTP and event stream handling in `src/lib/api/shared/`. Place REST clients in `src/lib/api/modules/<owner>/` using the module path of the [Server contract](../server/rest-interfaces/). See the [Web placement rules](../../docs/en/how-to/platform/extend-web.md) and [中文开发指南](../../docs/zh/how-to/platform/extend-web.md).
+
 ## Run
 
 Start the observation REST server first, then:
@@ -14,7 +20,9 @@ AGENT_INSIGHT_API_URL=http://127.0.0.1:4310 npm run dev
 
 Open `http://127.0.0.1:4311/quickstart` and sign in with the configured deployment credentials. The Next server verifies the deployment token with the project identity endpoint and creates an HttpOnly, SameSite=Strict `obs_session` cookie. The cookie also uses Secure over HTTPS.
 
-The Web and API services use the fixed internal scope `default`. Users sign in and use the platform directly without setting a project ID. `AGENT_INSIGHT_API_URL` is server-only, defaults to `http://127.0.0.1:4310`, and supplies the destination of the same-origin `/v1/*` rewrite.
+The Web and API services use the fixed internal scope `default`. Users sign in and use the platform directly without setting a project ID.
+
+Set `AGENT_INSIGHT_API_URL` on the Web server at runtime. It defaults to `http://127.0.0.1:4310`. The Web proxy forwards `/install`, `/v1` and `/v1/*` to this base URL. Page and session checks use the same backend. To reuse a build with another API, restart Web with the new value. See [deployment](../../docs/en/how-to/platform/deploy.md).
 
 ## Verify
 

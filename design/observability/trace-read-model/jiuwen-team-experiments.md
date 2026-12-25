@@ -2,7 +2,11 @@
 
 ## 下发契约
 
-创建实验时，仅在非 Benchmark 的「运行 Agent」中为 JiuwenSwarm 展示执行模式。以框架标识及其规范别名识别，普通版只可选单 Agent，企业版可切换到集群。切换 Agent、数据集或作答来源重置团队配置。更换执行客户端或资产类型后重新选择团队技能或专家团。仅在集群模式检查匹配设备的资产、配额和交接评分点，提交 collaboration。历史计划未设置 collaboration 时延续原行为。集群使用设备执行后评分，只有声明 v5 执行能力、提供匹配目录的企业版设备可用。REST 定义见 [实验接口](../../../apps/server/rest-interfaces/evaluation.openapi.json) 和 [设备接口](../../../apps/server/rest-interfaces/device-lifecycle.openapi.json)。
+设备命令 `evaluation.execute` 的 v5 用于 Harbor Trial，v6 用于企业版集群。客户端同时声明这两种能力，服务端按版本分别派发。集群任务只携带 `collaboration`，不能同时指定 Harbor 执行模式、单 Skill 快照或多轮对话。升级时应先等旧版集群任务结束，再同步更新服务端和设备客户端。
+
+评分沙箱仅允许内置的 `preset-team-checks` 通过 `teamEvidence` 读取当前用例已固定的成员证据。其余评估器沿用原有的 Trace 读取范围。
+
+创建实验时，仅在非 Benchmark 的「运行 Agent」中为 JiuwenSwarm 展示执行模式。以框架标识及其规范别名识别，普通版只可选单 Agent，企业版可切换到集群。切换 Agent、数据集或作答来源重置团队配置。更换执行客户端或资产类型后重新选择团队技能或专家团。仅在集群模式检查匹配设备的资产、配额和交接评分点，提交 collaboration。历史计划未设置 collaboration 时延续原行为。集群使用设备执行后评分，只有声明 v6 集群执行能力、提供匹配目录的企业版设备可用。REST 定义见 [实验接口](../../../apps/server/rest-interfaces/evaluation/evaluation.openapi.json) 和 [设备接口](../../../apps/server/rest-interfaces/foundation/device-management/device-lifecycle.openapi.json)。
 
 ```json
 {
@@ -42,7 +46,7 @@ Web 从同一 Trace 的团队封装读取明确标记为用户输入的消息和
 
 ### 团队证据查询
 
-[观测接口](../../../apps/server/rest-interfaces/observation.openapi.json) 增加 `GET /v1/projects/{projectId}/observation/team-runs/{traceId}`。以本次执行根 Trace 标识证据集，`/executions` 和 `/handoffs` 分别返回执行、交接，支持 subject 过滤和 limit、cursor 分页。续页携带首次返回的 revision，变化返回 409。每次读取按原有账号权限与删除掩码重建视图。团队修订由来源 Trace 修订、可见执行、交接和冲突状态计算，单独保留根 traceRevision。
+[观测接口](../../../apps/server/rest-interfaces/observation/observation.openapi.json) 增加 `GET /v1/projects/{projectId}/observation/team-runs/{traceId}`。以本次执行根 Trace 标识证据集，`/executions` 和 `/handoffs` 分别返回执行、交接，支持 subject 过滤和 limit、cursor 分页。续页携带首次返回的 revision，变化返回 409。每次读取按原有账号权限与删除掩码重建视图。团队修订由来源 Trace 修订、可见执行、交接和冲突状态计算，单独保留根 traceRevision。
 
 跨 Trace 只检索同一会话的主执行索引，最多读取首批 25 项，截断标记 incomplete。必须匹配唯一上报主体、项目、设备、运行、用例、团队、会话和请求。成员无请求号时须能复核上级对该成员和任务的显式委派。消息只对同一任务、相同消息 ID、不同主体且明确一发一收的两个端点建立双方链接。工具调用号只能定位本端。
 

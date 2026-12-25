@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
-import { createModelConfigClient } from '../../../../../apps/web/src/lib/api/model-config';
+import { ApiRequestError } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
+import { createModelConfigClient } from '../../../../../apps/web/src/lib/api/modules/foundation/model-config/model-config';
 
 test('reads project model settings without forwarding or retaining credential values', async () => {
   const config = { id: 'config-1', name: '测试模型', provider: 'custom', model: 'test', credentialConfigured: true };

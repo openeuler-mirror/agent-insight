@@ -1,7 +1,7 @@
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
 import { getServerI18n } from '@/i18n/server';
-import { EvaluationRedirect } from '@/components/evaluation/EvaluationRedirect';
-import { PageContainer, PageHeader } from '@/components/shell/PageContainer';
+import { EvaluationRedirect } from '@/components/modules/evaluation/EvaluationRedirect';
+import { PageContainer, PageHeader } from '@/components/shared/layout/PageContainer';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata() {

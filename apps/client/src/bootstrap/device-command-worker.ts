@@ -1,7 +1,7 @@
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { deviceBenchmarkKind } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
-import { deviceEvaluationKind, maximumDeviceEvaluationResultBytes } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { deviceEvaluationKind, harborDeviceEvaluationVersion, maximumDeviceEvaluationResultBytes } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import type { DeviceCommandLane, DeviceSocketCapability, DeviceSocketCommand, DeviceSocketState } from '../../../../packages/core/foundation/device-protocol/schemas/socket';
 import { DeviceRequestError } from '../communication/device-request';
 import { openDeviceSpool } from '../communication/device-spool';
@@ -30,6 +30,7 @@ interface DeviceCommandChannel {
   cancelSignal(command: DeviceSocketCommand): AbortSignal;
   maintain?(command: DeviceSocketCommand, signal: AbortSignal): Promise<void>;
   ack(command: DeviceSocketCommand, signal?: AbortSignal): Promise<DeviceSocketState>;
+  progress?(command: DeviceSocketCommand, progress: unknown, signal?: AbortSignal): Promise<DeviceSocketState>;
   upload(command: DeviceSocketCommand, result: unknown, signal?: AbortSignal): Promise<DeviceSocketState>;
 }
 
@@ -51,10 +52,25 @@ export function createDeviceCommandWorker(
 ) {
   const running = new Map<string, Promise<void>>();
   const ordinary = new Set<Promise<void>>();
+  // The socket accepts at most two full-size result frames at a time.
+  let uploadSlots = 2;
+  const waitingUploads: Array<() => void> = [];
+
+  async function uploadAnswer(upload: () => Promise<void>) {
+    if (uploadSlots) uploadSlots--;
+    else await new Promise<void>(resolve => waitingUploads.push(resolve));
+    try { await upload(); }
+    finally {
+      const next = waitingUploads.shift();
+      if (next) next();
+      else uploadSlots++;
+    }
+  }
+
   let harborRecovered = false;
   const registered = new Map(handlers.map(handler => [key(handler.capability), handler]));
 
-  async function process(record: StoredCommand, handler: DeviceCommandHandler, signal?: AbortSignal, waitForParallel = false) {
+  async function process(record: StoredCommand, handler: DeviceCommandHandler, signal?: AbortSignal, waitForParallel = false, saved?: () => void) {
     const { command } = record;
     signal?.throwIfAborted();
     const cancel = channel.cancelSignal(command);
@@ -92,17 +108,29 @@ export function createDeviceCommandWorker(
         if (result === undefined) throw new Error('DEVICE_COMMAND_RESULT_MISSING');
         await spool.save({ command, started: true, result });
       }
-      let receipt: DeviceSocketState;
-      try {
-        receipt = await channel.upload(command, result, signal);
-      } catch (error) {
-        const fallback = error instanceof DeviceRequestError && [400, 413, 422].includes(error.status) &&
-          handler.rejected?.(command, result, error);
-        if (!fallback) throw error;
-        await spool.save({ command, started: true, result: fallback });
-        receipt = await channel.upload(command, fallback, signal);
+      // A saved result can be replayed without invoking the agent again. The
+      // progress hint is optional, the RESULT receipt still governs spool removal.
+      if (saved) {
+        saved();
+        await channel.progress?.(command, 'answer_saved', signal).catch(() => undefined);
+        signal?.throwIfAborted();
       }
-      if (receipt === 'received') throw new Error('DEVICE_COMMAND_RESULT_NOT_ACCEPTED');
+      const upload = async () => {
+        signal?.throwIfAborted();
+        let receipt: DeviceSocketState;
+        try {
+          receipt = await channel.upload(command, result, signal);
+        } catch (error) {
+          const fallback = error instanceof DeviceRequestError && [400, 413, 422].includes(error.status) &&
+            handler.rejected?.(command, result, error);
+          if (!fallback) throw error;
+          await spool.save({ command, started: true, result: fallback });
+          receipt = await channel.upload(command, fallback, signal);
+        }
+        if (receipt === 'received') throw new Error('DEVICE_COMMAND_RESULT_NOT_ACCEPTED');
+      };
+      if (saved) await uploadAnswer(upload);
+      else await upload();
       await handler.settled?.(command);
       await spool.remove(command.messageId);
       return true;
@@ -147,7 +175,8 @@ export function createDeviceCommandWorker(
     return handler;
   }
 
-  function startBackground(command: DeviceSocketCommand, delivered: boolean, signal: AbortSignal, onError: (error: unknown) => boolean) {
+  function startBackground(command: DeviceSocketCommand, delivered: boolean, signal: AbortSignal, onError: (error: unknown) => boolean,
+    waitForParallel = false, saved?: () => void) {
     const handler = handlerFor(command);
     // A redelivery can replace a stale attempt only after its local workspace is released.
     const current = running.get(command.messageId);
@@ -157,7 +186,7 @@ export function createDeviceCommandWorker(
         try {
           const record = delivered ? await store(command, handler) : await spool.read(command.messageId);
           delivered = false;
-          if (record) await process(record, handler, signal);
+          if (record) await process(record, handler, signal, waitForParallel, saved);
           return;
         } catch (error) {
           if (signal.aborted || !onError(error)) return;
@@ -176,29 +205,49 @@ export function createDeviceCommandWorker(
   return {
     async work(signal?: AbortSignal, lane?: DeviceCommandLane, receiving = signal, report?: (error: unknown) => boolean) {
       receiving?.throwIfAborted();
-      const startParallel = (command: DeviceSocketCommand, delivered: boolean) => {
-        if (!report || !signal || command.type !== deviceEvaluationKind || !command.input || typeof command.input !== 'object' ||
-            !('parallelCases' in command.input) || command.input.parallelCases !== true) return false;
-        const work = startBackground(command, delivered, signal, report);
-        ordinary.add(work);
-        const settled = () => ordinary.delete(work);
-        void work.then(settled, settled);
+      const startOrdinary = async (command: DeviceSocketCommand, delivered: boolean) => {
+        const input = command.input;
+        if (!report || !signal || command.type !== deviceEvaluationKind || !input || typeof input !== 'object') return false;
+        const parallel = 'parallelCases' in input && input.parallelCases === true;
+        const detach = command.version === harborDeviceEvaluationVersion &&
+          'reportAnswerSaved' in input && input.reportAnswerSaved === true;
+        if (!parallel && !detach) return false;
+        const answering = new Promise<void>(resolve => {
+          const work = startBackground(command, delivered, signal, report, !parallel, detach ? resolve : undefined);
+          void work.then(resolve, resolve);
+        });
+        if (parallel) {
+          ordinary.add(answering);
+          const settled = () => ordinary.delete(answering);
+          void answering.then(settled, settled);
+        } else await answering;
         return true;
       };
-      for (const record of await spool.pending()) {
+      for (const record of await spool.pending(undefined, id => !running.has(id))) {
         receiving?.throwIfAborted();
         if (running.has(record.command.messageId)) continue;
         if (lane && commandLane(record.command) !== lane) continue;
+        // Drain persisted pre-v5 receipts via the current transport. Never replay an old agent invocation.
+        if (record.command.type === deviceEvaluationKind && /^[1-4]$/.test(record.command.version)) {
+          const command = { ...record.command, version: harborDeviceEvaluationVersion };
+          const receiver = registered.get(key(command));
+          if (receiver) {
+            try {
+              if (await process({ ...record, command, started: true }, receiver, signal)) return true;
+            } finally { channel.release?.(command); }
+            continue;
+          }
+        }
         const handler = registered.get(key(record.command));
         if (handler) {
-          if (startParallel(record.command, false)) continue;
+          if (await startOrdinary(record.command, false)) continue;
           try {
             if (await process(record, handler, signal, true)) return true;
           } finally { channel.release?.(record.command); }
         }
       }
       const command = await receive(receiving, lane);
-      if (startParallel(command, true)) return true;
+      if (await startOrdinary(command, true)) return true;
       await running.get(command.messageId);
       const handler = handlerFor(command);
       try {

@@ -323,13 +323,15 @@ export async function scenario004(ctx) {
       detail };
   }
 
-  async function observedTraceIds() {
-    const { items } = await request(base + '/observation/observation-data?' + new URLSearchParams({ query: name, limit: '20' }));
+  async function observedNativeSessions() {
+    // Evaluator traces also contain the Skill name but are not native agent sessions.
+    const { items } = await request(base + '/observation/observation-data?' +
+      new URLSearchParams({ query: name, framework: 'opencode', limit: '20' }));
     return items.map(row => row.taskId).sort();
   }
 
   async function evaluate(trace, label) {
-    const oldNativeRuns = await observedTraceIds();
+    const oldNativeRuns = await observedNativeSessions();
     assert.ok(oldNativeRuns.includes(trace.taskId));
     await page.goto(origin + '/experiments/new');
     await page.locator('input[name=name]').fill(name + '-' + label);
@@ -345,10 +347,12 @@ export async function scenario004(ctx) {
     await page.getByRole('button', { name: /下一步.*评估器与执行/ }).click();
     await page.getByRole('searchbox', { name: '搜索评估器名称或描述' }).fill('任务完成度（无标准答案）');
     await page.getByText('任务完成度（无标准答案）', { exact: true }).click();
-    const saved = page.waitForResponse(response =>
-      new URL(response.url()).pathname === experimentPath && response.request().method() === 'POST');
-    await page.getByRole('button', { name: '开始实验', exact: true }).click();
-    const response = await saved;
+    const [response, started] = await Promise.all([
+      page.waitForResponse(res => new URL(res.url()).pathname === experimentPath && res.request().method() === 'POST'),
+      page.waitForResponse(res => res.request().method() === 'POST' &&
+        new URL(res.url()).pathname.startsWith(experimentPath + '/') && new URL(res.url()).pathname.endsWith('/runs')),
+      page.getByRole('button', { name: '开始实验', exact: true }).click(),
+    ]);
     assert.equal(response.status(), 201, await response.text());
     const { plan } = response.request().postDataJSON();
     assert.equal(plan.mode, 'score_only');
@@ -361,6 +365,8 @@ export async function scenario004(ctx) {
     assert.equal(plan.evidence[0].referenceOutput, undefined);
     assert.equal(plan.evidence[0].contextSource, undefined);
     const { id } = await response.json();
+    assert.equal(new URL(started.url()).pathname, experimentPath + '/' + id + '/runs');
+    assert.equal(started.status(), 202, 'Start experiment: ' + (await started.json()).code);
     const details = experimentPath + '/' + id + '/report';
     const report = await poll(() => request(details), terminalReport, { timeoutMs: 30000 });
     assert.equal(report.experiment.state, 'completed', JSON.stringify(report));
@@ -373,7 +379,7 @@ export async function scenario004(ctx) {
     assert.equal(result.minimum, 0);
     assert.ok(result.score / result.maximum >= 0.8 && result.score <= result.maximum,
       'A successful no-reference result must have a normalized score in [80,100]');
-    assert.deepEqual(await observedTraceIds(), oldNativeRuns, 'A score-only experiment must not launch another native execution');
+    assert.deepEqual(await observedNativeSessions(), oldNativeRuns, 'A score-only experiment must not launch another native execution');
     await page.waitForURL('**/experiments/' + id);
     return { id, result, details };
   }
@@ -506,7 +512,7 @@ export async function scenario004(ctx) {
     assert.deepEqual(await datasets(), datasetsBefore);
     assert.deepEqual(datasetWrites, []);
     assert.deepEqual(nativeSessions, [baseline.taskId, candidate.taskId]);
-    assert.deepEqual(await observedTraceIds(), [...nativeSessions].sort());
+    assert.deepEqual(await observedNativeSessions(), [...nativeSessions].sort());
     for (const run of [firstExperiment, secondExperiment]) {
       await page.goto(origin + '/experiments/' + run.id);
       await page.getByText('任务完成度（无标准答案）', { exact: false }).first().waitFor();

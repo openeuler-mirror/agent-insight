@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ObservationSpan } from '../../../../../apps/web/src/lib/api/observation';
-import { indexTraceSpans, traceChildAgent, traceSpanFailed, traceSpanName, traceTaskIteration, traceTimelinePercent, traceSpanUsage, traceUsage } from '../../../../../apps/web/src/lib/observation/trace-detail';
-import { formatDurationMs } from '../../../../../apps/web/src/lib/trace-duration';
-import { traceEventDetail, traceEventTitle, traceSpawnedChild } from '../../../../../apps/web/src/lib/observation/trace-event-detail';
+import type { ObservationSpan } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
+import { indexTraceSpans, traceChildAgent, traceSpanFailed, traceSpanName, traceTaskIteration, traceTimelinePercent, traceSpanUsage, traceUsage } from '../../../../../apps/web/src/lib/modules/observation/trace-detail';
+import { formatDurationMs } from '../../../../../apps/web/src/lib/shared/trace-duration';
+import { traceEventDetail, traceEventTitle, traceSpawnedChild } from '../../../../../apps/web/src/lib/modules/observation/trace-event-detail';
 
 const traceId = 'a'.repeat(32);
 function span(spanId: string, attributes: ObservationSpan['attributes'], parentSpanId?: string): ObservationSpan {
@@ -91,6 +91,13 @@ test('follows captured task-to-child Agent edges and rejects ambiguous session l
   assert.equal(summary?.status, 'error');
   const otherTask = span('other-task', { kind: 'task', 'agent.insight.tool.child.session.id': 'same-session' });
   assert.equal(traceSpawnedChild(index, otherTask), undefined);
+});
+
+test('shows the resolved Leader on a Jiuwen Team root without a separate Agent row', () => {
+  const fields = { 'agent_insight.framework': 'jiuwen', 'openjiuwen.agent.mode': 'team', 'agent.name': '发布助手' };
+  assert.equal(traceSpanName(span('team.demo', fields)), '发布助手');
+  assert.equal(traceSpanName(span('step', fields, 'parent')), 'step');
+  assert.equal(traceSpanName(span('other', { ...fields, 'agent_insight.framework': 'other' })), 'other');
 });
 
 test('keeps Jiuwen task iterations within their reporting Agent and resolves actual delegated subjects', () => {

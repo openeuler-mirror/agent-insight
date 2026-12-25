@@ -3,9 +3,10 @@ import type { WorkspaceContext } from '../../../foundation/common/context/call-c
 import { ApplicationError } from '../../../foundation/common/errors/runtime';
 import { registerTransactions } from '../../../foundation/storage/runtime/operation-host';
 import { defineStatement as statement } from '../../../foundation/storage/runtime/statements';
-import type { TransactionRunner, WriteSession } from '../../../foundation/storage/interfaces/transactional/session';
+import type { ReadSession, TransactionRunner, WriteSession } from '../../../foundation/storage/interfaces/transactional/session';
 import { safeLoginReturnPath } from '../../validation/login-return';
 import type { NativeExternalIdentityService } from '../../interfaces/external-login-service';
+import { defaultAccountSessionPolicy } from '../../interfaces/account-session-service';
 import type { AccountLogin } from '../../interfaces/account-session-service';
 import type { ExternalIdentitySettings } from '../../interfaces/internal/external-identity-provider';
 import { externalStateInvalid, externalUnauthorized, identityHash, secureEndpoint } from './external-identity-providers';
@@ -19,14 +20,21 @@ const scopeParams = (input: Scope) => [input.projectId, input.provider];
 const tokenParams = (input: Token) => [...scopeParams(input), input.digest, input.kind];
 const readToken = statement<'read', Token, Stored>('read', 'access.external-session.lookup',
   'SELECT payload FROM platform_external_identity_tokens WHERE ' + where + ' AND expires_at>clock_timestamp()', tokenParams);
+const readLifetime = statement<'read', Token, { expires_at: Date; checked_at: Date }>('read', 'access.external-session.lifetime',
+  'SELECT expires_at,clock_timestamp() AS checked_at FROM platform_external_identity_tokens WHERE ' + where +
+    ' AND expires_at>clock_timestamp()', tokenParams);
+const renewSession = statement<'write', Token & { idle: number }, never>('write', 'access.external-session.renew',
+  "UPDATE platform_external_identity_tokens SET expires_at=LEAST(absolute_expires_at,clock_timestamp()+($5::integer*interval '1 second'))" +
+    ' WHERE ' + where + ' AND absolute_expires_at IS NOT NULL AND expires_at>clock_timestamp()',
+  input => [...tokenParams(input), input.idle]);
 const useToken = statement<'write', Token & { binding?: string }, Stored>('write', 'access.external-session.consume',
   'DELETE FROM platform_external_identity_tokens WHERE ' + where +
     ' AND expires_at>clock_timestamp() AND binding_digest IS NOT DISTINCT FROM $5 RETURNING payload',
   input => [...tokenParams(input), input.binding ?? null]);
-const putToken = statement<'write', Token & { payload: string; ttl: number; binding?: string }, never>('write', 'access.external-session.store',
-  "INSERT INTO platform_external_identity_tokens(project_id,provider,token_digest,kind,payload,expires_at,binding_digest) " +
-    "VALUES ($1,$2,$3,$4,$5,clock_timestamp()+($6::integer*interval '1 second'),$7)",
-  input => [...tokenParams(input), input.payload, input.ttl, input.binding ?? null]);
+const putToken = statement<'write', Token & { payload: string; ttl: number; max?: number; binding?: string }, never>('write', 'access.external-session.store',
+  "INSERT INTO platform_external_identity_tokens(project_id,provider,token_digest,kind,payload,expires_at,binding_digest,absolute_expires_at) " +
+    "VALUES ($1,$2,$3,$4,$5,clock_timestamp()+($6::integer*interval '1 second'),$7,clock_timestamp()+($8::integer*interval '1 second'))",
+  input => [...tokenParams(input), input.payload, input.ttl, input.binding ?? null, input.max ?? input.ttl]);
 const pruneTokens = statement<'write', Scope, never>('write', 'access.external-session.prune',
   'DELETE FROM platform_external_identity_tokens WHERE project_id=$1 AND provider=$2 AND expires_at<=clock_timestamp()', scopeParams);
 
@@ -40,6 +48,17 @@ type Identity = { principalId: string };
 
 export function createPostgresExternalIdentity(runner: TransactionRunner<WorkspaceContext>, input: ExternalIdentitySettings): NativeExternalIdentityService {
   const operations = registerTransactions(runner, 'workspace', 'project-auth.external-identity');
+  const sessionPolicy = input.sessionPolicy ?? defaultAccountSessionPolicy;
+  async function lifetime(db: ReadSession, token: Token) {
+    const [row] = await db.query(readLifetime, token);
+    if (!row) throw externalUnauthorized();
+    return row.expires_at.getTime() - row.checked_at.getTime();
+  }
+  const runLifetime = operations.snapshot('session-lifetime', (db, _context, token: Token) => lifetime(db, token));
+  const runRenew = operations.transaction('renew-session', async (db, _context, token: Token) => {
+    await db.execute(renewSession, { ...token, idle: sessionPolicy.idleSeconds });
+    return lifetime(db, token);
+  });
   const runAuthenticate = operations.snapshot('authenticate', (db, _context, session: string) => db.query(readToken, key(session, 'session')));
   const runIdentifyOrganization = operations.transaction('identify-organization', async (db, _context, member: Identity) => {
     await db.execute(pruneTokens, scope);
@@ -71,8 +90,8 @@ export function createPostgresExternalIdentity(runner: TransactionRunner<Workspa
 
   async function issue(db: WriteSession, member: Identity): Promise<AccountLogin> {
     const session = externalAccountSessionPrefix + random();
-    await db.execute(putToken, { ...key(session, 'session'), payload: JSON.stringify(member), ttl: 28_800 });
-    return { state: 'authenticated', session };
+    await db.execute(putToken, { ...key(session, 'session'), payload: JSON.stringify(member), ttl: sessionPolicy.idleSeconds, max: sessionPolicy.maxSeconds });
+    return { state: 'authenticated', session, maxAgeSeconds: sessionPolicy.maxSeconds };
   }
 
   async function authenticate(session: string, targetProject: string) {
@@ -86,12 +105,16 @@ export function createPostgresExternalIdentity(runner: TransactionRunner<Workspa
   }
 
   return {
+    sessionPolicy,
+    sessionRemainingMs(session, renew) {
+      return (renew ? runRenew : runLifetime)(operationContext(), key(session, 'session'));
+    },
     mode: provider.mode,
     origin,
     authenticate,
     async restore(session: string): Promise<AccountLogin> {
       await authenticate(session, projectId);
-      return { state: 'authenticated', session };
+      return { state: 'authenticated', session, maxAgeSeconds: sessionPolicy.maxSeconds };
     },
     organizationCookie: provider.mode === 'organization' ? provider.cookieName : undefined,
     organizationLogin(returnTo?: string) {

@@ -1,8 +1,8 @@
-import { pairedTeamMatrix, teamAssetHint, availableTeams, teamCheckList, teamComparisonIds, compareTeamReports, teamRetestDrafts, teamReviewCalls, teamReviewChecks, teamScoreSummary } from '../../../../../apps/web/src/lib/experiment-score';
-import type { ExperimentReport } from '../../../../../apps/web/src/lib/api/evaluation';
+import { pairedTeamMatrix, teamAssetHint, availableTeams, teamCheckList, teamComparisonIds, compareTeamReports, teamRetestDrafts, teamReviewCalls, teamReviewChecks, teamScoreSummary } from '../../../../../apps/web/src/lib/modules/evaluation/experiment-score';
+import type { ExperimentReport } from '../../../../../apps/web/src/lib/api/modules/evaluation/evaluation';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readExperimentCase } from '../../../../../apps/web/src/lib/api/evaluation-details';
+import { readExperimentCase } from '../../../../../apps/web/src/lib/api/modules/evaluation/evaluation-details';
 
 test('the case reader uses the recorded dataset version and keeps only the requested case results', async () => {
   const calls: string[] = [];

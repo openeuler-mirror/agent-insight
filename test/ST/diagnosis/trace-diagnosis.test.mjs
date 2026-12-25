@@ -24,9 +24,9 @@ import { createLogger } from '../../../packages/core/foundation/common/logging/r
 import { createRequire } from 'node:module';
 // Load the same CommonJS error class that the server's TypeScript modules throw.
 const { createErrorReporter, httpStatusForError } = createRequire(import.meta.url)('../../../packages/core/foundation/common/errors/runtime.ts');
-import { createDiagnosisRunController } from '../../../apps/server/src/controllers/diagnosis-runs.ts';
-import { createDiagnosisController } from '../../../apps/server/src/controllers/diagnosis.ts';
-import { createProjectAccess, json } from '../../../apps/server/src/http/project-request.ts';
+import { createDiagnosisRunController } from '../../../apps/server/src/controllers/diagnosis/diagnosis-runs.ts';
+import { createDiagnosisController } from '../../../apps/server/src/controllers/diagnosis/diagnosis.ts';
+import { createProjectAccess, json } from '../../../apps/server/src/http/shared/project-request.ts';
 import { createBootstrapAccess } from '../../../packages/core/project-auth/adapters/credentials/bootstrap-token.ts';
 import { protocolModel, context, traceId, spans } from '../../support/diagnosis/pr711-model.ts';
 
