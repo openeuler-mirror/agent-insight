@@ -64,6 +64,8 @@ import { createDeviceLifecycleMock } from '../../../../packages/core/foundation/
 import { createStoredDeviceLifecycle } from '../../../../packages/core/foundation/device-management/adapters/device-lifecycle-storage';
 import { createDebugWorkbenchController } from '../controllers/diagnosis/debug-workbench';
 import { createDebugWorkbenchMock } from '../../../../packages/core/diagnosis/adapters/debug-workbench-mock';
+import { createPostgresConfigurationReparse } from '../../../../packages/core/evaluation/adapters/evaluation-configuration-reparse-postgresql';
+import { createConfigurationReparseWorker } from '../../../../packages/core/evaluation/application/evaluation-configuration-reparse';
 import { createEvaluationConfigurationPostgresql } from '../../../../packages/core/evaluation/adapters/evaluation-configuration-postgresql';
 import { createSpecializedEvaluationController } from '../controllers/evaluation/specialized-evaluation';
 import { createSpecializedEvaluationMock } from '../../../../packages/core/evaluation/adapters/specialized-evaluation-mock';
@@ -1572,6 +1574,19 @@ scheduleWorker('trace-deletion', 'observation-deletion-worker', traceDeletion.wo
 scheduleWorker('experiment-retry', 'evaluation-worker', experimentRetries.workOnce);
 for (const worker of diagnosisServices.workers) scheduleWorker('diagnosis', worker.name, worker.run);
 if (datasetGeneration === nativeDatasetGeneration) scheduleWorker('dataset-generation', 'dataset-generation-worker', nativeDatasetGeneration.workOnce);
+// Drain accepted jobs on startup and recover expired leases during the normal fallback scan.
+if (evaluationConfiguration === storedEvaluationConfiguration) {
+  const reparse = createConfigurationReparseWorker(createPostgresConfigurationReparse(runner), reporter, {
+    completeText: async (context, prompt) => (await completeWorkspaceText(context, prompt))?.text,
+    leaseMs,
+    async readSkillActions(context, name, version) {
+      const selected = version ?? (await nativeSkillCatalog.getSkill(context, name)).activeVersion;
+      const parsed = await nativeSkillCatalog.getFlow(context, name, selected);
+      return parsed.parsed ? parsed.flow.steps.map(step => step.description || step.name) : [];
+    },
+  });
+  scheduleWorker('configuration-parse', 'evaluation-config-worker', reparse.workOnce);
+}
 if (evaluationBatch === recordedBatch) scheduleWorker('recorded-batch', 'evaluation-worker', recordedBatch.workOnce);
 const harborAdditionalWorker = nativeBenchmark && wakeableWorker('benchmark-additional-evaluation-worker', nativeBenchmark.workAdditional);
 if (nativeBenchmark && harborAdditionalWorker) {
