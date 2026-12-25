@@ -157,6 +157,8 @@ const serviceErrorLabels: Record<string, string> = {
   EXPERIMENT_AGENT_VERSION_UNAVAILABLE: 'evaluation.agentVersions.unavailable',
   DEVICE_MODEL_TLS_FAILED: 'evaluation.ordinaryCaseProgress.failure.modelTls',
   DEVICE_MODEL_CONNECTION_FAILED: 'evaluation.ordinaryCaseProgress.failure.modelConnection',
+  OPTIMIZATION_TEAM_RETEST_REQUIRED: 'team.installFirst',
+  DEVICE_JIUWEN_TEAM_LIMIT: 'team.quota',
   DEVICE_JIUWEN_FAILED: 'evaluation.ordinaryCaseProgress.failure.jiuwenFailed',
   DEVICE_OPENCODE_AGENT_UNAVAILABLE: 'evaluation.ordinaryCaseProgress.failure.opencodeAgent',
   DEVICE_OPENCODE_FAILED: 'evaluation.ordinaryCaseProgress.failure.opencodeFailed',
@@ -164,6 +166,7 @@ const serviceErrorLabels: Record<string, string> = {
   DEVICE_OPENCODE_TRACE_TOO_LARGE: 'evaluation.ordinaryCaseProgress.failure.opencodeSize',
   DEVICE_OPENCODE_TIMEOUT: 'evaluation.ordinaryCaseProgress.failure.opencodeTimeout',
   DEVICE_JIUWEN_TIMEOUT: 'evaluation.ordinaryCaseProgress.failure.jiuwenTimeout',
+  EXPERIMENT_TEAM_CAPACITY: 'team.capacityShort',
   DEVICE_JIUWEN_NO_NODE: 'evaluation.ordinaryCaseProgress.failure.jiuwenNoNode',
 };
 

@@ -160,18 +160,21 @@ export function GanttBar({ left, width, barClass, faint }: { left: number; width
     );
 }
 
-export function TreeConnector({ depth, isLast, prefixBits }: { depth: number; isLast: boolean; prefixBits: boolean[] }) {
+export function TreeConnector({ depth, isLast, prefixBits, compact }: {
+    depth: number; isLast: boolean; prefixBits: boolean[]; compact?: boolean;
+}) {
     if (depth === 0) return null;
+    const width = compact ? 'w-2.5 @min-[960px]/span-tree:w-5' : 'w-5';
     return (
         <div className="flex items-center shrink-0">
             {prefixBits.map((hasLine, i) => (
-                <span key={i} className="w-5 shrink-0 flex justify-center">
+                <span key={i} className={cn(width, 'shrink-0 flex justify-center')}>
                     {hasLine && <span className="w-px h-8 bg-border -mt-1" />}
                 </span>
             ))}
-            <span className="w-5 shrink-0 relative h-8 flex items-center">
-                <span className={cn('absolute left-[10px] top-0 w-px bg-border', isLast ? 'h-4' : 'h-8')} />
-                <span className="absolute left-[10px] top-[15px] w-2 h-px bg-border" />
+            <span className={cn(width, 'shrink-0 relative h-8 flex items-center')}>
+                <span className={cn('absolute left-1/2 top-0 w-px bg-border', isLast ? 'h-4' : 'h-8')} />
+                <span className="absolute left-1/2 top-[15px] w-1/2 max-w-2 h-px bg-border" />
             </span>
         </div>
     );

@@ -164,7 +164,7 @@ export type DiagnosisOptimizationEvent =
   | { kind: 'verification'; sequence: number; verification: SkillDraftVerification }
   | { kind: 'behavior'; sequence: number; status: 'running' }
   | { kind: 'behavior'; sequence: number; status: 'completed'; result: CandidateRetest }
-  | { kind: 'behavior'; sequence: number; status: 'skipped'; reason: 'no-source' | 'static-check-failed' }
+  | { kind: 'behavior'; sequence: number; status: 'skipped'; reason: 'no-source' | 'static-check-failed' | 'team-required' }
   | { kind: 'behavior'; sequence: number; status: 'failed'; error: import('../../foundation/common/errors/safe-error').ApiError };
 export interface DiagnosisOptimizationRun {
   id: string;
@@ -197,6 +197,7 @@ export interface SkillCandidate {
   status: 'pending_retest' | 'retesting' | 'retest_passed' | 'retest_failed' | 'published' | 'abandoned' | 'optimization_failed';
   createdAt?: string;
   hasRetestableSource: boolean;
+  requiresTeamRetest?: boolean;
   sourceDiagnosisId?: string;
   verification?: SkillDraftVerification;
   sourceExperimentId?: string;

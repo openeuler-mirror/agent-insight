@@ -99,6 +99,7 @@ export function createSkillCandidates(options: SkillCandidateOptions): SkillCand
     const diff = paths.filter(path => entry.original[path] !== entry.files[path]).map(path =>
       ({ path, before: entry.original[path], after: entry.files[path] }));
     return { id, baseVersion, candidateVersionLabel, summary, status, hasRetestableSource, sourceExperimentId, publishedVersion, createdAt,
+      ...(entry.requiresTeamRetest && { requiresTeamRetest: true }),
       ...(diagnosisId && { sourceDiagnosisId: diagnosisId }), ...(retest && { retest }),
       ...(verification && { verification }), error: entry.retestError, diff };
   }
@@ -132,6 +133,7 @@ export function createSkillCandidates(options: SkillCandidateOptions): SkillCand
     async retestWithPlan(input, id, plan, key) {
       const context = scope(input);
       const entry = await candidate(context, id);
+      await options.assertSingleAgentSource(context, entry);
       const lease = randomUUID();
       await records.update(context, id, row => {
         if (closed(row) || row.status === 'optimization_failed' || (row.lease?.expiresAt ?? 0) > Date.now()) {
@@ -202,6 +204,7 @@ export function createSkillCandidates(options: SkillCandidateOptions): SkillCand
     async retestCandidate(input, name, id) {
       const context = scope(input);
       const entry = await candidate(context, id, name);
+      await options.assertSingleAgentSource(context, entry);
       const active = await queue.latest(context, id);
       if (active && ['running', 'queued'].includes(active.state)) throw conflict('A retest is already running for this candidate.');
       const lease = randomUUID();
@@ -230,6 +233,7 @@ export function createSkillCandidates(options: SkillCandidateOptions): SkillCand
       const entry = await effective(context, await candidate(context, id, name));
       if (entry.publication) return entry.publication;
       publishable(entry);
+      await options.assertSingleAgentSource(context, entry);
       return records.update(context, id, async (row, publish) => {
         if (row.publication) return row.publication;
         if (row.status === 'abandoned' || row.retestProofId !== entry.retestProofId || (row.lease?.expiresAt ?? 0) > Date.now()) {

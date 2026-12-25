@@ -18,7 +18,7 @@ export interface TraceEvidence {
 }
 
 export interface TraceEvidenceService {
-  freeze(context: WorkspaceContext, traceId: string, input: { readonly revision: string; readonly executionSpanId?: string }, key: string): Promise<TraceEvidence>;
+  freeze(context: WorkspaceContext, traceId: string, input: { readonly revision: string; readonly executionSpanId?: string; readonly includeTeam?: boolean }, key: string): Promise<TraceEvidence>;
 }
 
 export type TraceStatus = 'running' | 'success' | 'failed' | 'interrupted' | 'timed_out';
@@ -99,6 +99,20 @@ export interface ObservationTraceSpanPage extends ObservationTraceDetail {
   readonly summaryTokens?: number;
 }
 
+/** Read-only presentation. traceRevision remains the archive identity for all actions. */
+export type TeamTraceView = {
+  readonly traceId: string;
+  readonly traceRevision: string;
+} & ({
+  readonly state: 'native';
+  readonly sourceTraceId: string;
+  readonly revision: string;
+  readonly spans: readonly ObservationSpan[];
+} | {
+  readonly state: 'history' | 'pending' | 'conflict' | 'unavailable';
+  readonly reason?: 'limit' | 'multiple' | 'mismatch';
+});
+
 export interface OtlpWireFormat {
   readonly media: 'json' | 'protobuf';
   readonly compression: 'identity' | 'gzip';
@@ -133,6 +147,7 @@ export interface ObservationService extends TraceTransferService, TraceEvidenceS
   getRaw(context: WorkspaceContext, id: string): Promise<Uint8Array>;
   getTraceDetail(context: WorkspaceContext, id: string, executionSpanId?: string): Promise<ObservationTraceDetail>;
   getTraceSpanPage(context: WorkspaceContext, id: string, page: TraceSpanPageQuery): Promise<ObservationTraceSpanPage>;
+  getTeamTraceView(context: WorkspaceContext, id: string): Promise<TeamTraceView>;
   listTraces(context: WorkspaceContext, page: Required<PageRequest>): Promise<Page<ObservationTraceSummary>>;
 }
 
@@ -193,6 +208,13 @@ export function isJiuwenSpan({ attributes }: Pick<ObservationSpan, 'attributes'>
     const value = attributes[key];
     return typeof value === 'string' && jiuwenFrameworks.includes(value.toLowerCase());
   });
+}
+
+// Team OTLP spans and history records can carry an operation without a chat role.
+export function traceInteractionCount(spans: readonly ObservationSpan[]): number {
+  const team = spans.some(s => ['team_leader', 'team_member'].includes(String(s.attributes['openjiuwen.execution.subject.kind'])));
+  return spans.filter(({ attributes: a }) => typeof a.role === 'string' ||
+    (team && (a['gen_ai.operation.name'] === 'chat' || a['gen_ai.operation.name'] === 'execute_tool'))).length;
 }
 
 export function isAgentOperation(span: Pick<ObservationSpan, 'attributes'>) {

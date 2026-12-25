@@ -15,6 +15,16 @@ export function managedExperimentResultId(id: string, row: Pick<CaseResult, 'cas
   return createHash('sha256').update(JSON.stringify([id, row.caseId, row.evaluator.key, row.evaluator.version])).digest('hex');
 }
 
+export function pinnedTeamSnapshot(rows: readonly CaseResult[]) {
+  const snapshots = rows.flatMap(row => row.teamSnapshot && row.teamSnapshot.traceId === row.traceId ? [row.teamSnapshot] : []);
+  const first = snapshots[0];
+  if (first && snapshots.some(s => s.traceId !== first.traceId || s.revision !== first.revision ||
+      s.artifact.id !== first.artifact.id || s.artifact.digest !== first.artifact.digest || s.artifact.revision !== first.artifact.revision)) {
+    throw experimentError('EXPERIMENT_EVIDENCE_MISMATCH', 'conflict', '成员评分来自不同快照，请重新选择同一次执行。');
+  }
+  return first;
+}
+
 export function createExperimentManagementReader({
   experiments, datasets, readTrace, readPlan, watch, readSnapshot,
 }: {
@@ -30,7 +40,12 @@ export function createExperimentManagementReader({
     async readPinnedCaseTrace(context, id, caseId) {
       if (!readPlan || !readSnapshot) return;
       const plan = await readPlan(context, id);
-      if (plan.mode !== 'score_only') return;
+      if (plan.mode !== 'score_only') {
+        if (plan.mode !== 'device_execute_then_score' || !plan.collaboration) return;
+        const { results } = await experiments.report(context, id);
+        const pinned = pinnedTeamSnapshot(results.filter(r => r.caseId === caseId));
+        return pinned && readSnapshot(context, pinned);
+      }
       const selection = plan.evidence.find(item => item.caseId === caseId);
       const frozen = plan.cases.find(item => item.id === caseId);
       if (!selection || !frozen?.artifact || frozen.traceId !== selection.traceId) return;
@@ -77,7 +92,8 @@ export function createExperimentManagementReader({
         if (actualOutput === undefined && frozen?.output != null) {
           actualOutput = typeof frozen.output === 'string' ? frozen.output : JSON.stringify(frozen.output);
         }
-        let traceRevision = selected?.revision;
+        const pinnedTeam = pinnedTeamSnapshot(statuses);
+        let traceRevision = selected?.revision ?? (pinnedTeam?.traceId === traceId ? pinnedTeam?.revision : undefined);
         if (actualOutput === undefined && caseId && plan.mode !== 'score_only') {
           actualOutput = savedExecutionOutput(statuses);
         }
@@ -86,7 +102,7 @@ export function createExperimentManagementReader({
             if (!(error instanceof ApplicationError && error.definition.category === 'not-found')) throw error;
             return undefined;
           });
-          if (trace && (!selected || selected.revision === trace.revision)) {
+          if (trace && (!traceRevision || traceRevision === trace.revision)) {
             traceRevision = trace.revision;
             if (actualOutput === undefined) {
               const span = selected ? trace.spans.find(item => item.spanId === selected.spanId) : undefined;
@@ -108,7 +124,7 @@ export function createExperimentManagementReader({
       const ids = new Set(cases.map(row => row.id));
       const target = [...results.filter(row => ids.has(row.caseId)), ...provisionalResults.map(result => ({
         ...result, provisional: true as const,
-      }))].map(row => ({ ...row, id: managedExperimentResultId(id, row) }));
+      }))].map(({ teamSnapshot: _snapshot, ...row }) => ({ ...row, id: managedExperimentResultId(id, row) }));
       const managed = target.map(row => ({ ...row, humanScore: null, humanReason: null, humanBy: null, humanAt: null }));
       const watchMode = plan.mode === 'score_only' && plan.watch !== undefined && await watch?.isEnabled(context, id) === true;
       return { id, name: experiment.name, watchMode, cases, results: managed, ...pagination };

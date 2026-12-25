@@ -1,3 +1,4 @@
+import { composeOptimizationCandidates } from '../../../../../apps/server/src/bootstrap/optimization-candidates';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
@@ -15,6 +16,26 @@ import { missing } from '../../../../../packages/core/optimization/validation/sk
 import { createSkillOptimizationMock } from '../../../../../packages/core/optimization/adapters/skill-optimization-mock';
 import { createSkillOptimizationSessions } from '../../../../../packages/core/optimization/application/skill-optimization-sessions';
 import type { StoredOptimizationSession } from '../../../../../packages/core/optimization/interfaces/internal/skill-optimization-sessions';
+
+test('team candidates cannot reuse a single-agent score or override the source to publish', async () => {
+  const context = { projectId: 'project', workspaceId: 'project', requestId: 'test', principalId: 'owner' };
+  const entry = { id: 'candidate', sourceExperimentId: 'cluster', name: 'collect', baseVersion: 1,
+    base: { digest: 'sha256:' + 'a'.repeat(64) }, original: { 'SKILL.md': 'original' }, files: { 'SKILL.md': 'updated' },
+    status: 'retest_passed', retest: { passed: true } };
+  const { candidates, retestFromSource } = composeOptimizationCandidates({
+    sessions: {}, comparison: { compare: assert.fail }, records: { async get() { return entry; } },
+    async readExperimentPlan(scope: typeof context, id: string) {
+      assert.equal(scope.principalId, context.principalId);
+      assert.equal(id, 'cluster');
+      return { mode: 'device_execute_then_score', collaboration: { mode: 'team', assetRef: { kind: 'swarm_skill', name: 'audit' } } };
+    },
+  } as unknown as Parameters<typeof composeOptimizationCandidates>[0]);
+  const blocked = (e: unknown) => e instanceof ApplicationError && e.definition.code === 'OPTIMIZATION_TEAM_RETEST_REQUIRED';
+  await assert.rejects(retestFromSource(context, entry as Parameters<typeof retestFromSource>[1]), blocked);
+  await assert.rejects(candidates.retestCandidate(context, entry.name, entry.id), blocked);
+  await assert.rejects(candidates.retestWithPlan(context, entry.id, {} as never, 'key'), blocked);
+  await assert.rejects(candidates.publishCandidate(context, entry.name, entry.id), blocked);
+});
 
 test('the skill library supports upload, versioning, file reads, Flow and archive download', async t => {
   const call = await harness(t);

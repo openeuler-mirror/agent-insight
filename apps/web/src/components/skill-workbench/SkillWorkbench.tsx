@@ -1,5 +1,7 @@
 'use client';
 
+import { createDiagnosisClient } from '@/lib/api/diagnosis';
+import { isTeamDiagnosis } from '@/lib/diagnosis/team-optimization';
 import type { SkillCandidate } from '@/lib/api/skill-candidates';
 
 import { createUiError } from '@/i18n/client-message';
@@ -495,6 +497,42 @@ function useDraftQualityRevision(files: WorkbenchSession['files'] | undefined) {
   return snapshot.revision;
 }
 
+function TeamDiagnosisLinks({ projectId, diagnosisId, sessionId }: { projectId: string; diagnosisId: string; sessionId: string }) {
+  const { t } = useI18n();
+  const [plans, setPlans] = useState<WorkbenchSessionSummary[]>([]);
+  const [batch, setBatch] = useState<string[]>([]);
+  useEffect(() => {
+    const controller = new AbortController();
+    createDiagnosisClient().getRun(projectId, diagnosisId, controller.signal).then(run => {
+      if (!controller.signal.aborted && isTeamDiagnosis(run)) {
+        return api.listSessions(projectId, controller.signal, diagnosisId).then(list => {
+          if (controller.signal.aborted) return;
+          const linked = list.filter(p => p.diagnosisId === diagnosisId);
+          const ids = new Set(new URLSearchParams(window.location.search).getAll('plan'));
+          const requested = linked.filter(p => ids.has(p.id));
+          const current = requested.length > 1 && requested.some(p => p.id === sessionId);
+          setBatch(current ? requested.map(p => p.id) : []);
+          setPlans(current ? requested : linked);
+        });
+      }
+    }).catch(() => { /* A missing source does not prevent reading the saved session. */ });
+    return () => controller.abort();
+  }, [projectId, diagnosisId, sessionId]);
+  return <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border px-5 py-2 text-xs text-primary">
+    <Link href={'/diagnosis/runs/' + encodeURIComponent(diagnosisId)}>{t('team.sourceDiagnosis')} ↗</Link>
+    {!!batch.length && <span className="text-foreground-secondary">{t('team.thisBatch', { count: batch.length })}</span>}
+    {plans.length > 1 && <select className="max-w-64 truncate rounded border border-border bg-card px-2 py-1"
+      aria-label={t('team.sameDiagnosis')} value={sessionId} onChange={event => {
+        const id = event.currentTarget.value;
+        const query = new URLSearchParams({ sessionId: id });
+        batch.forEach(plan => query.append('plan', plan));
+        if (plans.some(p => p.id === id)) window.location.assign('/skill-workbench?' + query);
+      }}>
+      {plans.map(p => <option key={p.id} value={p.id}>{p.skillName || p.title} · v{p.workVersion} · {p.id.slice(-6)}</option>)}
+    </select>}
+  </div>;
+}
+
 function WorkbenchWorkspace({ projectId, session, draftReport, diagnosisHistory, requestedCandidate, generationBusy = false, reload, onSessionChanged, onViewChanged, renderLayout }: {
   projectId: string;
   session?: WorkbenchSession;
@@ -627,6 +665,8 @@ function WorkbenchWorkspace({ projectId, session, draftReport, diagnosisHistory,
         {t(independent ? 'skillWorkbench.copilot.independentAssetVersion' : 'skillWorkbench.copilot.sessionWorkingVersion')}
       </span>}
     </header>
+    {session?.diagnosisId && <TeamDiagnosisLinks key={projectId + '/' + session.diagnosisId}
+      projectId={projectId} diagnosisId={session.diagnosisId} sessionId={session.id}/>}
     {independent && <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-background-secondary px-5 py-1.5 text-[11px]">
       <p className="min-w-0 flex-1 break-words text-foreground-secondary">{sessionLabel
         ? t('skillWorkbench.copilot.browsingWithBinding', { browsing: assetLabel, bound: sessionLabel })

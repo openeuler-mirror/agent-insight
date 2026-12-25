@@ -65,3 +65,30 @@ export const entityF1 = resultMetric('preset-text-entity-f1', ({ output, referen
 });
 
 export default entityF1;
+
+function validIds(value: EvaluationValue | undefined) {
+  let parsed = value;
+  if (typeof value === 'string') {
+    if (value.trim().includes('\n')) return;
+    try { parsed = JSON.parse(value); } catch { return; }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || Object.keys(parsed).length !== 1) return;
+  const ids = asStringArray((parsed as Record<string, EvaluationValue>).validIds);
+  return ids?.every(id => id.trim() && id === id.trim()) ? ids : undefined;
+}
+
+export const validIdF1 = resultMetric('preset-team-valid-ids', ({ reference, output }) => {
+  const expected = validIds(reference);
+  if (!expected || new Set(expected).size !== expected.length) return { reason: '参考答案需要唯一的 validIds 字符串数组。' };
+  const ids = validIds(output);
+  if (!ids || new Set(ids).size !== ids.length) return { score: 0,
+    evidence: { summary: '交付格式错误或编号重复。', formatViolation: true } };
+  const truth = new Set(expected);
+  const actual = new Set(ids);
+  const extra = ids.filter(id => !truth.has(id));
+  const missing = expected.filter(id => !actual.has(id));
+  const hits = ids.length - extra.length;
+  const score = expected.length + ids.length ? toScore(2 * hits / (expected.length + ids.length)) : 100;
+  return { score, evidence: { summary: '有效编号命中 ' + hits + '/' + expected.length + '，误收 ' + extra.length + '。',
+    points: [{ label: 'F1', score, status: statusOf(score), evidence: { json: { hits, extra, missing } } }] } };
+});

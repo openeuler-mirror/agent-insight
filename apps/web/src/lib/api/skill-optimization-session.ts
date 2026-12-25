@@ -50,7 +50,7 @@ export interface OptimizationIteration extends OptimizationDraft {
 export type DiagnosisBehaviorEvent =
   | { kind: 'behavior'; sequence: number; status: 'running' }
   | { kind: 'behavior'; sequence: number; status: 'completed'; result: import('./skill-candidates').CandidateRetest }
-  | { kind: 'behavior'; sequence: number; status: 'skipped'; reason: 'no-source' | 'static-check-failed' }
+  | { kind: 'behavior'; sequence: number; status: 'skipped'; reason: 'no-source' | 'static-check-failed' | 'team-required' }
   | { kind: 'behavior'; sequence: number; status: 'failed'; error: ApiError };
 
 export type DiagnosisRunEvent =

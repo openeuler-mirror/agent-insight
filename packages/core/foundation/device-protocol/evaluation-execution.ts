@@ -2,6 +2,57 @@ import type { ApiError } from '../common/errors/safe-error';
 import type { Envelope } from './schemas/messages';
 
 export const deviceEvaluationKind = 'evaluation.execute';
+// Older clients must never execute a team command as an ordinary Agent.
+export const teamDeviceEvaluationVersion = '5';
+export interface TeamQuota {
+  readonly used: number;
+  readonly limit: number;
+  readonly observedAt: number;
+}
+export function isTeamQuota(value: unknown): value is TeamQuota {
+  const q = value as Partial<TeamQuota> | undefined;
+  return !!q && typeof q === 'object' && Object.keys(q).length === 3 &&
+    [q.used, q.limit, q.observedAt].every(n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0);
+}
+// The enterprise keeps each new team until its owner explicitly releases it.
+// Never assume capacity is recycled between sequential cases.
+export function availableTeams(quota?: TeamQuota, now = Date.now()) {
+  if (!quota || quota.observedAt > now + 5000 || now - quota.observedAt > 120000) return;
+  return Math.max(0, quota.limit - quota.used);
+}
+
+export interface TeamAsset {
+  readonly kind: 'swarm_skill' | 'agent_group';
+  readonly name: string;
+  readonly version?: string;
+  readonly roles?: readonly { id: string; skills: readonly string[] }[];
+}
+export interface TeamExecution {
+  readonly mode: 'team';
+  readonly assetRef: TeamAsset;
+}
+export function isTeamAsset(value: unknown): value is TeamAsset {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const asset = value as Partial<TeamAsset>;
+  const safeName = (name: unknown) => typeof name === 'string' && /^[\p{L}\p{N}_][\p{L}\p{N}_ .-]{0,127}$/u.test(name) && name.trim() === name;
+  return Object.keys(value).every(k => ['name', 'kind', 'version', 'roles'].includes(k)) &&
+    (asset.roles === undefined || Array.isArray(asset.roles) && asset.roles.length > 0 && asset.roles.length <= 32 &&
+      asset.roles.every(r => r && typeof r === 'object' && Object.keys(r).length === 2 && safeName(r.id) &&
+        Array.isArray(r.skills) && r.skills.length <= 32 && r.skills.every(safeName)) &&
+      new Set(asset.roles.map(r => r.id)).size === asset.roles.length) &&
+    (asset.kind === 'swarm_skill' || asset.kind === 'agent_group') &&
+    safeName(asset.name) && (asset.version === undefined ||
+      typeof asset.version === 'string' && /^[a-zA-Z0-9._+-]{1,64}$/.test(asset.version));
+}
+export function isTeamExecution(value: unknown): value is TeamExecution {
+  const team = value as Partial<TeamExecution> | undefined;
+  return !!team && team.mode === 'team' && Object.keys(team).length === 2 && isTeamAsset(team.assetRef);
+}
+export function matchesTeamAsset(assets: readonly TeamAsset[] | undefined, selected: TeamAsset) {
+  return assets?.filter(a => a.kind === selected.kind && a.name === selected.name &&
+    a.version === selected.version && JSON.stringify(a.roles?.map(r => [r.id, r.skills])) ===
+      JSON.stringify(selected.roles?.map(r => [r.id, r.skills]))).length === 1;
+}
 export const nativeDeviceEvaluationVersion = '2';
 export const skillDeviceEvaluationVersion = '3';
 export const conversationDeviceEvaluationVersion = '4';
@@ -9,6 +60,7 @@ export const jiuwenNoExecutionNodeCode = 'DEVICE_JIUWEN_NO_NODE';
 export const deviceExecutionFailures = {
   DEVICE_MODEL_TLS_FAILED: '模型服务证书验证失败，请检查设备信任的证书和模型地址。',
   DEVICE_MODEL_CONNECTION_FAILED: '设备无法连接模型服务，请检查模型地址及设备网络。',
+  DEVICE_JIUWEN_TEAM_LIMIT: '九问企业版团队名额已满，请释放空闲团队后重试。',
   DEVICE_JIUWEN_FAILED: 'JiuwenSwarm 未能完成作答，请检查客户端的模型和网关状态。',
   DEVICE_OPENCODE_AGENT_UNAVAILABLE: '无法读取所选 OpenCode Agent，请检查设备上的 Agent 配置及 OpenCode 服务状态。',
   DEVICE_OPENCODE_FAILED: 'OpenCode 未能完成会话，请检查设备上的运行配置及工具权限。',
@@ -93,6 +145,7 @@ export function isDeviceSkillExecution(value: unknown): value is DeviceSkillExec
 }
 
 export interface DeviceEvaluationInput {
+  readonly collaboration?: TeamExecution;
   readonly runId: string;
   readonly caseId: string;
   readonly prompt: string;

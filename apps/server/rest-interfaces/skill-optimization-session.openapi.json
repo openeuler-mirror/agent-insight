@@ -1459,7 +1459,8 @@
                 "type": "string",
                 "enum": [
                   "no-source",
-                  "static-check-failed"
+                  "static-check-failed",
+                  "team-required"
                 ]
               }
             },

@@ -266,7 +266,12 @@ export function jiuwenSkillForSnapshot(span: ObservationSpan) {
   const call = jiuwenSkillInput(span);
   if (!name || call?.name !== name) return;
   const result = jiuwenSkillResult(span, name);
-  return result && !result.identityConflict ? { ...call, ...result } : undefined;
+  if (!result || result.identityConflict) return;
+  const team = fields['evaluation.team.evidence'] === 'team.history.get';
+  const packageDigest = fields['evaluation.team.package_digest'];
+  if (team && (fields['tool.status'] !== 'completed' || typeof packageDigest !== 'string' ||
+      !/^sha256:[a-f0-9]{64}$/.test(packageDigest))) return;
+  return { ...call, ...result, ...(team && { packageDigest, output: JSON.stringify([packageDigest, result.output]) }) };
 }
 
 function jiuwenSkillResult(span: ObservationSpan, name: string) {

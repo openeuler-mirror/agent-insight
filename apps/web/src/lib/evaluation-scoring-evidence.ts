@@ -10,6 +10,7 @@ export interface ScoringPoint {
   readonly justification?: string;
   readonly suggestion?: string;
   readonly status?: 'covered' | 'partial' | 'missing';
+  readonly teamState?: 'unknown' | 'not_applicable';
   readonly skillAttributable?: boolean;
   readonly anchors?: string[];
   readonly evidence?: unknown;
@@ -106,6 +107,16 @@ export function supplementaryScoringEvidence(evidence: Record<string, unknown>, 
   };
 }
 
+// A member link must carry the scored root and both frozen revisions.
+export function teamPointLink(point: ScoringPoint, traceId?: string) {
+  const record = object(object(point.evidence)?.json);
+  if (!traceId || !/^[a-f0-9]{32}$/.test(traceId) || typeof record?.traceId !== 'string' ||
+      typeof record.spanId !== 'string' || !/^[a-f0-9]{16}$/.test(record.spanId)) return;
+  if (record.traceId !== traceId && (record.rootTraceId !== traceId || !/^[a-f0-9]{32}$/.test(record.traceId) ||
+      ![record.traceRevision, record.teamRevision].every(v => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)))) return;
+  return '/trace/' + record.traceId + '?spanId=' + record.spanId;
+}
+
 function recordedPoints(entries: unknown[]): ScoringPoint[] {
   return entries.flatMap(entry => {
     const row = object(entry);
@@ -121,6 +132,7 @@ function recordedPoints(entries: unknown[]): ScoringPoint[] {
     return [{
       label, ...(score !== undefined && { score }), ...(maximum !== undefined && { maximum }),
       ...(deduction !== undefined && { deduction }), ...(justification && { justification }), ...(suggestion && { suggestion }),
+      ...(row.status === 'unknown' || row.status === 'not_applicable' ? { teamState: row.status } : {}),
       ...(status && { status }), ...(row.skillAttributable === true && { skillAttributable: true }),
       ...(anchors.length > 0 && { anchors }), ...(row.evidence !== undefined && { evidence: row.evidence }),
     }];

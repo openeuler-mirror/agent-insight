@@ -101,17 +101,18 @@ export function caseDiagnosisResultIds(value: unknown): string[] {
 }
 
 export function caseDiagnosisStartInput(value: Record<string, unknown>, key: unknown): CaseDiagnosisStartInput {
-  const { expectedInputHash, background } = value;
+  const { expectedInputHash, background, review } = value;
   if (typeof key !== 'string' || !/^[!-~]{1,128}$/.test(key) ||
       typeof expectedInputHash !== 'string' || !/^[a-f0-9]{64}$/.test(expectedInputHash) ||
+      (review !== undefined && review !== 'team-evidence') ||
       (background !== undefined && typeof background !== 'boolean')) throw invalidCaseDiagnosis();
-  return { resultIds: caseDiagnosisResultIds(value.resultIds), expectedInputHash, key, background };
+  return { resultIds: caseDiagnosisResultIds(value.resultIds), expectedInputHash, key, background, review };
 }
 
 export function caseDiagnosisRequest(value: unknown, key: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalidCaseDiagnosis();
   const body = value as Record<string, unknown>;
-  const allowed = body.preview === true ? ['resultIds', 'preview'] : ['resultIds', 'expectedInputHash', 'background'];
+  const allowed = body.preview === true ? ['resultIds', 'preview'] : ['resultIds', 'expectedInputHash', 'background', 'review'];
   if (Object.keys(body).some(field => !allowed.includes(field))) throw invalidCaseDiagnosis();
   return body.preview === true
     ? { kind: 'preview' as const, resultIds: caseDiagnosisResultIds(body.resultIds) }

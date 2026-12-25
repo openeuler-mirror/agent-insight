@@ -3,6 +3,14 @@ import { ApiRequestError, type ApiError } from '../errors/api-request';
 
 export { ApiRequestError, errorMessage, localizedServiceError, type ApiError } from '../errors/api-request';
 
+export interface TeamRunEvidence {
+  traceId: string; traceRevision: string; revision: string; incomplete: boolean; conflicts: number;
+  executionsTotal: number; handoffsTotal: number; nextCursor?: number;
+  executions: { traceId: string; revision?: string; spanId: string; subject: string; kind: string; events: number; skills: string[]; failed: boolean }[];
+  handoffs: { traceId: string; spanId: string; subject: string; messageId: string; taskId?: string;
+    peer?: { traceId: string; spanId: string; subject: string } }[];
+}
+
 export interface TraceSummary {
   traceId: string;
   revision: string;
@@ -35,6 +43,11 @@ export interface TraceDetail {
   nextSpanCursor?: string;
   summaryTokens?: number;
 }
+
+export type TeamTraceView = { traceId: string; traceRevision: string } & (
+  { state: 'native'; sourceTraceId: string; revision: string; spans: ObservationSpan[] } |
+  { state: 'history' | 'pending' | 'conflict' | 'unavailable'; reason?: 'limit' | 'multiple' | 'mismatch' }
+);
 
 export type TraceImportResult =
   | { rootExecutionId: string; executionCount: number; subagentCount: number; spanCount?: never }
@@ -69,6 +82,30 @@ export function createObservationClient(transport: typeof fetch = fetch) {
   return {
     list(projectId: string, signal?: AbortSignal, cursor?: string) {
       return request<{ items: TraceSummary[]; nextCursor?: string }>(base(projectId) + (cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''), { signal });
+    },
+    teamEvidence(projectId: string, traceId: string, signal: AbortSignal, page?: { cursor: number; revision: string }) {
+      const suffix = page ? '?' + new URLSearchParams({ cursor: String(page.cursor), revision: page.revision }) : '';
+      return request<TeamRunEvidence>(`/v1/projects/${encodeURIComponent(projectId)}/observation/team-runs/${encodeURIComponent(traceId)}` + suffix, { signal });
+    },
+    async teamView(projectId: string, traceId: string, signal: AbortSignal) {
+      const path = `${base(projectId)}/${encodeURIComponent(traceId)}/team-view`;
+      // The archive is already visible. Retry only the optional read once,
+      // allowing time for the body to cross a slow device tunnel.
+      const read = (deadline: AbortSignal) => request<TeamTraceView>(path, { signal: AbortSignal.any([signal, deadline]) });
+      const first = AbortSignal.timeout(15_000);
+      signal.throwIfAborted();
+      try {
+        const view = await read(first);
+        if (view.state !== 'unavailable') return view;
+      } catch (error) {
+        signal.throwIfAborted();
+        const transient = error instanceof ApiRequestError ? [502, 503, 504].includes(error.status)
+          : error instanceof Error && 'code' in error && error.code === 'WEB_NETWORK_UNAVAILABLE';
+        if (!first.aborted && !transient) throw error;
+      }
+      await new Promise(resolve => setTimeout(resolve, 800));
+      signal.throwIfAborted();
+      return read(AbortSignal.timeout(20_000));
     },
     detail(projectId: string, traceId: string, signal?: AbortSignal, executionSpanId?: string) {
       const query = executionSpanId ? '?executionSpanId=' + encodeURIComponent(executionSpanId) : '';

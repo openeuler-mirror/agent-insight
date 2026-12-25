@@ -150,8 +150,8 @@ export function ExperimentTraceSelection({
         <span className="rounded-full bg-background-secondary px-2 py-1 font-medium">{agentName || t('tracePage.filterAgentAll')}</span>
         {allowSubagents && !watch && <select aria-label={t('traceFilter.scope')} className="rounded border border-border bg-background p-1"
           disabled={batch || pendingCount > 0} value={children ? 'subagent' : 'main'} onChange={event => setShowChildren(event.target.value === 'subagent')}>
-          <option value="main">{t('traceFilter.rootOnly')}</option>
-          <option value="subagent">{t(copy + 'childScope')}</option>
+          <option value="main">{t('team.wholeExecution')}</option>
+          <option value="subagent">{t('team.onlyExecution')}</option>
         </select>}
         {!renderBindings && (total === undefined ? visible?.hasMore : total > experimentTracePageSize) && <Button
           className="ml-auto" type="button" size="sm" variant="outline" disabled={blocked || limitReached}

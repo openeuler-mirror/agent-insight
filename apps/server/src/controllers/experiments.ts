@@ -58,8 +58,12 @@ export function createExperimentController(
     }
     if (id && suffix === 'report' && req.method === 'GET') {
       const options = experimentReportOptions(url.searchParams);
-      json(res, 200, benchmark?.recognizesExperiment(id) ? await benchmark.overview(context, id, options) :
-        await experiments.report(context, id, options));
+      if (benchmark?.recognizesExperiment(id)) {
+        json(res, 200, await benchmark.overview(context, id, options));
+      } else {
+        const report = await experiments.report(context, id, options);
+        json(res, 200, { ...report, results: report.results.map(({ teamSnapshot: _snapshot, ...row }) => row) });
+      }
       return true;
     }
     if (id && suffix === 'runs' && req.method === 'POST') {

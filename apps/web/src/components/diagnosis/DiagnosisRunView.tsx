@@ -1,7 +1,7 @@
 'use client';
+import { teamPointLink } from '@/lib/evaluation-scoring-evidence';
 import { readCaseDiagnosisContext } from '../../../../../packages/core/diagnosis/interfaces/case-diagnosis-context';
 import type { CaseDiagnosisSnapshot } from '../../../../../packages/core/diagnosis/interfaces/case-diagnosis-service';
-import { TraceSkillsVerification } from './SkillsVerification';
 import { DiagnosisProtocolReport } from './DiagnosisProtocolReport';
 
 import { safeUUID } from '@/lib/safe-uuid';
@@ -61,6 +61,21 @@ function CaseSnapshot({ snapshot, evidence }: {
       Trace: {snapshot.traceId}{snapshot.traceRevision && <span className="text-foreground-muted"> · {t('diagnosis.diagnosis-run-view.evidence-version')} {snapshot.traceRevision}</span>}
     </p>}
     <p>{t('diagnosis.runParity.frozenEvaluationInputs', { count: snapshot.results.length })}</p>
+    {snapshot.results.filter(r => r.evaluator === 'preset-team-valid-ids' || r.evaluator === 'preset-team-checks').map(result =>
+      <div key={result.id} className="my-2 rounded border border-border p-3 text-xs">
+        <strong>{t(result.evaluator === 'preset-team-valid-ids' ? 'team.f1' : 'team.checks')} · {result.humanScore ?? result.score ?? '—'}</strong>
+        <span className="ml-2 break-all text-foreground-muted">{result.id}</span>
+        <p>{typeof result.evidence?.summary === 'string' ? result.evidence.summary : result.summary}</p>
+        {Array.isArray(result.evidence?.points) && result.evidence.points.map((point, i) => {
+          const span = point?.evidence?.json?.spanId;
+          const linked = teamPointLink(point, snapshot.traceId);
+          return <div className="mt-2 flex flex-wrap gap-2" key={i}>
+            <span>{String(point?.label ?? '')} · {typeof point?.score === 'number' ? point.score : '—'}</span>
+            {linked && <Link className="text-primary" href={linked}>
+              {t('team.open')} · {span} ↗</Link>}
+          </div>;
+        })}
+      </div>)}
     <details className="mt-2">
       <summary className="cursor-pointer">{t('diagnosis.runParity.viewScoringEvidence')}</summary>
       <pre className="mt-2 whitespace-pre-wrap break-words text-xs">{JSON.stringify({ case: archivedCase, results: snapshot.results }, null, 2)}</pre>
@@ -69,6 +84,37 @@ function CaseSnapshot({ snapshot, evidence }: {
         {snapshot.artifacts.map(artifact => <li key={artifact.id} className="break-all">{artifact.name} · {artifact.digest}</li>)}
       </ul>}
     </details>
+  </section>;
+}
+
+function TeamEvidenceReview({ run }: { run: DiagnosisRun }) {
+  const { t } = useI18n();
+  const rows = run.protocol?.result?.report.sections.find(section => section.type === 'table')?.rows ?? [];
+  const allPassed = rows.length > 0 && rows.some(row => row[2] === 'PASS') &&
+    rows.every(row => row[2] === 'PASS' || row[2] === 'NOT_APPLICABLE');
+  const statusKeys: Record<string, string> = {
+    NOT_APPLICABLE: 'team.notApplicable', PASS: 'team.reviewPass', MISSING_EVIDENCE: 'team.reviewMissing', CHECK_DELIVERY: 'team.reviewDelivery',
+    INVALID_DELIVERY: 'team.invalidDelivery', CHECK_CALL: 'team.reviewCall', MANUAL_REVIEW: 'team.reviewManual',
+  };
+  return <section className="space-y-3 rounded-lg border border-border p-4">
+    <h2 className="font-semibold">{t('team.reviewTitle')} · {rows.length}</h2>
+    <p className="text-xs text-foreground-muted">{t('team.reviewScope')}</p>
+    {rows.some(row => row[2] === 'INVALID_DELIVERY') &&
+      <p className="rounded-lg border border-border p-3">{t('team.deliveryAdvice')}</p>}
+    {allPassed && <p className="text-sm text-success">{t('team.noDeficit')}</p>}
+    {!!run.skills?.length && <p className="break-all text-xs">{t('team.verifiedSkills')} · {run.skills.map(skill =>
+      skill.name + ' v' + skill.version).join(' / ')}</p>}
+    {rows.map(([label, score, state, detail], index) => <div className="rounded-lg bg-background-secondary p-3" key={index}>
+      <div className="flex flex-wrap gap-2">
+        <strong>{String(label)} · {typeof score === 'number' ? score : '—'}</strong>
+        <span className={state === 'PASS' ? 'text-success' : 'text-foreground-secondary'}>
+          {t(statusKeys[String(state)] ?? 'team.reviewMissing')}
+        </span>
+      </div>
+      {state !== 'MISSING_EVIDENCE' && !!detail && <p className="mt-1 break-all text-xs">
+        {String(detail)}
+      </p>}
+    </div>)}
   </section>;
 }
 
@@ -245,6 +291,10 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
         {!run && error === undefined && <p role="status" className="text-sm text-foreground-muted">{translate('diagnosis.diagnosis-run-view.loading-diagnosis-task')}</p>}
         {run && <>
           {run.state === 'completed' && <a href={'#' + diagnosisOptimizationHistoryAnchor}
+            onClick={() => {
+              const history = document.getElementById(diagnosisOptimizationHistoryAnchor);
+              if (history instanceof HTMLDetailsElement) history.open = true;
+            }}
             className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
             {translate('diagnosis.runParity.viewOptimizationHistory')}<ChevronDown className="size-4" aria-hidden />
           </a>}
@@ -315,7 +365,10 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
 
   if (run?.protocol) return <main className="flex min-h-0 min-w-0 flex-1 flex-col">
     <WorkspaceTopBar title={run.protocol.binding.descriptor.title[locale]} />
-    <PageContainer className="space-y-4 text-sm"><div><Link href={backHref} className="inline-flex items-center rounded-md border border-border bg-card px-2.5 align-top text-[11px] leading-[18px] text-foreground-secondary hover:bg-background-secondary focus-visible:outline-2 focus-visible:outline-primary">{backHref==='/diagnosis'?translate('diagnosis.workbench.12a6637c3c'):'← '+translate('common.back')}</Link></div>{caseSnapshot&&<CaseSnapshot snapshot={caseSnapshot} evidence={run.evidence}/>}<DiagnosisProtocolReport projectId={projectId} run={run} reload={reload} />
+    <PageContainer className="space-y-4 text-sm"><div><Link href={backHref} className="inline-flex items-center rounded-md border border-border bg-card px-2.5 align-top text-[11px] leading-[18px] text-foreground-secondary hover:bg-background-secondary focus-visible:outline-2 focus-visible:outline-primary">{backHref==='/diagnosis'?translate('diagnosis.workbench.12a6637c3c'):'← '+translate('common.back')}</Link></div>{caseSnapshot&&<CaseSnapshot snapshot={caseSnapshot} evidence={run.evidence}/>}
+      {run.state === 'completed' && run.protocol.binding.descriptor.ref.key === 'team-evidence'
+        ? <TeamEvidenceReview run={run} />
+        : <DiagnosisProtocolReport projectId={projectId} run={run} reload={reload} />}
       {run.canResumeRootCause && <div className="flex flex-wrap items-center gap-3">
         <Button type="button" variant="outline" size="sm" disabled={rerunning}
           onClick={() => void runAgain((key, signal) => diagnosis.resume(projectId, run.id, key, signal))}>
@@ -323,8 +376,7 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
         </Button>
         {rerunError !== undefined && <p role="alert" className="break-words text-error">{errorMessage(rerunError)}</p>}
       </div>}
-      {run.capabilities?.skillVerification&&<TraceSkillsVerification projectId={projectId} executionId={run.capabilities.skillVerification.executionId}/>}
-      {run.state==='completed'&&<DiagnosisOptimizationDraft key={run.id} projectId={projectId} run={run}/>}
+      <DiagnosisOptimizationDraft key={run.id} projectId={projectId} run={run} />
       {error!==undefined&&<p role="alert" className="text-error">{errorMessage(error)}</p>}
     </PageContainer>
   </main>;

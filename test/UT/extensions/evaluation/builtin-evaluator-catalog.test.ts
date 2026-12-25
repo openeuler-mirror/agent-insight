@@ -11,6 +11,8 @@ test('ordinary builtins expose the active master IDs at their pinned version', (
   const registry = createBuiltinEvaluatorRegistry({ async judge() { throw new Error('Catalog must not call the model'); } });
   const ids = registry.list().map(item => item.key);
   assert.deepEqual(ids, [
+    'preset-team-valid-ids',
+    'preset-team-checks',
     'preset-conversation-rules',
     'skill-trigger-analyzer',
     'preset-agent-task-completion',
@@ -251,4 +253,98 @@ test('ordinary case scoring verifies its saved routing decision before using obs
   };
   assert.equal((await score('task')).score, 0);
   assert.equal((await score('wrong-task')).status, 'unscored');
+});
+
+test('team rubric ties each check to the owning member and leaves missing evidence unscored', async () => {
+  const check = evaluator('preset-team-checks');
+  const teamChecks = [
+    { member: 'collector', label: 'load', skill: 'collect' },
+    { member: 'reviewer', label: 'handoff', tool: 'receipt', field: 'batch', equals: 'M374' },
+  ];
+  const item = { ...evaluation, referenceTrajectory: JSON.stringify({ teamChecks }) };
+  const member = (name: string, leader = false) => span(name, 1, {
+    'openjiuwen.execution.subject.id': name,
+    'openjiuwen.execution.subject.kind': leader ? 'team_leader' : 'team_member',
+  }, leader ? undefined : 'root');
+  const leader = member('root', true);
+  const collect = span('collect', 2, { 'skill.name': 'collect', 'tool.status': 'completed' }, 'collector');
+  const receipt = (owner: string, batch: boolean) => span('send', 4, {
+    'gen_ai.tool.name': 'receipt', output: { count: 3, ...(batch && { batch: 'M374' }) },
+  }, owner);
+  const rows = [leader, member('collector'), member('reviewer'), collect];
+  const run = (...items: EvaluationValue[]) => check.evaluate(context, item, readerFor(...items));
+  assert.equal((await run(leader)).status, 'unscored');
+  assert.equal((await run(...rows, receipt('collector', true))).status, 'unscored');
+  assert.equal((await run(...rows, receipt('reviewer', false))).score, 50);
+  assert.equal((await run(...rows, receipt('reviewer', true))).score, 100);
+  // Child and parent deliberately reuse both Span IDs.
+  const child = { ...member('reviewer'), traceId: 'linked', spanId: 'collector', parentSpanId: undefined };
+  const linked = { ...receipt('collector', true), traceId: 'linked', spanId: 'collect' };
+  const projected = await check.evaluate(context, item, {
+    ...readerFor(leader, member('collector'), collect),
+    async readTeam() {
+      return { revision: 'team', traceRevision: 'root', incomplete: false,
+        members: [{ traceId: 'linked', revision: 'child', spans: [child, linked] }] };
+    },
+  });
+  assert.equal(projected.score, 100);
+  assert.match(JSON.stringify(projected.evidence), /"rootTraceId":"trace"/);
+  assert.match(JSON.stringify(projected.evidence), /"traceRevision":"child"/);
+  const weighted = (when?: object) => ({ ...evaluation, referenceTrajectory: JSON.stringify({
+    teamChecks: [{ ...teamChecks[0], weight: 3 }, { ...teamChecks[1], when }],
+  }) });
+  assert.equal((await check.evaluate(context, weighted(), readerFor(...rows, receipt('reviewer', false)))).score, 75);
+  const optional = weighted({ check: 1, passed: false });
+  const skipped = await check.evaluate(context, optional, readerFor(...rows));
+  assert.equal(skipped.score, 100);
+  assert.equal(skipped.evidence?.skipped, 1);
+  assert.equal((await check.evaluate(context, optional, readerFor(leader))).status, 'unscored');
+  assert.equal((await check.evaluate(context, weighted({ check: 2, passed: true }), readerFor(...rows))).status, 'unscored');
+  const wrongOwner = span('send', 4, { ...receipt('collector', true).attributes,
+    'openjiuwen.execution.subject.id': 'reviewer', 'openjiuwen.execution.subject.kind': 'team_member' }, 'collector');
+  assert.equal((await run(...rows, wrongOwner)).status, 'unscored');
+  const failure = span('send', 4, { 'gen_ai.tool.name': 'receipt', output: { success: false, batch: 'M374' } }, 'reviewer');
+  assert.equal((await run(...rows, failure)).score, 50);
+  const eight = Array.from({ length: 8 }, (_, i) => ({
+    member: i < 4 ? 'collector' : 'reviewer', label: 'step ' + i, tool: 'check-' + i,
+  }));
+  for (const pass of [5, 8]) {
+    const actions = eight.map(({ member, tool }, i) => span(tool, i + 4, {
+      'gen_ai.tool.name': tool, 'tool.status': i < pass ? 'completed' : 'failed',
+    }, member));
+    assert.equal((await check.evaluate(context, { ...evaluation, referenceTrajectory: JSON.stringify({ teamChecks: eight }) },
+      readerFor(...rows, ...actions))).score, pass === 5 ? 62.5 : 100);
+  }
+});
+
+test('team handoffs grade contributors independently of the delivered union', async () => {
+  const check = evaluator('preset-team-checks');
+  const rubric = [
+    { member: 'a', tool: 'send_message', label: 'first', validIds: { expected: ['1'] } },
+    { member: 'b', tool: 'send_message', label: 'second', validIds: { expected: ['2'] } },
+    { member: 'leader', tool: 'delivery', label: 'remove', validIds: { mergeFrom: [1, 2], exclude: ['1'] } },
+  ];
+  const agent = (id: string) => span(id, 1, { 'gen_ai.operation.name': 'invoke_agent',
+    'openjiuwen.execution.subject.id': id, 'openjiuwen.execution.subject.kind': id === 'leader' ? 'team_leader' : 'team_member' },
+    id === 'leader' ? undefined : 'leader');
+  const message = (id: string, validIds: string[]) => span('msg-' + id, 2, {
+    'gen_ai.tool.name': 'send_message', 'openjiuwen.execution.subject.id': id,
+    'gen_ai.tool.call.arguments': JSON.stringify({ to: 'team-leader', content: JSON.stringify({ validIds }) }),
+    'gen_ai.tool.call.result': '{"success":true}' }, id);
+  const score = (returned: string[], delivered: string[], duplicate = false) => check.evaluate(context,
+    { ...evaluation, output: JSON.stringify({ validIds: delivered }), referenceTrajectory: JSON.stringify({ teamChecks: rubric }) },
+    readerFor(agent('leader'), agent('a'), agent('b'), message('a', ['1']), message('b', returned),
+      ...(duplicate ? [{ ...message('b', returned), spanId: 'resent' }] : [])));
+  for (const [returned, delivered, points, total] of [
+    [['2', '3'], ['1', '2', '3'], [100, 0, 0], 33.3],
+    [['2', '3'], ['2', '3'], [100, 0, 100], 66.7],
+    [['2'], ['1', '2'], [100, 100, 0], 66.7],
+    [['2'], ['2'], [100, 100, 100], 100],
+  ] as const) {
+    const result = await score([...returned], [...delivered]);
+    assert.equal(result.score, total);
+    assert.ok(Array.isArray(result.evidence?.points));
+    assert.deepEqual(result.evidence.points.map(p => p.score), points);
+  }
+  assert.equal((await score(['2'], ['2'], true)).status, 'unscored');
 });

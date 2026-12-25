@@ -1,16 +1,18 @@
+import { createTeamEvidenceService, freezeHistoryEvidence, freezeTeamProjection, readTeamTraceView } from '../../../../packages/core/observation/application/team-evidence';
+import type { TeamEvidenceSource } from '../../../../packages/core/observation/interfaces/internal/native-collaboration';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { indexedExecutions } from '../../../../packages/core/observation/application/indexed-observation';
 import { buildNativeCollaboration } from '../../../../packages/core/observation/application/native-collaboration';
 import { createHash } from 'node:crypto';
 import type { AnalyticalStore, ArtifactStore, TransactionalStore } from '../../../../packages/core/foundation/storage';
-import { createErrorReporter } from '../../../../packages/core/foundation/common/errors/runtime';
+import { ApplicationError, createErrorReporter } from '../../../../packages/core/foundation/common/errors/runtime';
 import type { ObservationOperations } from '../../../../packages/core/observation/interfaces/internal/storage-operations';
 import { structureClaudeSubagents } from '../../../../packages/core/observation/adapters/framework-otlp-logs';
 import { conversationStructureAttributes, isConversationLog, presentConversationLogTrace } from '../../../../packages/core/observation/application/conversation-log-trace';
 import { createObservation, traceRunStatus } from '../../../../packages/core/observation/application/observation';
 import { canonicalObservationJson, parseOtlp, parseTraceImport } from '../../../../packages/core/observation/application/trace-input';
-import type { ObservationSpan, ObservationTraceDetail } from '../../../../packages/core/observation/interfaces/trace-service';
+import { traceInteractionCount, type ObservationSpan, type ObservationTraceDetail } from '../../../../packages/core/observation/interfaces/trace-service';
 import { createCollectorReplay } from '../../../support/observation-collector';
 
 test('preserves imported native call evidence without treating ordinary tools as Agents', () => {
@@ -515,4 +517,198 @@ test('projects Jiuwen delegation to the reported child subject and leaves main i
   assert.equal(graph.automaticEvents.length, 1);
   assert.equal(graph.automaticEvents[0].fromAnchor.spanId, delegate.spanId);
   assert.equal(graph.automaticEvents[0].toSessionId, child.spanId);
+});
+
+test('team evidence checks attempt, principal, delegation, direction, conflicts and late revisions', async () => {
+  const ctx = { projectId: 'p', workspaceId: 'p', principalId: 'owner', requestId: 'read' };
+  const details = new Map<string, ObservationTraceDetail>();
+  function trace(id: string, member: string, extra: Record<string, string> = {}) {
+    const span = { traceId: id, spanId: 'root', startTimeUnixNano: '100', name: member,
+      attributes: { 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': 'session',
+        'openjiuwen.execution.subject.kind': member === 'lead' ? 'team_leader' : 'team_member',
+        'openjiuwen.execution.subject.id': member, 'device.id': 'device', 'evaluation.run_id': 'attempt',
+        'evaluation.case_id': 'M374', 'agentteam.team.id': 'team', 'openjiuwen.request.id': 'request', ...extra } };
+    const message = { traceId: id, parentSpanId: 'root', spanId: 'message', startTimeUnixNano: '101', name: 'msg',
+      attributes: { 'agentteam.message.id': 'm', 'agentteam.task.id': 't',
+        'agentteam.message.direction': member === 'lead' ? 'send' : 'receive' } };
+    const item = testTrace([span, message]);
+    details.set(id, item);
+    return item;
+  }
+  const first = trace('a', 'lead');
+  trace('b', 'collector');
+  trace('c', 'foreign');
+  trace('d', 'other-device', { 'device.id': 'wrong' });
+  trace('e', 'other-run', { 'evaluation.run_id': 'retry' });
+  trace('f', 'other-request', { 'openjiuwen.request.id': 'other' });
+  trace('g', 'auditor', { 'openjiuwen.request.id': '', 'agentteam.task.id': 't', 'openjiuwen.execution.subject.parent_id': 'lead' });
+  const source: Parameters<typeof createTeamEvidenceService>[0] = {
+    async load(context, id) {
+      assert.equal(context, ctx);
+      return { detail: details.get(id)!, owner: id === 'c' ? 'other' : 'owner' };
+    },
+    index: { async listExecutions(_, q) {
+      assert.equal(q.taskId, 'session');
+      return { items: [...details.keys()].map(traceId => ({ traceId, executionId: traceId, timestamp: '', ownership: 'user' as const,
+        status: 'passed' as const, traceStatus: 'success' as const, anomaly: 'normal' as const, isSubagent: false, toolCallErrorCount: 0 })) };
+    } },
+  };
+  const service = createTeamEvidenceService(source);
+  const initial = await service.read(ctx, 'a', { limit: 1 });
+  const freeze = (bytes: number) => freezeTeamProjection(source, ctx, 'a', first.revision, bytes);
+  const frozen = await freeze(4096);
+  assert.equal(frozen.revision, initial.revision);
+  assert.deepEqual(frozen.members.map(row => row.traceId), ['b']);
+  assert.equal(frozen.members[0].spans[0].spanId, first.rootSpanId);
+  assert.equal((await freeze(0)).incomplete, true);
+  assert.equal((await freeze(0)).members.length, 0);
+  await assert.rejects(freezeTeamProjection(source, ctx, 'a', 'wrong', 4096));
+  const original = details.get('b')!;
+  details.set('b', { ...original, indexing: true });
+  assert.equal((await freeze(4096)).members.length, 0);
+  details.set('b', testTrace([...original.spans, { ...original.spans[1], parentSpanId: 'message' }]));
+  assert.equal((await freeze(4096)).members.length, 0);
+  details.set('b', original);
+  assert.equal(initial.executionsTotal, 2);
+  assert.equal(initial.handoffs[0].peer?.subject, 'collector');
+  assert.equal(initial.nextCursor, 1);
+  await assert.rejects(service.read(ctx, 'a', { cursor: 1 }));
+  const second = await service.read(ctx, 'a', { cursor: 1, revision: initial.revision, view: 'executions' });
+  assert.deepEqual(second.executions.map(e => e.subject), ['collector']);
+  assert.deepEqual(second.handoffs, []);
+  const msg = first.spans[1];
+  details.set('a', testTrace([...first.spans, { ...msg, spanId: 'assign', attributes: {
+    'agentteam.task.id': 't', 'agentteam.task.action': 'dispatch', 'agentteam.task.assignee': 'auditor',
+    'openjiuwen.execution.subject.id': 'lead' } }, { ...msg, spanId: 'loop', parentSpanId: 'loop' }]));
+  await assert.rejects(service.read(ctx, 'a', { revision: initial.revision }), { definition: { code: 'TRACE_SNAPSHOT_CONFLICT', category: 'conflict', retryable: false, safeMessage: '团队证据已更新，请重新加载。' } });
+  const revised = await service.read(ctx, 'a', {});
+  assert.equal(revised.executionsTotal, 3);
+  assert.equal(revised.conflicts, 1);
+  assert.ok(revised.handoffs.every(h => !h.peer));
+  assert.equal((await service.read(ctx, 'a', { subject: 'auditor' })).executions.length, 1);
+});
+
+test('team history joins a unique owner-scoped native run and rejects retries, ambiguous IDs and mixed subjects', async () => {
+  const context = { projectId: 'p', workspaceId: 'p', principalId: 'owner', requestId: 'read' };
+  const op = 'gen_ai.operation.name', who = 'openjiuwen.execution.subject.id', call = 'gen_ai.tool.call.id';
+  function make(native: boolean, id: string, source: string) {
+    const rows: ObservationSpan[] = [];
+    for (const [i, role] of [native ? 'team-leader' : 'leader', 'auditor', 'collector'].entries()) {
+      const attributes = { 'gen_ai.agent.name': role, 'gen_ai.conversation.id': 'session',
+        [who]: native ? 'team-member:session:team:' + role : role,
+        'openjiuwen.execution.subject.kind': i ? 'team_member' : 'team_leader' };
+      const common = { traceId: id, name: role, startTimeUnixNano: '100', parentSpanId: role,
+        ...(!native && { endTimeUnixNano: i === 2 ? '90' : '200' }) };
+      rows.push({ ...common, parentSpanId: i ? native ? 'team-leader' : 'leader' : undefined, spanId: role,
+        attributes: { ...attributes, [op]: 'invoke_agent', ...(!native && !i && {
+          'evaluation.team.evidence': 'team.history.get', 'evaluation.team.source': source,
+          'device.id': 'dev', 'evaluation.run_id': 'run', 'evaluation.case_id': 'S602',
+          'agentteam.team.id': 'team', 'openjiuwen.request.id': 'req' }) } });
+      rows.push({ ...common, spanId: 'tool' + i, attributes: { ...attributes, [op]: 'execute_tool',
+        [call]: 'call' + i, 'gen_ai.tool.name': 'view_task', ...(native && { 'gen_ai.tool.call.result': 'ok' }) } });
+      if (native) for (let j = 0; j < (i ? 5 : 11); j++) rows.push({ ...common, spanId: role + j,
+        attributes: { ...attributes, [op]: 'chat', 'openjiuwen.request.id': 'inference-' + j } });
+    }
+    return testTrace(rows);
+  }
+  for (const mode of ['agent_group', 'swarm_skill']) {
+    const h = make(false, 'h', mode), n = make(true, 'n', mode);
+    const source = (candidates: ObservationTraceDetail[], owner = 'owner'): TeamEvidenceSource => ({
+      load: async (_, id) => id === 'h' ? { owner: 'owner', detail: h } :
+        { owner, detail: candidates.find(s => s.traceId === id)! },
+      index: { listExecutions: async () => ({ items: candidates.map(({ traceId }) => ({ traceId, executionId: traceId,
+        timestamp: '', ownership: 'user' as const, status: 'passed' as const, traceStatus: 'success' as const,
+        anomaly: 'normal' as const, isSubagent: false, toolCallErrorCount: 0 })) }) },
+    });
+    const run = (candidates: ObservationTraceDetail[], owner = 'owner') =>
+      freezeHistoryEvidence(source(candidates, owner), context, h.traceId, h.revision);
+    const view = (candidates: ObservationTraceDetail[], owner = 'owner') =>
+      readTeamTraceView(source(candidates, owner), context, h.traceId);
+    const reaction: ObservationSpan = { ...n.spans[1], spanId: 'iteration', name: 'agent.team-leader.react_iteration.1',
+      attributes: { kind: 'chain' } };
+    const nested = { ...n, spans: [...n.spans.map(s => s.spanId === 'tool0' || s.spanId === 'team-leader0'
+      ? { ...s, parentSpanId: reaction.spanId } : s), reaction] };
+    const display = await view([nested]);
+    assert.equal(display.state, 'native');
+    assert.equal(display.sourceTraceId, n.traceId);
+    assert.equal(display.traceRevision, h.revision);
+    assert.equal(display.spans.length, nested.spans.length);
+    assert.equal(display.spans.find(s => s.spanId === 'iteration')?.parentSpanId, 'leader');
+    assert.equal(display.spans.find(s => s.spanId === 'tool0')?.parentSpanId, 'iteration');
+    assert.equal(display.spans.find(s => s.spanId === 'team-leader0')?.parentSpanId, 'iteration');
+    assert.equal(display.spans.filter(s => s.attributes[op] === 'chat').length, 21);
+    assert.ok(display.spans.every(s => s.traceId === 'h' && s.attributes['agent_insight.native.trace_id'] === 'n'));
+    assert.equal(h.spans[1].attributes['gen_ai.tool.call.result'], undefined);
+    assert.equal(nested.spans.at(-1)?.parentSpanId, 'team-leader');
+    const revised = await view([{ ...nested, revision: 'later' }]);
+    assert.equal(revised.state, 'native');
+    assert.notEqual(revised.revision, display.revision);
+    // Native OTLP may project a synthetic Agent. Its Skill ownership flag
+    // alone cannot establish a match or a catalog binding.
+    const skill = (detail: ObservationTraceDetail, name: string, native: boolean) => ({ ...detail,
+      spans: detail.spans.map(s => s.spanId !== 'tool1' ? s : { ...s, attributes: { ...s.attributes,
+        'gen_ai.tool.name': 'skill_tool', kind: 'skill', 'skill.name': name,
+        ...(native ? { 'agent_insight.skill.owner_unresolved': true, 'skill.version': 4 }
+          : { 'agent_insight.skill.binding_unverified': true }) } }) });
+    const historical = skill(h, 'check', false);
+    const loader = skill(nested, 'check', true);
+    const project = (item: ObservationTraceDetail) => readTeamTraceView({ ...source([item]),
+      load: async (_, id) => ({ owner: 'owner', detail: id === 'h' ? historical : item }) }, context, 'h');
+    const checked = await project(loader);
+    assert.equal(checked.state, 'native');
+    const visible = checked.spans.find(s => s.spanId === 'tool1')!;
+    assert.equal(visible.attributes['agent_insight.skill.binding_unverified'], true);
+    assert.equal(visible.attributes['skill.version'], undefined);
+    assert.equal(visible.attributes['agent_insight.skill.owner_unresolved'], undefined);
+    assert.equal(loader.spans.find(s => s.spanId === 'tool1')!.attributes['agent_insight.skill.owner_unresolved'], true);
+    assert.equal((await project(skill(nested, 'wrong', true))).state, 'conflict');
+    assert.equal((await project(skill(nested, '', true))).state, 'conflict');
+    assert.equal((await view([])).state, 'history');
+    assert.equal((await view([n], 'foreign')).state, 'history');
+    assert.equal((await view([n, make(true, 'm', mode)])).state, 'conflict');
+    assert.equal((await view([{ ...n, indexing: true }])).state, 'pending');
+    const offline = await readTeamTraceView({ ...source([]), index: { async listExecutions() {
+      throw new ApplicationError({ code: 'TRACE_ANALYTICAL_UNAVAILABLE', category: 'unavailable', safeMessage: 'busy' });
+    } } }, context, h.traceId);
+    assert.equal(offline.state, 'unavailable');
+    assert.ok(!('spans' in offline) && !('sourceTraceId' in offline));
+    const truncated = await readTeamTraceView({ ...source([]), index: { async listExecutions() {
+      return { items: [], nextCursor: 'more' };
+    } } }, context, h.traceId);
+    assert.equal(truncated.state, 'history');
+    assert.equal(truncated.reason, 'limit');
+    const fallback = await freezeHistoryEvidence({ load: async () => {
+      throw new ApplicationError({ code: 'TRACE_ANALYTICAL_UNAVAILABLE', category: 'unavailable', safeMessage: 'busy', retryable: true });
+    }, index: { listExecutions: async () => ({ items: [] }) } }, context, h.traceId, h.revision, false, h);
+    assert.equal(fallback.projection.incomplete, true);
+    assert.equal(fallback.spans[0].attributes['agent_insight.team.coverage'], 'history');
+    const good = await run([n]);
+    assert.equal(good.projection.incomplete, false);
+    assert.equal(good.spans.find(s => s.spanId === 'leader')?.endTimeUnixNano, '200');
+    assert.equal(good.spans.find(s => s.spanId === 'auditor')?.endTimeUnixNano, '200');
+    assert.equal(good.spans.find(s => s.spanId === 'collector')?.endTimeUnixNano, undefined);
+    assert.equal(good.spans.find(s => s.spanId === 'tool0')?.endTimeUnixNano, undefined);
+    assert.equal(traceInteractionCount(good.spans), 24);
+    assert.equal(traceInteractionCount(fallback.spans), 3);
+    assert.equal(traceInteractionCount(good.spans.map(s => ({ ...s, attributes: { ...s.attributes, role: 'tool' } }))), good.spans.length);
+    assert.equal(good.spans.filter(s => s.attributes[op] === 'chat').length, 21);
+    assert.equal(good.spans.filter(s => s.attributes['gen_ai.tool.call.result'] === 'ok').length, 3);
+    assert.equal(h.spans.length, 6);
+    const change = (attributes: Record<string, string>) => ({ ...n, spans: n.spans.map(s => s.spanId === 'tool1'
+      ? { ...s, attributes: { ...s.attributes, ...attributes } } : s) });
+    for (const candidate of [change({ [call]: 'call0' }), change({ [who]: 'collector' }),
+      change({ 'evaluation.run_id': 'retry' }), change({ 'device.id': 'other' }), change({ 'agentteam.team.id': 'other' }),
+      { ...n, spans: [...n.spans, { ...reaction, parentSpanId: 'iteration' }] },
+      { ...n, spans: n.spans.filter(s => s.spanId !== 'tool2') }]) {
+      const result = await view([candidate]);
+      assert.equal(result.state, 'conflict');
+      assert.ok(!('sourceTraceId' in result) && !('spans' in result));
+    }
+    for (const bad of [await run([]), await run([n], 'foreign'), await run([n, make(true, 'm', mode)]),
+      await run([change({ [call]: 'call0' })]), await run([change({ [who]: 'collector' })]),
+      await run([change({ 'evaluation.run_id': 'retry' })]), await run([{ ...n, indexing: true }])]) {
+      assert.equal(bad.projection.incomplete, true);
+      assert.equal(bad.spans.length, 6);
+    }
+  }
 });

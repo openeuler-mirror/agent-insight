@@ -22,8 +22,13 @@ export function experimentCandidateHarness(agent: ExperimentAgent) {
   return experimentHarness(agent.platform ?? agent.targets[0]?.platform ?? agent.frameworks[0]);
 }
 
-export function isEnterpriseExperimentTarget(target: DeviceSelection) {
+export function isEnterpriseExperimentTarget(target: Pick<DeviceSelection, 'agent' | 'platform'>) {
   return experimentHarness(target.platform) === 'openjiuwen' && isEnterpriseEvaluationAgent(target.agent);
+}
+
+export function experimentRunModes(agent: string, harness: string | undefined, mode: string, benchmark: boolean) {
+  if (benchmark || mode !== 'execute_then_score' || !agent || experimentHarness(harness) !== 'openjiuwen') return;
+  return isEnterpriseEvaluationAgent(agent) ? 'team' : 'single';
 }
 
 export function benchmarkAgentDisplayName(target: DeviceSelection & { agentLabel?: string }, agents: readonly ExperimentAgent[], enterpriseFallback: string) {

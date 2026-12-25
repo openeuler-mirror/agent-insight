@@ -5,7 +5,7 @@ import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClien
 import type { ExperimentAgent } from '../../../../../apps/web/src/lib/api/evaluation-requests';
 import { createTranslator } from '../../../../../apps/web/src/i18n/messages';
 import { evaluationFailureMessage, evaluationPublicText } from '../../../../../apps/web/src/lib/evaluation-public-text';
-import { benchmarkAgentDisplayName, experimentAgentChoices, experimentAgentKey, experimentTraceFilters, matchExperimentAgent } from '../../../../../apps/web/src/lib/experiment-agent-choices';
+import { benchmarkAgentDisplayName, experimentAgentChoices, experimentAgentKey, experimentRunModes, experimentTraceFilters, matchExperimentAgent } from '../../../../../apps/web/src/lib/experiment-agent-choices';
 import { isReliabilitySupportedAgent, recommendedMinTimeoutSeconds, reliabilityClassConditions, reliabilityConditionLabel, reliabilitySlots } from '../../../../../apps/web/src/lib/harbor-reliability';
 import { harborCaseCanRerun, harborCaseEvidence, harborCaseProgress, harborCaseScores, harborCaseWaitingForStart, harborMetrics, harborProgressSteps, harborVerifierArchive, isNativeBenchmarkExperiment } from '../../../../../apps/web/src/lib/harbor-report';
 
@@ -52,6 +52,19 @@ test('shares Agent labels while enforcing dataset compatibility and deduplicatin
     agents: ['jiuwenswarm', 'other', 'build'], models: [], ready: false, canPrepare: true, unavailableReasons: [],
     missingCapabilities: [], parameterDefinitions: [] };
   const normal = experimentAgentChoices(agents, false);
+  const ordinary = normal.find(choice => choice.name === 'jiuwenswarm')!;
+  const enterprise = 'jiuwen-ee-' + '1'.repeat(32);
+  assert.equal(experimentRunModes(ordinary.name, ordinary.harness, 'execute_then_score', false), 'single');
+  for (const harness of ['jiuwen', 'OpenJiuwen', 'jiuwenswarm']) {
+    assert.equal(experimentRunModes(enterprise, harness, 'execute_then_score', false), 'team');
+    assert.equal(experimentRunModes('jiuwenswarm-enterprise', harness, 'execute_then_score', false), 'team');
+    assert.equal(experimentRunModes('jiuwen-ee-invalid', harness, 'execute_then_score', false), 'single');
+    assert.equal(experimentRunModes(enterprise, harness, 'execute_then_score', true), undefined);
+    for (const mode of ['score_only', 'comparison', 'watch']) assert.equal(experimentRunModes(enterprise, harness, mode, false), undefined);
+  }
+  for (const harness of [undefined, 'unknown', 'opencode', 'claude', 'xiaoo']) {
+    assert.equal(experimentRunModes(enterprise, harness, 'execute_then_score', false), undefined);
+  }
   const loading = experimentAgentChoices(agents, true);
   const compatible = experimentAgentChoices(agents, true, [target, target]);
   assert.deepEqual(loading.map(item => [item.status, item.disabled]), Array.from({ length: 3 }, () => ['checking', true]));

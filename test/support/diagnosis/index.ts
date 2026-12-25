@@ -18,10 +18,28 @@ export function createCaseEvidenceAnalyzer(): DiagnosisPlugin {
           trace.traceId !== snapshot.traceId || !('spans' in trace) || !Array.isArray(trace.spans) || !trace.spans.length) {
         throw new Error('Expected the recorded score and its frozen Trace spans');
       }
+      const linked: string[] = [];
+      const bundle = trace as { team?: import('../../../packages/core/observation/interfaces/observation-relationships-service').TeamTraceProjection };
+      for (const result of snapshot.results) {
+        if (result.evaluator !== 'preset-team-checks' || !Array.isArray(result.evidence?.points)) continue;
+        for (const point of result.evidence.points) {
+          const proof = point?.evidence?.json;
+          if (!proof?.rootTraceId) continue;
+          const team = bundle.team;
+          const member = team?.members.find(m => m.traceId === proof.traceId && m.revision === proof.traceRevision);
+          const event = member?.spans.find(s => s.spanId === proof.spanId);
+          if (!event || team?.traceRevision !== snapshot.traceRevision || team?.revision !== proof.teamRevision ||
+              proof.rootTraceId !== snapshot.traceId || event.attributes['openjiuwen.execution.subject.id'] !== proof.subjectId) {
+            throw new Error('Member check does not resolve in its frozen evidence');
+          }
+          linked.push(event.traceId + ' · ' + event.spanId);
+        }
+      }
       await host.publish({ ...stage, state: 'completed' });
       return {
         summary: 'Reviewed saved case evidence',
         findings: [
+          ...linked.map(explanation => ({ code: 'LINKED_MEMBER_EVENT', explanation, evidence: input.evidence })),
           { code: 'TRACE_SPAN_COUNTS', explanation: String(trace.spans.length), evidence: input.evidence },
           { code: 'CASE_DIAGNOSIS_RECORDED_SCORE', explanation: String(snapshot.results[0].score), evidence: input.evidence },
         ],

@@ -18,7 +18,7 @@ export function SkillsVerification({ result, error, submitting, start }: {
   result?: SkillsResult;
   error: unknown;
   submitting: boolean;
-  start(force: boolean): void;
+  start?(force: boolean): void;
 }) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState(true);
@@ -30,7 +30,8 @@ export function SkillsVerification({ result, error, submitting, start }: {
   const running = submitting || status === 'running' || status === 'pending';
   const actions = analysis?.keyActionResults ?? [];
   const suggestions = analysis?.skillSuggestions ?? [];
-  const hasUsableData = !running && status === 'done' && actions.length > 0;
+  const hasUsableData = !running && status === 'done' &&
+    (actions.length > 0 || (!start && (suggestions.length > 0 || !!analysis?.reasonText)));
   const failed = !running && (status === 'failed' || error !== undefined);
   const failure = error !== undefined ? errorMessage(error) : result?.row?.error
     ? errorMessage(new ApiRequestError(500, result.row.error)) : undefined;
@@ -47,9 +48,88 @@ export function SkillsVerification({ result, error, submitting, start }: {
 
   const title = t('diagnosis.skillsVerification.title');
   const retry = Boolean(analysis || result?.row) || failed;
-  const generate = <Button variant="outline" size="sm" onClick={() => start(retry)}>
+  const generate = start && <Button variant="outline" size="sm" onClick={() => start(retry)}>
     <Sparkles className="size-3.5" />{retry ? t('diagnosis.skillsVerification.retry') : t('diagnosis.skillsVerification.generate')}
   </Button>;
+  const body = <>
+    {status !== 'done' && progress && progress.events.length > 0 && <div className="mb-4 border-t border-border pt-4">
+      <DiagnosisProgressFeed key={progress.runId} events={progress.events} />
+    </div>}
+    {failure && <p role="alert" className="mb-3 rounded-md border border-error-border bg-error-subtle p-2 text-xs text-error">{failure}</p>}
+    {hasUsableData ? <div className="space-y-3">
+      {analysis?.reasonText && <div className="rounded-md border border-border bg-background-secondary p-3">
+        <div className="mb-1 text-[10.5px] font-bold tracking-wider text-foreground-muted">{t('diagnosis.skillsVerification.summary')}</div>
+        <p className="whitespace-pre-line text-[12.5px] leading-6 text-foreground-muted">{analysis.reasonText}</p>
+      </div>}
+      {actions.length > 0 && <div className="rounded-md border border-border bg-background-secondary">
+        <button type="button" aria-expanded={keyActionsExpanded} onClick={() => setKeyActionsExpanded(value => !value)}
+          className="flex w-full items-center gap-2 px-3 py-2.5 text-left outline-none hover:bg-card focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+          <span className="text-xs font-bold text-foreground">{t('diagnosis.skillsVerification.actions')}</span>
+          <StatusBadge status={attentionCount > 0 ? 'warning' : 'success'} label={String(actions.length)} />
+          {attentionCount > 0 && <span className="text-[11px] text-foreground-muted">{t('diagnosis.skillsVerification.attention', { count: attentionCount })}</span>}
+          <span className="h-px min-w-4 flex-1 bg-border" />
+          {keyActionsExpanded ? <ChevronDown className="size-3.5 shrink-0 text-foreground-muted" /> : <ChevronRight className="size-3.5 shrink-0 text-foreground-muted" />}
+        </button>
+        {keyActionsExpanded && <div className="space-y-2 border-t border-border p-2.5">
+          {actions.map(item => <div key={item.actionId} className="rounded-md border border-border bg-card px-2.5 py-2">
+            <div className="mb-1 flex flex-wrap items-center gap-1.5">
+              <StatusBadge status={coverageStatus[item.coverage]} label={t('diagnosis.skillsVerification.coverage.' + item.coverage)} />
+              <span className="text-xs font-semibold text-foreground">{item.actionContent}</span>
+            </div>
+            {item.traceComparisonAnalysis && <p className="text-[11.5px] leading-5 text-foreground-muted">{item.traceComparisonAnalysis}</p>}
+            {item.coverage !== 'covered' && item.coverage !== 'not_applicable' && item.skillImprovementSuggestion &&
+              <Suggestion label={t('diagnosis.skillsVerification.suggestion')} text={item.skillImprovementSuggestion} />}
+          </div>)}
+        </div>}
+      </div>}
+      {suggestions.length > 0 && <div className="rounded-md border border-border bg-background-secondary">
+        <div className="flex items-center gap-2 px-3 py-2.5">
+          <span className="text-xs font-bold text-foreground">{t('diagnosis.skillsVerification.suggestions')}</span>
+          <StatusBadge status="warning" label={String(suggestions.length)} />
+          <span className="h-px min-w-4 flex-1 bg-border" />
+        </div>
+        <div className="space-y-2 border-t border-border p-2.5">
+          {suggestions.map((item, index) => <div key={index} className="rounded-md border border-border bg-card px-2.5 py-2">
+            <div className="mb-1 flex flex-wrap items-center gap-1.5">
+              <StatusBadge status={item.severity === 'high' ? 'error' : item.severity === 'medium' ? 'warning' : 'success'} label={item.category} />
+              <span className="text-xs font-semibold text-foreground">{item.summary}</span>
+            </div>
+            {item.evidence && <p className="whitespace-pre-line break-words text-[11.5px] leading-5 text-foreground-muted">{item.evidence}</p>}
+            <Suggestion label={t('diagnosis.skillsVerification.suggestion')} text={item.improvementSuggestion} />
+          </div>)}
+        </div>
+      </div>}
+    </div> : (start || running || status === 'done') && <div className="rounded-md border border-border bg-background-secondary p-3">
+      <p className="text-[12.5px] leading-6 text-foreground-muted">
+        {running ? t('diagnosis.skillsVerification.generating')
+          : status === 'done' ? t('diagnosis.skillsVerification.noActions')
+            : t('diagnosis.skillsVerification.empty')}
+      </p>
+      {generate && !running && <div className="mt-2">{generate}</div>}
+    </div>}
+    {status === 'done' && progress && progress.events.length > 0 && <details className="mt-4 border-t border-border pt-4" key={progress.runId}>
+      <summary className="cursor-pointer text-xs text-foreground-secondary">
+        {t('diagnosis.skillsVerification.progress', { count: progress.events.length })}
+      </summary>
+      <div className="mt-3"><DiagnosisProgressFeed events={progress.events} /></div>
+    </details>}
+  </>;
+  if (!start) {
+    // A cluster may have a saved Trace review from before the plan was introduced.
+    if (!status && !failure) return null;
+    return <details className="border-t border-border px-5 py-4">
+      <summary className="cursor-pointer font-medium">
+        {t('team.previousReview')}
+        <span className="ml-2 text-xs text-foreground-muted">
+          {t(failed ? 'diagnosis.skillsVerification.failed' : running ? 'diagnosis.skillsVerification.processing'
+            : skipped ? 'diagnosis.skillsVerification.skipped' : 'diagnosis.skillsVerification.available')}
+        </span>
+      </summary>
+      <div className="mt-3">{skipped && <p className="text-xs text-foreground-muted">
+        {t(missingAsset ? 'diagnosis.skillsVerification.missingAsset' : 'diagnosis.skillsVerification.unlinkedTrace')}
+      </p>}{body}</div>
+    </details>;
+  }
   return <article className="flex items-start gap-3">
     <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-primary-border bg-primary-subtle text-primary">
       <Sparkles className="size-4" />
@@ -66,7 +146,7 @@ export function SkillsVerification({ result, error, submitting, start }: {
             {t(missingAsset ? 'diagnosis.skillsVerification.missingAsset' : 'diagnosis.skillsVerification.unlinkedTrace')}
             {' '}{t('diagnosis.skillsVerification.diagnosisContinues')}
           </p>
-          {missingAsset && <div className="mt-2 flex flex-wrap items-center gap-2">
+          {missingAsset && start && <div className="mt-2 flex flex-wrap items-center gap-2">
             <Button variant="link" size="sm" asChild>
               <Link href="/config/skills">{t('diagnosis.skillsVerification.openSkillManagement')}</Link>
             </Button>
@@ -96,67 +176,7 @@ export function SkillsVerification({ result, error, submitting, start }: {
           </div>
           {failure && !expanded && <p role="alert" className="mt-3 break-words text-xs text-error">{failure}</p>}
           <div id={contentId} hidden={!expanded} className="mt-3">
-            {status !== 'done' && progress && progress.events.length > 0 && <div className="mb-4 border-t border-border pt-4">
-              <DiagnosisProgressFeed key={progress.runId} events={progress.events} />
-            </div>}
-            {failure && <p role="alert" className="mb-3 rounded-md border border-error-border bg-error-subtle p-2 text-xs text-error">{failure}</p>}
-            {hasUsableData ? <div className="space-y-3">
-              {analysis?.reasonText && <div className="rounded-md border border-border bg-background-secondary p-3">
-                <div className="mb-1 text-[10.5px] font-bold tracking-wider text-foreground-muted">{t('diagnosis.skillsVerification.summary')}</div>
-                <p className="whitespace-pre-line text-[12.5px] leading-6 text-foreground-muted">{analysis.reasonText}</p>
-              </div>}
-              <div className="rounded-md border border-border bg-background-secondary">
-                <button type="button" aria-expanded={keyActionsExpanded} onClick={() => setKeyActionsExpanded(value => !value)}
-                  className="flex w-full items-center gap-2 px-3 py-2.5 text-left outline-none hover:bg-card focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
-                  <span className="text-xs font-bold text-foreground">{t('diagnosis.skillsVerification.actions')}</span>
-                  <StatusBadge status={attentionCount > 0 ? 'warning' : 'success'} label={String(actions.length)} />
-                  {attentionCount > 0 && <span className="text-[11px] text-foreground-muted">{t('diagnosis.skillsVerification.attention', { count: attentionCount })}</span>}
-                  <span className="h-px min-w-4 flex-1 bg-border" />
-                  {keyActionsExpanded ? <ChevronDown className="size-3.5 shrink-0 text-foreground-muted" /> : <ChevronRight className="size-3.5 shrink-0 text-foreground-muted" />}
-                </button>
-                {keyActionsExpanded && <div className="space-y-2 border-t border-border p-2.5">
-                  {actions.map(item => <div key={item.actionId} className="rounded-md border border-border bg-card px-2.5 py-2">
-                    <div className="mb-1 flex flex-wrap items-center gap-1.5">
-                      <StatusBadge status={coverageStatus[item.coverage]} label={t('diagnosis.skillsVerification.coverage.' + item.coverage)} />
-                      <span className="text-xs font-semibold text-foreground">{item.actionContent}</span>
-                    </div>
-                    {item.traceComparisonAnalysis && <p className="text-[11.5px] leading-5 text-foreground-muted">{item.traceComparisonAnalysis}</p>}
-                    {item.coverage !== 'covered' && item.coverage !== 'not_applicable' && item.skillImprovementSuggestion &&
-                      <Suggestion label={t('diagnosis.skillsVerification.suggestion')} text={item.skillImprovementSuggestion} />}
-                  </div>)}
-                </div>}
-              </div>
-              {suggestions.length > 0 && <div className="rounded-md border border-border bg-background-secondary">
-                <div className="flex items-center gap-2 px-3 py-2.5">
-                  <span className="text-xs font-bold text-foreground">{t('diagnosis.skillsVerification.suggestions')}</span>
-                  <StatusBadge status="warning" label={String(suggestions.length)} />
-                  <span className="h-px min-w-4 flex-1 bg-border" />
-                </div>
-                <div className="space-y-2 border-t border-border p-2.5">
-                  {suggestions.map((item, index) => <div key={index} className="rounded-md border border-border bg-card px-2.5 py-2">
-                    <div className="mb-1 flex flex-wrap items-center gap-1.5">
-                      <StatusBadge status={item.severity === 'high' ? 'error' : item.severity === 'medium' ? 'warning' : 'success'} label={item.category} />
-                      <span className="text-xs font-semibold text-foreground">{item.summary}</span>
-                    </div>
-                    {item.evidence && <p className="whitespace-pre-line break-words text-[11.5px] leading-5 text-foreground-muted">{item.evidence}</p>}
-                    <Suggestion label={t('diagnosis.skillsVerification.suggestion')} text={item.improvementSuggestion} />
-                  </div>)}
-                </div>
-              </div>}
-            </div> : <div className="rounded-md border border-border bg-background-secondary p-3">
-              <p className="text-[12.5px] leading-6 text-foreground-muted">
-                {running ? t('diagnosis.skillsVerification.generating')
-                  : status === 'done' ? t('diagnosis.skillsVerification.noActions')
-                    : t('diagnosis.skillsVerification.empty')}
-              </p>
-              {!running && <div className="mt-2">{generate}</div>}
-            </div>}
-            {status === 'done' && progress && progress.events.length > 0 && <details className="mt-4 border-t border-border pt-4" key={progress.runId}>
-              <summary className="cursor-pointer text-xs text-foreground-secondary">
-                {t('diagnosis.skillsVerification.progress', { count: progress.events.length })}
-              </summary>
-              <div className="mt-3"><DiagnosisProgressFeed events={progress.events} /></div>
-            </details>}
+            {body}
           </div>
         </>}
       </div>
@@ -173,7 +193,9 @@ function Suggestion({ label, text }: { label: string; text: string }) {
 
 const skillChecks = createExecutionDiagnosisApi();
 /** Independent persisted task; a failed or skipped check never blocks diagnosis. */
-export function TraceSkillsVerification({ projectId, executionId }: { projectId: string; executionId: string }) {
+export function TraceSkillsVerification({ projectId, executionId, readOnly = false }: {
+  projectId: string; executionId: string; readOnly?: boolean;
+}) {
   const { t } = useI18n();
   const [result, setResult] = useState<SkillsResult>();
   const [error, setError] = useState<unknown>();
@@ -221,6 +243,7 @@ export function TraceSkillsVerification({ projectId, executionId }: { projectId:
       }
     }
   }
+  if (readOnly) return <SkillsVerification result={result} error={error} submitting={false} />;
   return <section aria-label={t('diagnosis.skillsVerification.title')} className="shrink-0 pt-4">
     <SkillsVerification result={result} error={error} submitting={submitting} start={force => void start(force)} />
   </section>;

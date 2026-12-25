@@ -1,9 +1,10 @@
+import { caseDiagnosisContext } from '../../../../packages/core/diagnosis/interfaces/case-diagnosis-context';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createTraceDiagnosisAnalyzer, validDiagnosisCommand } from '../../../../extensions/diagnosis/analyzers/diagnosis';
 import { spanBundle as coreBundle } from '../../../../packages/core/diagnosis/application/trace-diagnosis-source';
 import { spanBundle } from '../../../../extensions/diagnosis/analyzers/diagnosis/span-bundle';
-import { adaptTraceDiagnosisAnalyzer } from '../../../../extensions/diagnosis/analyzers/diagnosis/plugin';
+import { adaptTraceDiagnosisAnalyzer, createTeamEvidencePlugin } from '../../../../extensions/diagnosis/analyzers/diagnosis/plugin';
 import { collectDiagnosisSkills, resolveDiagnosisSkill } from '../../../../packages/core/diagnosis/application/analyze-trace';
 import { diagnosisRunCapabilities } from '../../../../packages/core/diagnosis/application/diagnosis-optimization-evidence';
 import type { ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
@@ -180,13 +181,16 @@ async function diagnoseRun(source: ObservationSpan[], quote = 'Use only the firs
       .map(skill => resolveDiagnosisSkill(ctx, skill, readDigest
         ? async (_ctx, _name, _version, hash) => hash === undefined || hash === 'c'.repeat(64) ? readDigest(model.calls) : undefined
         : undefined)))).filter(skill => skill !== undefined));
+  const scopes: unknown[] = [];
   const result = await plugin.analyze(context, { protocolVersion: 1, executionId: spanId ? traceId + ':' + spanId : traceId, options: {},
     evidence: [{ traceId, artifact: { id: 'trace', revision: '1', digest: baseline.digest } }] }, {
     async readEvidence() { return { format: 'agent-insight.trace-bundle', version: 2, traceId, spans: source }; },
-    async publish() {},
+    async publish(event) {
+      if (event.type === 'stage') scopes.push(event.details?.executionScope);
+    },
   });
   assert.equal(result.findings.length, 1);
-  return result;
+  return { ...result, scopes };
 }
 async function diagnose(...args: Parameters<typeof diagnoseRun>) {
   return (await diagnoseRun(...args)).findings[0].skill;
@@ -227,6 +231,59 @@ test('default diagnosis keeps the root cause and all quoted evidence with the se
   assert.equal(await diagnose([host, independent, secondSkill, ...split, unbound]), undefined);
   assert.equal(await diagnose([...members, { ...own[0], attributes: unbound.attributes }, ...own.slice(1)], 'not found'), undefined);
   const subject = 'openjiuwen.execution.subject.id';
+  const leader = { ...host, attributes: { ...host.attributes, [subject]: 'lead',
+    'openjiuwen.execution.subject.kind': 'team_leader' } };
+  const auditor = { ...independent, attributes: { kind: 'agent', [subject]: 'auditor',
+    'openjiuwen.execution.subject.kind': 'team_member', 'openjiuwen.execution.subject.parent_id': 'lead',
+    requestMessages: root.attributes.requestMessages } };
+  const auditCall = load('6', auditor.spanId, 'xlsx', true);
+  const collector = { ...child, attributes: { ...auditor.attributes, [subject]: 'collector', requestMessages: [] } };
+  const collectCall = load('8', collector.spanId, 'collect', true);
+  const checkMember = async (crossTrace: boolean, unverified: boolean) => {
+    const nativeId = crossTrace ? 'a'.repeat(32) : traceId;
+    const agent = { ...auditor, traceId: nativeId, parentSpanId: crossTrace ? undefined : leader.spanId };
+    const loader = { ...auditCall, traceId: nativeId, attributes: { ...auditCall.attributes, [subject]: 'auditor',
+      ...(unverified && { 'agent_insight.skill.binding_unverified': true }) } };
+    const event = { ...loader, spanId: 'b'.repeat(16), startTimeUnixNano: '1700000003800000000',
+      endTimeUnixNano: '1700000003900000000', attributes: { [subject]: 'auditor', kind: 'tool', 'gen_ai.tool.name': 'receipt' } };
+    const rows = [agent, loader, event];
+    const point = { label: 'receipt', score: 0, evidence: { json: { check: { tool: 'receipt' },
+      spanId: event.spanId, subjectId: 'auditor', traceId: nativeId, rootTraceId: traceId,
+      traceRevision: 'child', teamRevision: 'team' } } };
+    const snapshot = { traceId, traceRevision: 'root', experimentId: 'e', caseId: 'c', input: 'task', inputHash: 'hash',
+      actualOutput: 'bad', referenceOutput: null, interactionCount: 1, results: [
+        { id: 'b', evaluator: 'preset-team-checks', version: '1.0.0', score: 0, evidence: { points: [point] } },
+      ] };
+    const plugin = createTeamEvidencePlugin({ identify: () => ({ traceId }), resolveSkills: async () => [baseline] });
+    const result = await plugin.analyze(context, { protocolVersion: 1, executionId: traceId, options: {},
+      contexts: [caseDiagnosisContext(snapshot)],
+      evidence: [{ traceId, artifact: { id: 'trace', revision: '1', digest: baseline.digest } }] }, {
+      async readEvidence() { return { format: 'agent-insight.trace-bundle', version: 2, traceId,
+        spans: crossTrace ? [leader] : [leader, ...rows],
+        team: { revision: 'team', traceRevision: 'root', incomplete: false,
+          members: crossTrace ? [{ traceId: nativeId, revision: 'child', spans: rows }] : [] } }; },
+      async publish() {},
+    });
+    return result.findings[0].skill;
+  };
+  for (const crossTrace of [false, true]) {
+    assert.deepEqual(await checkMember(crossTrace, false), baseline);
+    assert.equal(await checkMember(crossTrace, true), undefined);
+  }
+  const teamRun = await diagnoseRun([leader, auditor, ...own, auditCall, collector, collectCall]);
+  assert.deepEqual([...new Set(teamRun.scopes)], ['team']);
+  const noLoads = await diagnoseRun([leader, auditor, ...own]);
+  assert.deepEqual([...new Set(noLoads.scopes)], ['team']);
+  const memberRun = await diagnoseRun([leader, auditor, ...own, auditCall], undefined, auditor.spanId);
+  assert.deepEqual([...new Set(memberRun.scopes)], [undefined]);
+  assert.deepEqual(teamRun.skills, [baseline, { ...baseline, name: 'collect' }]);
+  assert.deepEqual(teamRun.findings[0].skill, baseline);
+  const duplicated = { ...collector, attributes: { ...collector.attributes, [subject]: 'auditor' } };
+  assert.equal(await diagnose([leader, auditor, ...own, auditCall, duplicated, collectCall]), undefined);
+  assert.equal(await diagnose([leader, auditor, ...own, { ...auditCall, attributes: {
+    ...auditCall.attributes, 'agent_insight.skill.binding_unverified': true } }]), undefined);
+  assert.equal(await diagnose([leader, { ...auditor, attributes: { ...auditor.attributes,
+    'openjiuwen.execution.subject.parent_id': 'other' } }, ...own, auditCall]), undefined);
   const main = { ...root, attributes: { ...root.attributes, [subject]: 'main' } };
   const modelCall = (owner: string) => ({ ...spans[1], attributes: { ...spans[1].attributes, [subject]: owner } });
   assert.equal(await diagnose([main, modelCall('other'), ...spans.slice(2), rootLoad]), undefined);
@@ -439,4 +496,95 @@ test('the host validates reviewed artifacts when a native agent ends without an 
  else {const result=await a.analyze(context,{traceId,spans,anchors:[]});
   assert.equal(result.artifacts.validation?.passed,true);assert.equal(result.artifacts.output?.[0].fm_list[0].fm_type,'plan.req_omission');}
  }
+});
+
+test('team review retains manual grades, validates check evidence and avoids guessing a Skill from an F1 loss', async () => {
+  const plugin = createTeamEvidencePlugin({ identify: () => ({ traceId }) });
+  const call = { ...spans[2], attributes: { ...spans[2].attributes, 'skill.name': 'audit',
+    'openjiuwen.execution.subject.id': 'auditor', 'tool.status': 'completed' } };
+  const point = (skill: string) => ({ label: skill, score: 100, evidence: { json: {
+    check: { skill }, traceId, spanId: call.spanId, subjectId: 'auditor' } } });
+  const linked = (revision: string) => ({ label: 'member', score: 100, evidence: { json: {
+    ...point('audit').evidence.json, rootTraceId: traceId, traceId: 'linked', teamRevision: 'team', traceRevision: revision } } });
+  const snapshot = { traceId, traceRevision: 'root', experimentId: 'e', caseId: 'c', input: 'task', inputHash: 'hash',
+    actualOutput: 'bad', referenceOutput: null, interactionCount: 1, results: [
+      { id: 'a', evaluator: 'preset-team-valid-ids', version: '1.0.0', score: 0, evidence: { formatViolation: true } },
+      { id: 'b', evaluator: 'preset-team-checks', version: '1.0.0', score: 100, evidence: { points: [point('audit'), point('other'), linked('child'), linked('stale')] } },
+      { id: 'c', evaluator: 'preset-team-checks', version: '1.0.0', score: 0, humanScore: 100, humanReason: 'verified' },
+    ] };
+  const review = (id: string) => plugin.analyze(context, { protocolVersion: 1, executionId: traceId, options: {},
+    contexts: [caseDiagnosisContext({ ...snapshot, traceId: id })],
+    evidence: [{ traceId, artifact: { id: 'trace', revision: '1', digest: baseline.digest } }] }, {
+    async readEvidence() { return { format: 'agent-insight.trace-bundle', version: 2, traceId,
+      team: { revision: 'team', traceRevision: 'root', incomplete: false,
+        members: [{ traceId: 'linked', revision: 'child', spans: [{ ...call, traceId: 'linked' }] }] },
+      spans: [spans[0], spans[1], call, ...spans.slice(3)] }; },
+    async publish() {},
+  });
+  const result = await review(traceId);
+  assert.equal(result.findings.length, 1);
+  assert.equal(result.findings[0].skill, undefined);
+  const table = result.report.sections[0];
+  assert.ok(table.type === 'table');
+  assert.deepEqual(table.rows.map(r => r[2]), ['INVALID_DELIVERY', 'PASS', 'MISSING_EVIDENCE', 'PASS', 'MISSING_EVIDENCE', 'MANUAL_REVIEW']);
+  assert.equal(table.rows[5][1], 100);
+  assert.match(String(table.rows[3][3]), /linked/);
+  await assert.rejects(review('other'), (e: unknown) => e instanceof ApplicationError && e.definition.code === 'TRACE_DIAGNOSIS_INPUT_INVALID');
+});
+
+test('Jiuwen team history distinguishes missing evidence from empty output and keeps the final answer out of model counts', () => {
+  const root = { ...spans[0], parentSpanId: undefined, attributes: { kind: 'agent', input: 'prompt', output: 'answer',
+    'gen_ai.agent.name': 'team-leader', 'openjiuwen.execution.subject.kind': 'team_leader',
+    'evaluation.team.evidence': 'team.history.get' } };
+  const tool = { ...root, spanId: 'tool', parentSpanId: root.spanId, attributes: { kind: 'tool', 'tool.status': 'completed' } };
+  for (const convert of [coreBundle, spanBundle]) {
+    const [node] = convert(traceId, [root, tool, { ...tool, spanId: 'empty', attributes: { ...tool.attributes, output: '' } }]).executions;
+    assert.equal(node.execution.llmCallCount, 0);
+    assert.equal(node.execution.coverage, 'history');
+    const outputs = node.session.interactions.flatMap(row => (row.tool_calls ?? []) as { output?: string }[]);
+    assert.equal(outputs.find(c => (c as any).id === 'tool')?.output, undefined);
+    assert.equal(outputs.find(c => (c as any).id === 'empty')?.output, '');
+  }
+});
+
+test('team rule evidence requires the correct owner, a verified executed clause and a complete frozen revision', async () => {
+  const { reviewTeamSkills } = await import('../../../../extensions/diagnosis/analyzers/diagnosis/team-skills');
+  const subject = 'openjiuwen.execution.subject.id';
+  const a = { [subject]: 'leader', 'openjiuwen.execution.subject.kind': 'team_leader' };
+  const actor = { ...spans[0], endTimeUnixNano: '1700000005000000000', parentSpanId: undefined,
+    attributes: { ...a, 'gen_ai.operation.name': 'invoke_agent', 'agent_insight.team.coverage': 'native' } };
+  const call = load('2', actor.spanId, 'flow', true, false);
+  const loader = { ...call, attributes: { ...call.attributes, ...a, 'evaluation.team.evidence': 'team.history.get',
+    'agent_insight.native.span_id': call.spanId, 'agent_insight.native.trace_id': 'trace',
+    'gen_ai.tool.call.result': JSON.stringify({ success: true, data: { skill_content: 'original rule' } }) } };
+  const check = async (rule: string, incomplete = false, holder = 'leader', same = true, asset?: string) => {
+    const point = { score: 0, label: 'merge', evidence: { json: {
+      subjectId: holder, spanId: actor.spanId, traceId, rootTraceId: traceId, teamRevision: 'team', traceRevision: 'r',
+      check: { tool: 'delivery', rule, validIds: { mergeFrom: [1], exclude: ['1'] } }, actual: ['1'], expected: [] } } };
+    const findings = [];
+    const root = asset ? { ...actor, attributes: { ...actor.attributes,
+      'evaluation.team.source': 'swarm_skill', 'evaluation.team.asset': asset } } : actor;
+    const preview = { ...loader, spanId: 'preview', attributes: { ...loader.attributes, 'skill.name': 'dependency',
+      'agent_insight.native.span_id': 'dep', 'gen_ai.tool.call.arguments': '{"skill_name":"dependency"}' } };
+    const rows = await reviewTeamSkills({ context, spans: [root, loader, ...(asset !== undefined ? [preview] : [])], skills: [], findings,
+      team: { revision: 'team', traceRevision: 'r', incomplete, members: [] },
+      evidence: [{ traceId, artifact: { id: 'trace', revision: '1', digest: baseline.digest } }],
+      snapshot: { experimentId: 'e', caseId: 'c', input: '', actualOutput: '', referenceOutput: null, inputHash: 'h',
+        traceRevision: 'r', traceId, interactionCount: 1, results: [{ id: 'i', evaluator: 'preset-team-checks',
+          score: 0, version: '1.0.0', evidence: { points: [point] } }] },
+      resolve: async (_, name, time, files) => same && files.get('SKILL.md') === 'original rule' ? { ...baseline, name } : undefined });
+    return { rows, findings };
+  };
+  const verified = await check('original rule');
+  assert.equal(verified.findings[0]?.skill?.name, 'flow');
+  assert.equal(verified.rows[0].checks[0].finding, 0);
+  const inspected = await check('original rule', false, 'leader', true, 'flow');
+  assert.deepEqual(inspected.rows.map(row => row.name), ['flow']);
+  assert.deepEqual(inspected.findings.map(f => f.skill?.name), ['flow']);
+  assert.deepEqual((await check('original rule', false, 'leader', true, 'other')).findings, []);
+  assert.deepEqual((await check('original rule', false, 'leader', true, '')).findings, []);
+  assert.deepEqual((await check('wrong rule')).findings, []);
+  assert.deepEqual((await check('original rule', true)).findings, []);
+  assert.deepEqual((await check('original rule', false, 'member')).findings, []);
+  assert.deepEqual((await check('original rule', false, 'leader', false)).findings, []);
 });

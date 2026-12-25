@@ -41,7 +41,9 @@ export function createDiagnosisServices(options: {
     evidence: createDiagnosisEvidenceAccess(options.observation, options.projection, options.artifacts, [createArtifactDiagnosisEvidence(options.artifacts).reader, ...(options.evidenceReaders ?? [])]),
     selectModel: model.select, logger, instanceId, reportError: options.reportError,
   });
-  const caseRecords = createCaseDiagnosisTasks(current);
+  const teamFallback = options.defaultAnalyzer.key === 'diagnosis'
+    ? options.plugins.get({ key: 'team-evidence', version: '1' })?.descriptor.ref : undefined;
+  const caseRecords = createCaseDiagnosisTasks(current, teamFallback);
   const runs = createDiagnosisRuns({ records, current, logger, instanceId });
   return {
     runs, caseRecords,

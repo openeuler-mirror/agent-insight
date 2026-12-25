@@ -1,3 +1,5 @@
+import { createCaseDiagnosisTasks, createExperimentCaseDiagnosis } from '../../../../packages/core/diagnosis/application/experiment-case-diagnosis';
+import { caseDiagnosisRequest } from '../../../../packages/core/diagnosis/validation/diagnosis-input';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createDiagnosisModel, registeredDiagnosisBinding } from '../../../../packages/core/diagnosis/adapters/diagnosis-model';
@@ -53,4 +55,70 @@ test('diagnosis binds a registered model for the calling account or a fixed runt
  }}});
  assert.equal(await registered.select(context), 'opencode-registry:snapshot');
  await assert.rejects(registered.select({...context, principalId:'other'}),e=>e instanceof ApplicationError&&e.definition.code==='DIAGNOSIS_MODEL_REQUIRED');
+});
+
+test('case review falls back only for a frozen team rubric and missing model', async () => {
+  const fallback = { key: 'team-evidence', version: '1' };
+  const error = new ApplicationError({ code: 'DIAGNOSIS_MODEL_REQUIRED', category: 'unavailable', safeMessage: 'model', retryable: false });
+  const evidence = [{ traceId: 't', artifact: { id: 'a', revision: '1', digest: 'd' } }];
+  const result = { id: 'r', evaluator: 'preset-team-checks', version: '1.0.0', score: 0 };
+  const snapshot = { experimentId: 'e', caseId: 'c', traceId: 't', inputHash: 'hash', interactionCount: 1, input: 'task',
+    actualOutput: 'output', referenceOutput: null, results: [result] };
+  const tasks = createCaseDiagnosisTasks({
+    async startSourceRun(_ctx, input, key, origin) {
+      if (!input.analyzer) throw error;
+      assert.deepEqual(input.analyzer, fallback);
+      assert.equal(key, 'key');
+      assert.deepEqual(origin.contexts[0].value, snapshot);
+      return { id: 'run' };
+    },
+    async getRun() { return { state: 'queued' }; },
+  } as Parameters<typeof createCaseDiagnosisTasks>[0], fallback);
+  const start = (s = snapshot) => tasks.startCaseRun(owner, { evidence }, 'key', s);
+  assert.deepEqual(await start(), { id: 'run', state: 'queued' });
+  await assert.rejects(start({ ...snapshot, traceId: 'other' }), error);
+  await assert.rejects(start({ ...snapshot, results: [result, { ...result, evaluator: 'quality' }] }), error);
+  await assert.rejects(start({ ...snapshot, results: [{ ...result, version: '2' }] }), error);
+});
+
+test('explicit team review accepts only frozen supported case scores and separates replay identities', async () => {
+  const context = { ...owner, workspaceId: owner.projectId };
+  const trace = { traceId: 't', revision: 'r', interactionCount: 1, artifact: { id: 'a', revision: '1', digest: 'd' } };
+  const selected: unknown[] = [], digests: string[] = [];
+  const tasks = createCaseDiagnosisTasks({
+    async startSourceRun(_ctx, input, _key, origin) {
+      selected.push(input.analyzer);
+      digests.push(origin.digest);
+      return { id: 'run' };
+    },
+    async findSourceRun() { return undefined; },
+    async getRun() { return { state: 'queued' }; },
+    async checkCapability() { return { available: true, missingEvidence: [] }; },
+  } as Parameters<typeof createCaseDiagnosisTasks>[0]);
+  let pinned = true, evaluator = 'preset-team-checks';
+  const api = createExperimentCaseDiagnosis({
+    async readCases() {
+      return { cases: [{ id: 'c', input: 'test', traceId: 't', traceRevision: 'r' }],
+        results: [{ caseId: 'c', id: 'item', score: 0, evaluator: { key: evaluator, version: '1.0.0' } }] };
+    },
+    async readPinnedCaseTrace() { return pinned ? trace : undefined; },
+  } as Parameters<typeof createExperimentCaseDiagnosis>[0], { async getTraceDetail() { return undefined; } }, tasks);
+  const { inputHash } = await api.preview(context, 'e', 'c', ['item']);
+  const body = { expectedInputHash: inputHash, resultIds: ['item'], background: true };
+  assert.throws(() => caseDiagnosisRequest({ ...body, review: 'other' }, 'key'));
+  const start = async (review?: string) => {
+    const req = caseDiagnosisRequest({ ...body, review }, 'key');
+    assert.equal(req.kind, 'start');
+    return api.start(context, 'e', 'c', req.input);
+  };
+  await start();
+  await start('team-evidence');
+  assert.deepEqual(selected, [undefined, { key: 'team-evidence', version: '1' }]);
+  assert.notEqual(digests[0], digests[1]);
+  evaluator = 'unrelated';
+  await assert.rejects(start('team-evidence'), /frozen team scores/);
+  evaluator = 'preset-team-checks';
+  pinned = false;
+  await assert.rejects(start('team-evidence'), /frozen team scores/);
+  assert.equal(selected.length, 2);
 });

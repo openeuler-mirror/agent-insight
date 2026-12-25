@@ -113,6 +113,18 @@ test('preserves a selected device and model in a validated experiment plan', () 
   const draft = { name: 'Device experiment', plan: { mode: 'device_execute_then_score', dataset, evaluators,
     executionTarget: 'registered-device', deviceSelection } };
   assert.deepEqual(parseExperimentDraft(draft), draft);
+  for (const kind of ['agent_group', 'swarm_skill']) {
+    const assetRef = { kind, name: 'test-team', version: 'v1' };
+    const collaboration = { mode: 'team', assetRef };
+    const plan = { ...draft.plan, collaboration, deviceSelection: { ...deviceSelection,
+      platform: 'openjiuwen', agent: 'jiuwen-ee-' + 'a'.repeat(32) } };
+    assert.deepEqual(parseExperimentDraft({ ...draft, plan }).plan, plan);
+    assert.throws(() => parseExperimentDraft({ ...draft, plan: { ...plan, deviceSelection } }));
+    for (const change of [{ kind: 'skill' }, { name: '../unsafe' }, { path: '/local' }, { version: 2 }]) {
+      assert.throws(() => parseExperimentDraft({ ...draft, plan: { ...plan,
+        collaboration: { ...collaboration, assetRef: { ...assetRef, ...change } } } }));
+    }
+  }
   assert.throws(() => parseExperimentDraft({ ...draft, plan: { ...draft.plan, deviceSelection: { ...deviceSelection, clientId: '../other' } } }));
 });
 
@@ -226,7 +238,8 @@ test('recovers enterprise Trace mappings from the owned device directory without
   const context = { projectId: 'project', workspaceId: 'project', principalId: 'member', requestId: 'request' };
   const active = 'jiuwen-ee-' + 'a'.repeat(32);
   const offline = 'jiuwen-ee-' + 'b'.repeat(32);
-  const known = (id: string, traceAgentName?: string) => ({ id, label: traceAgentName ?? id, models: ['model'], traceAgentName });
+  const teamAssets = [{ kind: 'swarm_skill' as const, name: 'mail' }];
+  const known = (id: string, traceAgentName?: string) => ({ id, label: traceAgentName ?? id, models: ['model'], traceAgentName, teamAssets });
   const inventory = createExperimentDeviceTargets({
     async listRegistered(subject) {
       assert.deepEqual(subject, context);
@@ -236,6 +249,7 @@ test('recovers enterprise Trace mappings from the owned device directory without
         { id: 'offline-recent', name: 'recent', status: 'offline', lastSeenAt: '2026-12-08T00:00:00Z',
           platforms: [{ id: 'openjiuwen', evaluationAgents: [known(active, 'Stale online name'), known(offline, 'History name')] }] },
         { id: 'online-one', name: 'current', status: 'online', lastSeenAt: '2026-12-03T00:00:00Z',
+          commands: [{ type: 'evaluation.execute', version: '5' }],
           platforms: [{ id: 'openjiuwen', evaluationAgents: [known(active, 'Current name')] }] },
       ];
     },
@@ -244,6 +258,7 @@ test('recovers enterprise Trace mappings from the owned device directory without
   const online = agents.find(row => row.name === active);
   const history = agents.find(row => row.name === offline);
   assert.equal(online?.traceAgentName, 'Current name');
+  assert.deepEqual(online?.targets[0].teamAssets, teamAssets);
   assert.deepEqual(online?.targets.map(row => row.clientId), ['online-one']);
   assert.equal(history?.traceAgentName, 'History name');
   assert.equal(history?.executable, false);

@@ -14,4 +14,17 @@ test('loads session and reliability evidence in project scope', async () => {
     ['/v1/projects/p/observation/session?executionId=e%231', undefined, undefined],
     ['/v1/projects/p/observation/executions/e%231/reliability', undefined, undefined],
   ]);
+
+  const switchingAgent = new AbortController();
+  const interrupted = createExecutionEvidence(async () => {
+    const response = Response.json({});
+    response.json = async () => {
+      switchingAgent.abort();
+      throw switchingAgent.signal.reason;
+    };
+    return response;
+  });
+  await assert.rejects(interrupted.reliability('p', 'e#1', switchingAgent.signal), { name: 'AbortError' });
+  const invalid = createExecutionEvidence(async () => Response.json([]));
+  await assert.rejects(invalid.reliability('p', 'e#1'), { code: 'WEB_API_RESPONSE_ERROR' });
 });

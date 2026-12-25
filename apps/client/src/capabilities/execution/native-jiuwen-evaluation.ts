@@ -1,8 +1,9 @@
+import { encodeTeamHistory } from '../../../../../extensions/observation/agent-runtimes/jiuwen/team-history';
 import { modelConnectionError } from './model-connection-error';
-import { isEnterpriseEvaluationAgent, jiuwenNoExecutionNodeCode } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { isTeamQuota, type TeamQuota, isTeamAsset, matchesTeamAsset, isTeamExecution, type TeamAsset, isEnterpriseEvaluationAgent, jiuwenNoExecutionNodeCode } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { dirname, resolve as resolvePath } from 'node:path';
 import { WebSocket } from 'ws';
 import { ApplicationError } from '../../../../../packages/core/foundation/common/errors/runtime';
 import type { DeviceEvaluationInput, NativeEvaluationTrace } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
@@ -33,10 +34,81 @@ function sessionCreateFailure(frame: Frame, enterprise: boolean) {
   return failed();
 }
 
+const quotaError = () => new ApplicationError({ code: 'DEVICE_JIUWEN_TEAM_LIMIT', category: 'unavailable',
+  safeMessage: '九问企业版团队名额已满，请释放空闲团队后重试。', retryable: false });
+
+// Only public names and versions leave the device. Never persist gateway credentials or catalog paths.
+export async function teamCatalog(destination: Destination, signal = AbortSignal.timeout(5000)) {
+  signal.throwIfAborted();
+  return new Promise<{ assets: TeamAsset[]; teamQuota?: TeamQuota }>((resolve, reject) => {
+    const socket = new WebSocket(destination.url, { headers: destination.headers, maxPayload: 2 ** 21, handshakeTimeout: 5000 });
+    const pending = new Map([[randomUUID() as string, 'skills.list'], [randomUUID() as string, 'agent_groups.list']]);
+    const quotaId = randomUUID();
+    pending.set(quotaId, 'team.quota.get');
+    let teamQuota: TeamQuota | undefined;
+    let optionalTimeout: ReturnType<typeof setTimeout> | undefined;
+    const assets: TeamAsset[] = [];
+    let done = false;
+    const finish = (error?: unknown) => {
+      if (done) return;
+      done = true;
+      clearTimeout(optionalTimeout);
+      signal.removeEventListener('abort', abort);
+      socket.close();
+      if (error) reject(error);
+      else resolve({ teamQuota, assets: assets.filter(a => assets.filter(b => a.name === b.name && a.kind === b.kind).length === 1).slice(0, 64) });
+    };
+    const abort = () => finish(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    socket.on('error', () => finish(failed()));
+    socket.on('close', () => finish(failed()));
+    socket.once('open', () => {
+      for (const [id, method] of pending) socket.send(JSON.stringify({ id, method, type: 'req',
+        params: method === 'skills.list' ? { with_installed: true } : {} }));
+    });
+    socket.on('message', raw => {
+      try {
+        const frame: Frame = JSON.parse(raw.toString());
+        if (frame.type !== 'res' || !frame.id || !pending.has(frame.id)) return;
+        if (frame.id === quotaId) {
+          pending.delete(quotaId);
+          const teams = frame.payload?.teams as Record<string, unknown> | undefined;
+          const quota = { used: teams?.used, limit: teams?.limit, observedAt: Date.now() };
+          if (frame.ok && isTeamQuota(quota)) teamQuota = quota;
+          if (!pending.size) finish();
+          return;
+        }
+        const group = pending.get(frame.id) === 'agent_groups.list';
+        pending.delete(frame.id);
+        const items = group ? frame.payload?.agentGroups : frame.payload?.skills;
+        if (frame.ok && Array.isArray(items)) for (const item of items) {
+          if (!item || item.enabled === false || item.installed === false ||
+            (group ? item.installed !== true : item.skill_type !== 'swarm_skill')) continue;
+          const declarations = group ? item.members : item.roles;
+          const roles = Array.isArray(declarations) ? declarations.map(r => ({
+            id: r?.id, skills: group ? [] : r?.skills ?? [],
+          })) : [];
+          if (!group && roles.some(r => !Array.isArray(r.skills) || r.skills.some((s: unknown) =>
+            !items.some(entry => entry?.name === s && entry.installed !== false && entry.enabled !== false)))) continue;
+          const asset = { ...(roles.length && { roles }), kind: group ? 'agent_group' : 'swarm_skill', name: group ? item.id ?? item.name : item.name,
+            ...(item.version && { version: item.version }) };
+          if (isTeamAsset(asset)) assets.push(asset);
+        }
+        if (!pending.size) finish();
+        else if (pending.size === 1 && pending.has(quotaId)) optionalTimeout = setTimeout(() => finish(), 750);
+      } catch { finish(failed()); }
+    });
+  });
+}
+
+type JiuwenRun = NativeEvaluationTrace & { teamTrace?: ReturnType<typeof encodeTeamHistory> };
+
 function runChat(destination: Destination, input: DeviceEvaluationInput, enterpriseId: string | undefined, signal: AbortSignal) {
   const enterprise = !!enterpriseId;
+  const asset = input.collaboration?.assetRef;
+  const mode = asset ? 'team' : 'agent';
   signal.throwIfAborted();
-  return new Promise<NativeEvaluationTrace>((resolve, reject) => {
+  return new Promise<JiuwenRun>((resolve, reject) => {
     const socket = new WebSocket(destination.url, { headers: destination.headers, maxPayload: 1024 * 1024, handshakeTimeout: 10_000 });
     const createId = randomUUID();
     // Shared AgentServers can omit the selected directory identity from telemetry.
@@ -44,20 +116,116 @@ function runChat(destination: Destination, input: DeviceEvaluationInput, enterpr
     let sessionId = '';
     let done = false;
     let finalText = '';
+    let poll: ReturnType<typeof setTimeout> | undefined;
+    let metadataId: string | undefined;
+    let historyId: string | undefined;
+    let teamName = '';
+    let latest = 0;
+    let historyText = '';
+    let teamHistoryId: string | undefined;
+    let evidenceReads = 0;
+    let observed: JiuwenRun['teamTrace'];
+    const readHistory = () => {
+      if (done || signal.aborted) return;
+      teamHistoryId = randomUUID();
+      evidenceReads++;
+      send(teamHistoryId, 'team.history.get', { session_id: sessionId, limit: 1000 });
+    };
+    let evidenceTimer: ReturnType<typeof setTimeout> | undefined;
     const send = (id: string, method: string, params: Record<string, unknown>) => {
       socket.send(JSON.stringify({ type: 'req', id, method, params }));
     };
-    const finish = (error?: unknown, reference?: NativeEvaluationTrace, graceful = false) => {
+    const finish = (error?: unknown, reference?: JiuwenRun, graceful = false) => {
       if (done) return;
       done = true;
       signal.removeEventListener('abort', abort);
+      clearTimeout(poll);
+      clearTimeout(evidenceTimer);
       if (graceful) socket.close();
       else socket.terminate();
       if (reference) resolve(reference);
       else reject(error ?? failed());
     };
+    // Enterprise may acknowledge submission and run the team on a separate stream.
+    // Its internal leader request IDs differ from the originating chat.send ID.
+    const quotaReached = (content: unknown) => typeof content === 'string' && /一个用户最多有\s*\d+\s*个团队|QUOTA_EXCEEDED/.test(content);
+    const checkStatus = () => {
+      if (done || metadataId || historyId || evidenceReads) return;
+      metadataId = randomUUID();
+      send(metadataId, 'session.get_metadata', { session_id: sessionId });
+    };
+    const deferredFrame = (frame: Frame) => {
+      const p = frame.payload;
+      if (metadataId && frame.type === 'res' && frame.id === metadataId) {
+        metadataId = undefined;
+        const origin = p?.delivery_context as Record<string, unknown> | undefined;
+        if (!frame.ok || p?.session_id !== sessionId || typeof p.mode !== 'string' || !/^team(\.|$)/.test(p.mode) ||
+          (origin?.source_request_id && origin.source_request_id !== requestId)) {
+          finish(failed());
+        } else if (p.is_processing === true || p.status === 'running') {
+          poll = setTimeout(checkStatus, 2000);
+        } else if (p.is_processing === false && p.status === 'idle' && origin?.session_id === sessionId &&
+          origin.source_request_id === requestId) {
+          // An idle session with no team may carry a quota notice in its history.
+          teamName = typeof p.team_name === 'string' && (asset?.kind !== 'agent_group' ||
+            p.agent_group_name === asset.name) ? p.team_name : '';
+          historyId = randomUUID();
+          send(historyId, 'history.get', { session_id: sessionId, limit: 50 });
+        } else finish(failed());
+        return true;
+      }
+      if (teamHistoryId && frame.id === teamHistoryId && frame.type === 'res' && asset) {
+        const teamTrace = frame.ok && p?.session_id === sessionId && !p.has_more && Array.isArray(p.records) ?
+          encodeTeamHistory(p.records, { session: sessionId, request: requestId, team: teamName,
+            traceId: input.traceId, rootId: input.spanId, prompt: input.prompt, asset: asset.name, source: asset.kind,
+            roles: asset.roles, leaderTime: latest }) : undefined;
+        teamHistoryId = undefined;
+        // Allow events committed just after the leader reply to settle. Re-read only this
+        // session, never replay a turn or combine unrelated snapshots.
+        const spans = teamTrace?.resourceSpans[0].scopeSpans[0].spans;
+        const previous = observed?.resourceSpans[0].scopeSpans[0].spans;
+        if (spans && (!previous || previous.every(s => spans.some(next => next.spanId === s.spanId)))) observed = teamTrace;
+        const missing = !spans || asset.roles?.some(role => !spans.some(s => s.name === 'invoke_agent ' + role.id));
+        if (frame.ok && p?.session_id === sessionId && !p.has_more && (evidenceReads === 1 || missing && evidenceReads < 3)) {
+          poll = setTimeout(readHistory, evidenceReads * 400);
+        } else finish(undefined, { sessionId, requestId, text: historyText, teamTrace: observed });
+        return true;
+      }
+      if (!historyId) return false;
+      if (frame.type === 'res' && frame.id === historyId && !frame.ok) { finish(failed()); return true; }
+      if (frame.type !== 'event' || frame.event !== 'history.message' || p?.session_id !== sessionId || p.subagent_id) return false;
+      if (p.error) { finish(failed()); return true; }
+      const message = p.message as Record<string, unknown> | undefined;
+      if (message?.event_type === 'chat.notice' && quotaReached(message.content)) { finish(quotaError()); return true; }
+      if (teamName && message?.role === 'leader' && message.team_id === teamName && message.event_type === 'chat.final' &&
+        !message.parent_team_id && typeof message.timestamp === 'number' && message.timestamp > latest &&
+        typeof message.content === 'string' && message.content.trim()) {
+        latest = message.timestamp;
+        historyText = message.content.slice(0, 16000);
+      }
+      if (p.status === 'done') {
+        if (!historyText) finish(failed());
+        else {
+          historyId = undefined;
+          readHistory();
+          // Older gateways may only provide native OTLP.
+          evidenceTimer = setTimeout(() => finish(undefined, { sessionId, requestId, text: historyText, teamTrace: observed }), 4000);
+        }
+      }
+      return true;
+    };
+    let cancelId: string | undefined;
     const abort = () => {
       if (sessionId && socket.readyState === WebSocket.OPEN) {
+        if (asset) {
+          clearTimeout(poll);
+          clearTimeout(evidenceTimer);
+          cancelId = randomUUID();
+          // Keep the channel alive for the gateway acknowledgement, bounded even on disconnect.
+          evidenceTimer = setTimeout(() => finish(signal.reason), 5000);
+          send(cancelId, 'chat.interrupt', { session_id: sessionId, mode: 'team', intent: 'cancel' });
+          return;
+        }
         send(randomUUID(), enterprise ? 'chat.cancel' : 'chat.interrupt',
           { session_id: sessionId, ...(enterprise && { intent: 'cancel', wait_for_stop: false }) });
         finish(signal.reason, undefined, true);
@@ -69,19 +237,25 @@ function runChat(destination: Destination, input: DeviceEvaluationInput, enterpr
     socket.on('error', () => finish(failed()));
     socket.on('close', () => finish(failed()));
     socket.once('open', () => send(createId, 'session.create', {
-      mode: 'agent', persist_session: false, title: 'Agent Insight evaluation', create_token: randomUUID(),
+      mode, persist_session: false, title: 'Agent Insight evaluation', create_token: randomUUID(),
     }));
     socket.on('message', raw => {
-      if (done || signal.aborted) return;
+      if (done) return;
       try {
         const data: Frame = JSON.parse(raw.toString());
         const payload = data.payload;
+        if (signal.aborted) {
+          if (cancelId && data.type === 'res' && data.id === cancelId) finish(signal.reason, undefined, true);
+          return;
+        }
+        if (asset && sessionId && deferredFrame(data)) return;
         if (data.type === 'res' && data.id === createId) {
           const id = payload?.session_id ?? payload?.sessionId;
           if (!data.ok) { finish(sessionCreateFailure(data, enterprise)); return; }
           if (!validId(id)) { finish(failed()); return; }
           sessionId = id;
-          send(requestId, 'chat.send', { session_id: id, content: input.prompt, mode: 'agent',
+          send(requestId, 'chat.send', { session_id: id, content: input.prompt, mode,
+            ...(asset?.kind === 'agent_group' ? { agent_group_name: asset.name } : asset ? { skills: [...new Set([asset.name, ...asset.roles?.flatMap(r => r.skills) ?? []])] } : {}),
             ...(input.model && { model_name: input.model }) });
         } else if (data.type === 'res' && data.id === requestId && !data.ok) {
           finish(failed());
@@ -89,6 +263,25 @@ function runChat(destination: Destination, input: DeviceEvaluationInput, enterpr
             (!enterprise || !payload.request_id || payload.request_id === requestId)) {
           if (data.event === 'chat.error' || data.event === 'execution.error') { finish(failed(payload.error ?? payload)); return; }
           const content = payload.content ?? payload.text;
+          if (asset) {
+            const event = payload.event_type ?? data.event;
+            if (event === 'chat.notice' && quotaReached(content)) { finish(quotaError()); return; }
+            if (event === 'team.error' || payload.error != null) { finish(failed(payload.error)); return; }
+            if (payload.parent_team_id || payload.subagent_id || ['teammate', 'team_member'].includes(String(payload.role)) ||
+              payload.agent_role === 'team_member') return;
+            if (event === 'chat.processing_status_deferred') {
+              if (!poll) poll = setTimeout(checkStatus, 500);
+              return;
+            }
+            if (poll) return;
+            if (data.event === 'chat.final' && (event === 'chat.final' || event === 'message') &&
+                typeof content === 'string' && content.trim()) finalText = content.slice(0, 16000);
+            if (event === 'chat.processing_status' && payload.is_processing === false) {
+              if (finalText) finish(undefined, { sessionId, requestId, text: finalText });
+              else finish(failed());
+            }
+            return;
+          }
           if (data.event === 'chat.delta' && typeof content === 'string') finalText = (finalText + content).slice(0, 16_000);
           if (data.event === 'chat.final' && payload.event_type !== 'runtime.accepted') {
             if (payload.error != null) { finish(failed(payload.error)); return; }
@@ -115,7 +308,7 @@ export function createNativeJiuwenEvaluationRuntime(harborScript?: string) {
         if (enterprise) {
           const id = agent === 'jiuwenswarm-enterprise' ? process.env.INSIGHT_HARBOR_ENTERPRISE_AGENT : agent;
           if (!id || !harborScript) throw failed();
-          const { enterpriseWs } = createRequire(harborScript)(join(dirname(harborScript), 'enterprise-control.cjs')) as {
+          const { enterpriseWs } = createRequire(resolvePath(harborScript))(resolvePath(dirname(harborScript), 'enterprise-control.cjs')) as {
             enterpriseWs: { resolve(id: string): Promise<Destination> };
           };
           destination = await enterpriseWs.resolve(id);
@@ -125,7 +318,14 @@ export function createNativeJiuwenEvaluationRuntime(harborScript?: string) {
           if (!url) throw failed();
           destination = { url };
         }
-        return { nativeTrace: await runChat(destination, input, enterpriseId, active) };
+        if (input.collaboration !== undefined) {
+          if (!enterprise || !isTeamExecution(input.collaboration)) throw failed();
+          const { assets, teamQuota } = await teamCatalog(destination, AbortSignal.any([active, AbortSignal.timeout(8000)]));
+          if (!matchesTeamAsset(assets, input.collaboration.assetRef)) throw failed();
+          if (teamQuota && teamQuota.used >= teamQuota.limit) throw quotaError();
+        }
+        const { teamTrace, ...nativeTrace } = await runChat(destination, input, enterpriseId, active);
+        return { nativeTrace, ...(teamTrace && { teamTrace }) };
       } catch (error) {
         signal?.throwIfAborted();
         if (deadline.aborted) throw new ApplicationError({ code: 'DEVICE_JIUWEN_TIMEOUT', category: 'unavailable',

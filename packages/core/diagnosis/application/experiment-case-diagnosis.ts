@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
 import { caseDiagnosisContext } from '../interfaces/case-diagnosis-context';
 import type { DiagnosisSourceTaskService } from '../interfaces/diagnosis-plugin-service';
-import type { CaseDiagnosisSnapshot } from '../interfaces/case-diagnosis-service';
+import type { CaseDiagnosisSnapshot, CaseDiagnosisStartInput } from '../interfaces/case-diagnosis-service';
 import type { DiagnosisCapability, DiagnosisPluginSubmission } from '../interfaces/diagnosis-plugin-service';
 import type { DiagnosisInput } from '../interfaces/diagnosis-service';
 import type { ExperimentManagementReader } from '../../evaluation/interfaces/experiment-management-service';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import type { ObservationService, TraceEvidence } from '../../observation/interfaces/trace-service';
+import { traceInteractionCount, type ObservationService, type TraceEvidence } from '../../observation/interfaces/trace-service';
 import type { CaseDiagnosisService, CaseDiagnosisTarget } from '../interfaces/case-diagnosis-service';
 import type { CaseDiagnosisReader, CaseDiagnosisRecords } from '../interfaces/internal/case-diagnosis-records';
 import { caseDiagnosisResultIds, caseDiagnosisStartInput, diagnosisError } from '../validation/diagnosis-input';
@@ -33,7 +33,7 @@ export function createExperimentCaseDiagnosis(
       const target = await benchmark.read(context, experimentId, caseId);
       const trace = target.traceId ? await readTrace(context, target.traceId) : undefined;
       return { ...target, traceRevision: trace && !trace.indexing ? trace.revision : undefined,
-        interactionCount: trace?.spans.filter(span => typeof span.attributes.role === 'string').length ?? 0 };
+        interactionCount: traceInteractionCount(trace?.spans ?? []) };
     }
     const result = await experiments.readCases(context, experimentId, caseId);
     const item = result.cases.find(row => row.id === caseId);
@@ -48,7 +48,7 @@ export function createExperimentCaseDiagnosis(
     return {
       experimentName: result.name, input: item.input, actualOutput: item.actualOutput ?? '', referenceOutput: item.expectedOutput ?? null,
       pinned, traceId: item.traceId, traceRevision: pinned?.revision ?? usable?.revision, ...(item.executionSpanId && { executionSpanId: item.executionSpanId }),
-      interactionCount: pinned?.interactionCount ?? usable?.spans.filter(span => typeof span.attributes.role === 'string').length ?? 0,
+      interactionCount: pinned?.interactionCount ?? traceInteractionCount(usable?.spans ?? []),
       results: result.results.filter(row => row.caseId === caseId).map(row => ({
         id: row.id, evaluator: row.evaluator.key, version: row.evaluator.version, score: row.score ?? null,
         summary: row.status === 'unscored' ? row.reason : undefined, evidence: row.evidence,
@@ -68,7 +68,8 @@ export function createExperimentCaseDiagnosis(
     return evidence;
   }
 
-  async function prepare(context: WorkspaceContext, experimentId: string, caseId: string, resultIds: string[]) {
+  async function prepare(context: WorkspaceContext, experimentId: string, caseId: string, resultIds: string[],
+    review?: CaseDiagnosisStartInput['review']) {
     const selected = new Set(caseDiagnosisResultIds(resultIds));
     const { pinned, ...target } = await readCase(context, experimentId, caseId);
     const results = target.results.filter(row => selected.has(row.id)).sort((a, b) => a.id.localeCompare(b.id));
@@ -76,12 +77,16 @@ export function createExperimentCaseDiagnosis(
       throw diagnosisError('CASE_DIAGNOSIS_RESULT_NOT_FOUND', 'not-found', 'A selected evaluation result is missing.');
     }
     const snapshot = { ...target, results };
+    if (review && (!pinned || snapshot.executionSpanId || !teamResults(results))) {
+      throw diagnosisError('TRACE_DIAGNOSIS_INPUT_INVALID', 'invalid-content', 'Team review requires frozen team scores and their full execution.');
+    }
+    const analyzer = review && { key: review, version: '1' };
     const inputHash = fingerprint(snapshot);
     const evidence = await evidenceFor(context, snapshot, inputHash, pinned);
     const capability = snapshot.artifacts?.length && !evidence.length && benchmark?.evidence
       ? { available: false, missingEvidence: ['artifacts'], code: 'DIAGNOSIS_ARTIFACTS_UNREADABLE' }
-      : await records.checkCapability(context, { evidence, options: {} });
-    return { inputHash, snapshot, capability, evidence };
+      : await records.checkCapability(context, { evidence, options: {}, analyzer });
+    return { inputHash, snapshot, capability, evidence, analyzer };
   }
 
   return {
@@ -99,10 +104,10 @@ export function createExperimentCaseDiagnosis(
     async start(context, experimentId, caseId, request) {
       const input = caseDiagnosisStartInput({ ...request }, request.key);
       {
-        const previous = await records.findQueuedCaseRun?.(context, experimentId, caseId, input.key, input.expectedInputHash, input.resultIds);
+        const previous = await records.findQueuedCaseRun?.(context, experimentId, caseId, input.key, input.expectedInputHash, input.resultIds, input.review);
         if (previous) return { id: previous.id, state: previous.state ?? 'queued' };
       }
-      const { inputHash, snapshot, capability, evidence } = await prepare(context, experimentId, caseId, input.resultIds);
+      const { inputHash, snapshot, capability, evidence, analyzer } = await prepare(context, experimentId, caseId, input.resultIds, input.review);
       if (inputHash !== input.expectedInputHash) {
         throw diagnosisError('CASE_DIAGNOSIS_INPUT_CHANGED', 'conflict', 'The evidence changed. Preview it again.');
       }
@@ -112,10 +117,10 @@ export function createExperimentCaseDiagnosis(
       }
       if (!capability.available) throw diagnosisError(capability.code ?? 'DIAGNOSIS_EVIDENCE_REQUIRED', 'invalid-content', 'The selected diagnosis method requires additional evidence.');
       if (input.background && records.queueCaseRun) {
-        const { id, state } = await records.queueCaseRun(context, { evidence }, input.key, storedSnapshot);
+        const { id, state } = await records.queueCaseRun(context, { evidence, analyzer }, input.key, storedSnapshot);
         return { id, state: state ?? 'queued' };
       }
-      const { id, state: acceptedState } = await records.startCaseRun(context, { evidence }, input.key, storedSnapshot);
+      const { id, state: acceptedState } = await records.startCaseRun(context, { evidence, analyzer }, input.key, storedSnapshot);
       return { id, state: acceptedState ?? 'completed' };
     },
   };
@@ -123,24 +128,38 @@ export function createExperimentCaseDiagnosis(
 
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const caseSource = (experimentId: string, caseId: string) => ({ type: 'experiment.case', id: hash([experimentId, caseId]) });
-const digest = (inputHash: string, resultIds: readonly string[]) => hash([inputHash, [...resultIds].sort()]);
+const digest = (inputHash: string, resultIds: readonly string[], review?: string) =>
+  hash([inputHash, [...resultIds].sort(), ...(review ? [review] : [])]);
+const teamResults = (results: CaseDiagnosisTarget['results']) => results.length > 0 && results.every(result =>
+  result.version === '1.0.0' && ['preset-team-valid-ids', 'preset-team-checks'].includes(result.evaluator));
 
 /** Source correlation only. All jobs, leases, progress, cancellation and errors belong to the common task service. */
-export function createCaseDiagnosisTasks(tasks: DiagnosisSourceTaskService) {
+export function createCaseDiagnosisTasks(tasks: DiagnosisSourceTaskService, teamFallback?: DiagnosisInput['analyzer']) {
   async function startCaseRun(context: WorkspaceContext, input: DiagnosisInput, key: string, snapshot: CaseDiagnosisSnapshot) {
     const executionId = snapshot.executionSpanId ? snapshot.traceId + ':' + snapshot.executionSpanId : snapshot.traceId;
-    const { id } = await tasks.startSourceRun(context, { ...input, executionId: input.evidence.some(source => (source.kind ?? (source.traceId ? 'trace' : 'artifact')) === 'trace') ? executionId : undefined }, key, {
+    const request = { ...input, executionId: input.evidence.some(source => (source.kind ?? (source.traceId ? 'trace' : 'artifact')) === 'trace') ? executionId : undefined };
+    const origin = {
       source: caseSource(snapshot.experimentId, snapshot.caseId), contexts: [caseDiagnosisContext(snapshot)],
-      digest: digest(snapshot.inputHash, snapshot.results.map(result => result.id)),
+      digest: digest(snapshot.inputHash, snapshot.results.map(result => result.id), input.analyzer?.key),
+    };
+    // Only an unconfigured model permits the narrow, deterministic review. Never retry
+    // arbitrary model failures or drop other evaluator types from the frozen selection.
+    const accepted = await tasks.startSourceRun(context, request, key, origin).catch(error => {
+      if (!teamFallback || input.analyzer || !request.executionId || !snapshot.traceId || request.evidence.length !== 1 ||
+          request.evidence[0].traceId !== snapshot.traceId || !snapshot.results.length ||
+          !(error instanceof ApplicationError) || error.definition.code !== 'DIAGNOSIS_MODEL_REQUIRED' ||
+          !teamResults(snapshot.results)) throw error;
+      return tasks.startSourceRun(context, { ...request, analyzer: teamFallback }, key, origin);
     });
-    return { id, state: (await tasks.getRun(context, id)).state };
+    return { id: accepted.id, state: (await tasks.getRun(context, accepted.id)).state };
   }
   return {
     startCaseRun,
     queueCaseRun: startCaseRun,
     checkCapability: tasks.checkCapability,
-    async findQueuedCaseRun(context: WorkspaceContext, experimentId: string, caseId: string, key: string, inputHash: string, resultIds: readonly string[]) {
-      const run = await tasks.findSourceRun(context, caseSource(experimentId, caseId), key, digest(inputHash, resultIds));
+    async findQueuedCaseRun(context: WorkspaceContext, experimentId: string, caseId: string, key: string, inputHash: string,
+      resultIds: readonly string[], review?: CaseDiagnosisStartInput['review']) {
+      const run = await tasks.findSourceRun(context, caseSource(experimentId, caseId), key, digest(inputHash, resultIds, review));
       return run && { id: run.id, state: run.state };
     },
     async listCaseRuns(context: WorkspaceContext, subject: { experimentId: string; caseId: string }) {

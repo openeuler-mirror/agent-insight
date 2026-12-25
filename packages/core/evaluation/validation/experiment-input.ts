@@ -1,3 +1,4 @@
+import { isEnterpriseEvaluationAgent, isTeamExecution } from '../../foundation/device-protocol/evaluation-execution';
 import type { AppError } from '../../foundation/common/errors/app-error';
 import type { ErrorCategory } from '../../foundation/common/errors/error-code';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
@@ -113,6 +114,7 @@ export function parseExperimentDraft(value: unknown): ExperimentDraft {
   const body = object(value);
   const name = experimentName(body.name);
   const plan = object(body.plan);
+  if (plan.collaboration !== undefined && plan.mode !== 'device_execute_then_score') throw invalidExperimentPlan();
   if (plan.agentVersion !== undefined && plan.mode !== 'device_execute_then_score') throw invalidExperimentPlan();
   if (plan.mode !== 'score_only' && (plan.watch !== undefined || plan.comparison !== undefined)) throw invalidExperimentPlan();
   const evaluators: { key: string; version: string }[] = [];
@@ -142,12 +144,15 @@ export function parseExperimentDraft(value: unknown): ExperimentDraft {
   }
   if (plan.mode === 'device_execute_then_score') {
     const selected = object(plan.deviceSelection);
+    const team = plan.collaboration;
+    if (team !== undefined && (!isTeamExecution(team) || selected.platform !== 'openjiuwen' ||
+        typeof selected.agent !== 'string' || !isEnterpriseEvaluationAgent(selected.agent))) throw invalidExperimentPlan();
     const agentVersion = plan.agentVersion === undefined ? undefined : object(plan.agentVersion);
     if (Object.keys(selected).some(key => !['clientId', 'platform', 'agent', 'model'].includes(key))) throw invalidExperimentPlan();
     const model = selected.model === '' || selected.model === undefined ? undefined :
       match(selected.model, selected.platform === 'openjiuwen' ? /^[^\x00-\x1f\x7f]{1,256}$/ : /^[A-Za-z0-9_-]+\/[A-Za-z0-9_.:/-]+$/);
     if (model && model.length > 256) throw invalidExperimentPlan();
-    return { name, plan: { ...assets, dataset: datasetVersion(plan.dataset), mode: plan.mode, executionTarget: match(plan.executionTarget, evaluatorPart), ...limits, ...executionCaseIds(plan.caseIds), deviceSelection: {
+    return { name, plan: { ...assets, dataset: datasetVersion(plan.dataset), mode: plan.mode, executionTarget: match(plan.executionTarget, evaluatorPart), ...limits, ...executionCaseIds(plan.caseIds), ...(team && { collaboration: team }), deviceSelection: {
       clientId: match(selected.clientId, /^[A-Za-z0-9_-]{1,128}$/),
       platform: match(selected.platform, evaluatorPart), agent: match(selected.agent, evaluatorPart),
       ...(model && { model }),

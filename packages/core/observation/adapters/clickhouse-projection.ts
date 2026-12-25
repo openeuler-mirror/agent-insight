@@ -27,10 +27,16 @@ function parseSpans(response: string): ObservationSpan[] {
 function parseStructure(response: string): JiuwenStructure {
   const hints = new Map<string, string[]>();
   const spans = response.trim().split('\n').filter(Boolean).map(line => {
-    const { dispatchTargets, ...row } = JSON.parse(line) as ObservationSpan & { dispatchTargets: string[] };
+    const { dispatchTargets, iteration, isRoot, ...row } = JSON.parse(line) as ObservationSpan & {
+      dispatchTargets: string[]; iteration?: string; isRoot?: number;
+    };
     if (dispatchTargets.length) hints.set(row.spanId, dispatchTargets);
     return { ...row, parentSpanId: row.parentSpanId || undefined, endTimeUnixNano: row.endTimeUnixNano || undefined,
-      attributes: Object.fromEntries(Object.entries(row.attributes).filter(([, value]) => value !== '')) };
+      // These typed fields distinguish internal iterations from actual Agent executions.
+      // JSONExtractString alone drops numeric iterations and boolean root flags.
+      attributes: { ...Object.fromEntries(Object.entries(row.attributes).filter(([, value]) => value !== '')),
+        ...(iteration && { 'deepagent.task.iteration': JSON.parse(iteration) }),
+        ...(isRoot && { 'openjiuwen.trace.root': true }) } };
   });
   return { spans, dispatchTargets: hints };
 }
@@ -99,7 +105,8 @@ export function createObservationProjection(client: AnalyticalQueryClient, proje
         const input = record(value);
         if (!Array.isArray(input.traceIds) || input.traceIds.some(value => !matches(value, traceId)) ||
             !Array.isArray(input.receiptIds) || input.receiptIds.some(value => !matches(value, receiptId))) invalidProjection();
-        return { traceIds: input.traceIds as string[], receiptIds: input.receiptIds as string[] };
+        return { traceIds: input.traceIds as string[], receiptIds: input.receiptIds as string[],
+          ...(input.boundedTeamView === true && { boundedTeamView: true }) };
       },
       handler: {
         contract: { consistency: 'stable', binding: 'revision' },
@@ -107,9 +114,16 @@ export function createObservationProjection(client: AnalyticalQueryClient, proje
           if (!input.receiptIds.length) return [];
           // Receipt identifiers come from the transactional publication snapshot.
           const receipts = '[' + input.receiptIds.map(id => "'" + id + "'").join(',') + ']';
+          // Read one extra row so a truncated display can never pass as a complete run.
+          // A single trace can include large model messages in many parts.
+          // Avoid parallel aggregation buffers when loading those payloads.
+          const settings = ' SETTINGS max_threads=1, max_block_size=256';
+          const bound = input.boundedTeamView
+            ? ` LIMIT 1001${settings}, max_result_bytes=33554432, result_overflow_mode='throw'`
+            : input.traceIds.length === 1 ? settings : '';
           const result = await client.execute(`SELECT ${latestSpanSql} AS span FROM observation_spans
             WHERE project_id={project:String} AND trace_id IN ({traces:Array(String)}) AND receipt_id IN ({receipts:Array(String)})
-            GROUP BY trace_id,span_id ORDER BY trace_id,span_id FORMAT JSONEachRow`, {
+            GROUP BY trace_id,span_id ORDER BY trace_id,span_id${bound} FORMAT JSONEachRow`, {
             project: context.projectId, traces: '[' + input.traceIds.map(id => "'" + id + "'").join(',') + ']', receipts,
           });
           return parseSpans(result);
@@ -237,6 +251,8 @@ export function createObservationProjection(client: AnalyticalQueryClient, proje
               JSONExtractString(span,'endTimeUnixNano') AS endTimeUnixNano, JSONExtractString(span,'name') AS name,
               if(JSONExtractString(fields,'gen_ai.tool.name') IN (${tools}) OR JSONExtractString(fields,'kind')='task',
                 arrayFilter(target -> notEmpty(target), [${targets}]), []) AS dispatchTargets,
+              JSONExtractRaw(fields,'deepagent.task.iteration') AS iteration,
+              JSONExtractBool(fields,'openjiuwen.trace.root') AS isRoot,
               map(${fields}) AS attributes
               FROM (SELECT trace_id, span_id, ${latestSpanSql} AS span, JSONExtractRaw(span,'attributes') AS fields
                 ${visible} GROUP BY trace_id,span_id)

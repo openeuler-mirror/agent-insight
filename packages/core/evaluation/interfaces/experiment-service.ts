@@ -1,3 +1,6 @@
+import type { TraceEvidence } from '../../observation/interfaces/trace-service';
+import type { TeamAsset, TeamQuota, TeamExecution } from '../../foundation/device-protocol/evaluation-execution';
+export type { TeamAsset, TeamQuota, TeamExecution };
 import type { ExecutionConversation, DeviceSkillExecution } from '../../foundation/device-protocol/evaluation-execution';
 import type { ExperimentTraceAgent } from './experiment-agent-identity';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
@@ -71,6 +74,8 @@ export interface ExperimentDeviceTarget {
   readonly hostname?: string | null;
   readonly models: readonly { readonly id: string; readonly label: string }[];
   readonly supportsGenericTrace: boolean;
+  readonly teamQuota?: TeamQuota;
+  readonly teamAssets?: readonly TeamAsset[];
   readonly supportsMultiTurn?: boolean;
   readonly supportsSkillSnapshot?: boolean;
   readonly supportsFaultInjection: boolean;
@@ -118,7 +123,7 @@ export type ExperimentPlan = PlanAssets & (
       readonly comparisonPairs?: readonly ExperimentModelPair[] }
   | (ExecutionPlanAssets & { readonly mode: 'execute_then_score' })
   | (ExecutionPlanAssets & { readonly mode: 'device_execute_then_score';
-      readonly deviceSelection: ExperimentDeviceSelection; readonly agentVersion?: EvaluationAsset; readonly agentLabel?: string })
+      readonly collaboration?: TeamExecution; readonly deviceSelection: ExperimentDeviceSelection; readonly agentVersion?: EvaluationAsset; readonly agentLabel?: string })
 );
 
 export interface ExperimentDraft {
@@ -145,7 +150,7 @@ export type FrozenExperimentPlan = ExperimentPlan & {
 };
 
 export type ExperimentState = 'draft' | 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
-export type CaseResult = EvaluatorResult & { readonly traceId?: string; readonly actualOutput?: string };
+export type CaseResult = EvaluatorResult & { readonly teamSnapshot?: TraceEvidence; readonly traceId?: string; readonly actualOutput?: string };
 
 export interface ExperimentExecutor {
   readonly key: string;
@@ -160,6 +165,7 @@ export interface ExperimentExecutor {
     readonly parallelCases?: true;
     readonly conversation?: ExecutionConversation;
     readonly waitingForTrace?: () => Promise<void>;
+    readonly collaboration?: TeamExecution;
     readonly deviceSelection?: ExperimentDeviceSelection;
     readonly skillExecution?: DeviceSkillExecution;
   }): Promise<AgentRuntimeOutput>;

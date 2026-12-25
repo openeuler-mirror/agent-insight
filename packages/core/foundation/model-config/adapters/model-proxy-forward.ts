@@ -1,4 +1,4 @@
-import { modelConfigError, modelOutputLimit, validOutputLimit } from '../model-configuration-input';
+import { modelConfigError, modelForwardByteLimit, modelOutputLimit, validOutputLimit } from '../model-configuration-input';
 import type {
   ModelConnection, ModelForwardOptions, ModelForwardRequest, ModelProtocolPath, ModelProxyReply, ModelProxySummary,
 } from '../model-configuration-service';
@@ -21,7 +21,7 @@ function payloadFor(config: ModelConnection, input: ModelForwardRequest, options
   const completionLimit = chosenLimit === undefined ? {} :
     max_completion_tokens === undefined ? { max_tokens: chosenLimit } : { max_completion_tokens: chosenLimit };
   const body = JSON.stringify({ ...rest, ...completionLimit, model: config.model });
-  if (Buffer.byteLength(body) > 256 * 1024) throw invalid();
+  if (Buffer.byteLength(body) > modelForwardByteLimit(options.operation)) throw invalid();
   return { body, maxOutputTokens: chosenLimit };
 }
 

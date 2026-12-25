@@ -20,6 +20,7 @@ export interface SkillCandidate {
   retest?: CandidateRetest;
   publishedVersion?: number | null;
   hasRetestableSource: boolean;
+  requiresTeamRetest?: boolean;
   diff?: { path: string; before?: string | null; after?: string | null }[];
   error?: ApiError;
 }

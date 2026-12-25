@@ -22,7 +22,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useI18n } from '@/i18n/provider';
 import { usesPresetEvidence } from '@/lib/preset-scoring-evidence';
-import { scoringPointEvidence, scoringPoints, supplementaryScoringEvidence } from '@/lib/evaluation-scoring-evidence';
+import { teamPointLink, scoringPointEvidence, scoringPoints, supplementaryScoringEvidence } from '@/lib/evaluation-scoring-evidence';
 
 const statuses = { covered: 'text-success', partial: 'text-warning', missing: 'text-error' };
 const presetStatusChip = {
@@ -162,11 +162,19 @@ export function ScoringEvidence({ evaluatorId, evidence, visibleSummary, traceId
           <th scope="col" className={collapsiblePoints ? 'px-2.5 py-[7px] text-[11px]' : 'p-2'}>{t('evaluation.scoringPoints.explanation')}</th>
         </tr></thead>
         <tbody>{points.map((point, index) => {
+          const teamCheck = evaluatorId === 'preset-team-checks';
+          const memberHref = teamCheck ? teamPointLink(point, traceId) : undefined;
           const detail = scoringPointEvidence(point, separator, { id: evaluatorId, t });
           return <tr className="border-t border-border align-top" key={index}>
             <th scope="row" className="max-w-64 bg-transparent! p-2 text-xs! font-medium! text-foreground! whitespace-pre-wrap! wrap-anywhere normal-case! tracking-normal!">
               {point.labelKey ? t('evaluation.scoringPoints.' + point.labelKey) : point.label || t('evaluation.scoringPoints.empty')}
               <div className="mt-1 flex flex-wrap gap-1.5 text-[11px]">
+                {teamCheck && point.teamState && <span className="text-foreground-muted">
+                  {t(point.teamState === 'unknown' ? 'team.waitingEvidence' : 'team.notApplicable')}
+                </span>}
+                {memberHref && <Link className="break-all text-primary hover:underline" href={memberHref} target="_blank" rel="noopener">
+                  {t('team.checkLink')} ↗
+                </Link>}
                 {point.status && <span className={collapsiblePoints ? `rounded-md px-[7px] py-px text-[10px] ${preset ? presetStatusChip[point.status] : statuses[point.status]}`
                   : statuses[point.status]}>{t('evaluation.scoringPoints.' + point.status)}</span>}
                 {point.skillAttributable && <span className="rounded-md bg-primary-subtle px-[7px] py-px text-primary">{t(preset ? 'evaluation.presetEvidence.attributable' : 'evaluation.scoringPoints.skillAttributable')}</span>}

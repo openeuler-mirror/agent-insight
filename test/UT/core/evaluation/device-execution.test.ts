@@ -1,10 +1,12 @@
+import { encodeTeamHistory } from '../../../../extensions/observation/agent-runtimes/jiuwen/team-history';
+import { createEvaluationHandler } from '../../../../apps/client/src/handlers/evaluation-execution';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { createDeviceEvaluation, matchesJiuwenExecution } from '../../../../packages/core/evaluation/adapters/device-execution';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import type { Delivery } from '../../../../packages/core/foundation/device-commands/device-command-service';
-import { deviceEvaluationKind, jiuwenNoExecutionNodeCode, type DeviceSkillExecution, type NativeEvaluationAgent, type NativeEvaluationTrace } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { deviceEvaluationKind, jiuwenNoExecutionNodeCode, type DeviceSkillExecution, type TeamExecution, type NativeEvaluationAgent, type NativeEvaluationTrace } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 
 const context = { projectId: 'default', workspaceId: 'default', principalId: 'evaluation-worker', requestId: 'request' };
 const deviceId = 'device-1';
@@ -31,8 +33,8 @@ const child = { ...root, spanId: childId, parentSpanId: rootId, name: 'invoke_ag
 const tool = { ...child, spanId: toolId, parentSpanId: childId, name: 'tool read' };
 const scope = (...spans: unknown[]) => ({ scopeSpans: [{ spans }] });
 
-function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillExecution?: DeviceSkillExecution) {
-  const commandVersion = skillExecution ? '3' : runtime ? '2' : '1';
+function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillExecution?: DeviceSkillExecution, collaboration?: TeamExecution) {
+  const commandVersion = collaboration ? '5' : skillExecution ? '3' : runtime ? '2' : '1';
   const stored = new Map<string, Buffer>();
   const archived: unknown[] = [];
   let delivery: Delivery = { messageId, state: 'received' };
@@ -46,7 +48,7 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
     return { id, projectId: context.projectId, revision: '1', digest: 'sha256:' + id, sizeBytes: bytes.length };
   };
   const commandInput = { runId: input.runId, caseId: input.caseId, prompt: input.prompt, timeoutMs: input.timeoutMs,
-    traceId, spanId: rootId, model: selection.model, ...(runtime && { runtime }), ...(skillExecution && { skillExecution }) };
+    traceId, spanId: rootId, model: selection.model, ...(runtime && { runtime }), ...(collaboration && { collaboration }), ...(skillExecution && { skillExecution }) };
   const subject = createDeviceEvaluation({
     artifacts: {
       put: (_, body) => create(body),
@@ -103,7 +105,8 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
         return raw;
       },
     },
-    async validateTarget(_, runId, picked, needsSkillSnapshot) {
+    async validateTarget(_, runId, picked, needsSkillSnapshot, _conversation, selectedTeam) {
+      assert.deepEqual(selectedTeam, collaboration);
       assert.equal(needsSkillSnapshot, Boolean(skillExecution));
       assert.equal(runId, input.runId);
       assert.deepEqual(picked, { ...selection, ...runtime });
@@ -113,7 +116,8 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
       assert.equal(runId, input.runId);
       return 'experiment-owner';
     },
-    async resolveNativeTrace(owner, reference, enterprise) {
+    async resolveNativeTrace(owner, reference, enterprise, team) {
+      assert.equal(team, !!collaboration);
       assert.equal(owner.principalId, 'experiment-owner');
       assert.equal(enterprise, true);
       assert.equal(reference.sessionId, 'web_session');
@@ -134,7 +138,7 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
         request_id: 'device-request', retryable: false } };
     },
     execute: () => subject.executor.executeCase(context, {
-      ...input, deviceSelection: { ...selection, ...runtime }, skillExecution,
+      ...input, deviceSelection: { ...selection, ...runtime }, skillExecution, collaboration,
     }),
     archived,
   };
@@ -168,6 +172,13 @@ test('dispatches a v2 Jiuwen enterprise run and scores the answer only when its 
       'openjiuwen.trajectory.record.kind': 'turn', 'agent_insight.session_turn': true,
       'openjiuwen.trace.root': false, 'openjiuwen.trace.complete': true } };
   assert.ok(matchesJiuwenExecution(invocation, ref, true));
+  const leader = { ...invocation, attributes: { ...invocation.attributes, 'openjiuwen.execution.subject.kind': 'team_leader' } };
+  assert.equal(matchesJiuwenExecution(leader, ref, true), false);
+  assert.equal(matchesJiuwenExecution(invocation, ref, true, undefined, true), false);
+  assert.equal(matchesJiuwenExecution(leader, ref, true, undefined, true), true);
+  assert.equal(matchesJiuwenExecution(leader, { ...ref, requestId: 'unrelated' }, true, undefined, true), false);
+  assert.equal(matchesJiuwenExecution({ ...leader, attributes: { ...leader.attributes,
+    'openjiuwen.execution.subject.kind': 'team_member' } }, ref, true, undefined, true), false);
   assert.equal(matchesJiuwenExecution(invocation, { ...ref, requestId: 'different' }, true), false);
   for (const change of [{ 'gen_ai.conversation.id': 'other' }, { 'openjiuwen.execution.subject.kind': 'subagent' },
     { 'openjiuwen.trace.complete': false }, { 'openjiuwen.trajectory.record.kind': 'agent' }]) {
@@ -179,6 +190,47 @@ test('dispatches a v2 Jiuwen enterprise run and scores the answer only when its 
   assert.equal(executed.traceId, 'c'.repeat(32));
   assert.equal(executed.text, nativeTrace.text);
   assert.deepEqual(subject.archived, []);
+});
+
+test('dispatches both types of team assets as v5 and refuses missing or substituted leader output', async () => {
+  const runtime = { platform: 'openjiuwen' as const, agent: 'jiuwen-ee-' + 'a'.repeat(32) };
+  for (const kind of ['swarm_skill', 'agent_group'] as const) {
+    const collaboration = { mode: 'team' as const, assetRef: { kind, name: 'audit', version: '1' } };
+    const subject = fixture(runtime, true, undefined, collaboration);
+    const ref = { sessionId: 'web_session', requestId: 'request-identifier', text: 'team answer' };
+    await assert.rejects(subject.completeNative({ ...ref, text: ' ' }));
+    await assert.rejects(subject.complete({ resourceSpans: [scope(root)] }));
+    assert.equal((await subject.completeNative(ref)).state, 'processed');
+    assert.equal((await subject.execute()).text, ref.text);
+    await assert.rejects(fixture({ ...runtime, agent: 'jiuwenswarm' }, true, undefined, collaboration).execute());
+    await assert.rejects(fixture(runtime, false, undefined, collaboration).execute());
+  }
+});
+
+test('indexes deferred leader and member history through the device and returns the leader output', async () => {
+  const runtime = { platform: 'openjiuwen' as const, agent: 'jiuwen-ee-' + 'b'.repeat(32) };
+  const collaboration = { mode: 'team' as const, assetRef: { kind: 'swarm_skill' as const, name: 'mail' } };
+  const target = fixture(runtime, true, undefined, collaboration);
+  const run = { session: 'test', request: 'req', team: 'outer', traceId, rootId, prompt: input.prompt,
+    asset: 'mail', source: 'swarm_skill', leaderTime: 5 };
+  const member = { team_id: 'outer', role: 'teammate', member_name: 'collector' };
+  const teamTrace = encodeTeamHistory([
+    { ...member, timestamp: 1, event_type: 'chat.tool_call', tool_call: {
+      tool_call_id: 'call', name: 'skill_tool', arguments: '{"skill_name":"read"}' } },
+    { ...member, timestamp: 2, event_type: 'chat.tool_result', tool_call_id: 'call', success: true },
+    { ...member, team_id: 'other', member_name: 'foreign', timestamp: 3 },
+  ], run);
+  assert.ok(teamTrace);
+  const handler = createEvaluationHandler({ execute: async () =>
+    ({ nativeTrace: { sessionId: run.session, requestId: run.request, text: 'leader output' }, teamTrace }) }, { clientId: deviceId });
+  const result = await handler({ messageId, attempt, type: deviceEvaluationKind, version: '5', correlationId: input.runId,
+    input: { ...input, model: selection.model, traceId, spanId: rootId, runtime, collaboration } });
+  assert.ok('trace' in result);
+  await target.complete(result.trace);
+  const executed = await target.execute();
+  assert.equal(executed.text, 'leader output');
+  assert.equal(executed.traceId, traceId);
+  assert.equal(teamTrace.resourceSpans[0].scopeSpans[0].spans.length, 3);
 });
 
 test('preserves the Jiuwen capacity failure for an enterprise ordinary experiment', async () => {

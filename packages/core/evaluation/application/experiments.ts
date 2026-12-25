@@ -1,3 +1,4 @@
+import { availableTeams, matchesTeamAsset, type TeamExecution } from '../../foundation/device-protocol/evaluation-execution';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
@@ -121,7 +122,7 @@ export async function evaluateWithSettings(context: WorkspaceContext, evaluator:
 export async function evaluateExperimentCase(context: WorkspaceContext, runId: string, item: ExperimentCase,
   scorers: readonly Evaluator[], runtime?: ExperimentExecutor, deviceSelection?: ExperimentDeviceSelection,
   readTrajectory?: ExperimentTrajectoryReader, evidenceOwner?: string, policy?: Pick<ExperimentPlan, 'evaluatorSettings' | 'evaluatorDefaults'>,
-  execution?: { concurrency?: number; agentTimeoutSeconds?: number }, update?: CaseProgressUpdate,
+  execution?: { concurrency?: number; agentTimeoutSeconds?: number; collaboration?: TeamExecution }, update?: CaseProgressUpdate,
   saved?: Pick<OrdinaryCaseExecution, 'actualOutput' | 'traceId' | 'partialResults'>): Promise<CaseResult[]> {
   context.signal?.throwIfAborted();
   const scoringContext = evidenceOwner ? { ...context, principalId: evidenceOwner } : context;
@@ -133,16 +134,16 @@ export async function evaluateExperimentCase(context: WorkspaceContext, runId: s
     if (conversation && !deviceSelection) throw experimentError('MULTI_TURN_UNSUPPORTED', 'invalid-input', '所选执行目标未声明支持多轮会话。');
     const executed = await runtime.executeCase(runtime.usesOwnerModel ? scoringContext : context, { runId, caseId: item.id, prompt: item.input, ...(conversation && { conversation }), timeoutMs: (execution?.agentTimeoutSeconds ?? legacyExecutionTimeoutSeconds) * 1000,
       ...(update && { waitingForTrace: () => update({ phase: 'trace' }) }),
-      ...((execution?.concurrency ?? 1) > 1 && { parallelCases: true }), deviceSelection });
+      ...((execution?.concurrency ?? 1) > 1 && { parallelCases: true }), ...(execution?.collaboration && { collaboration: execution.collaboration }), deviceSelection });
     output = executed.text;
     traceId = executed.traceId;
     await update?.({ phase: 'evaluation', traceId, actualOutput: executed.text });
   }
   const results: CaseResult[] = [...(saved?.partialResults ?? [])];
   const pending = scorers.filter(evaluator => !results.some(result => sameExperimentEvaluator(result.evaluator, evaluator)));
-  const needsTrajectory = pending.some(evaluator => evaluator.readsOptionalTrajectory || evaluator.required.includes('trajectory'));
+  const needsTrajectory = !!execution?.collaboration || pending.some(evaluator => evaluator.readsOptionalTrajectory || evaluator.required.includes('trajectory'));
   const frozen = pending.length && traceId && readTrajectory && (item.artifact || needsTrajectory) ? await readTrajectory(
-    scoringContext, traceId, runtime ? undefined : item.artifact, 'experiment-result:' + hash(JSON.stringify([runId, item.id, traceId])),
+    scoringContext, traceId, runtime ? undefined : item.artifact, 'experiment-result:' + hash(JSON.stringify([runId, item.id, traceId])), !!execution?.collaboration,
   ) : undefined;
   for (const evaluator of pending) {
     context.signal?.throwIfAborted();
@@ -162,8 +163,9 @@ export async function evaluateExperimentCase(context: WorkspaceContext, runId: s
       datasetInput: item.datasetInput,
       allowMissingReference: item.allowMissingReference, evaluationFocus: item.evaluationFocus,
       output, reference: item.reference, referenceDatasetId: item.referenceDatasetId, referencePoints: item.referencePoints, referenceTrajectory: item.referenceTrajectory, caseContext, conversation, skillTrigger, faultInjectionType, trajectory: frozen?.trajectory },
-    frozen?.reader ?? noTrajectory, configured, policy?.evaluatorDefaults);
-    const result = { ...evaluated, traceId };
+    frozen ? evaluator.key === 'preset-team-checks' ? frozen.reader : { read: frozen.reader.read.bind(frozen.reader) }
+      : noTrajectory, configured, policy?.evaluatorDefaults);
+    const result = { ...evaluated, traceId, ...(execution?.collaboration && frozen?.snapshot && { teamSnapshot: frozen.snapshot }) };
     results.push(result);
     await update?.({ evaluator, state: isEvaluatorExecutionFailure(result) ? 'failed' : result.status, result });
   }
@@ -267,9 +269,12 @@ export function createExperimentService({
           item.clientId === clientId && item.platform === platform && item.agent === agent;
         const candidate = agents.find(entry => entry.targets.some(matchesTarget));
         const target = candidate?.targets.find(matchesTarget);
-        if (!target?.supportsGenericTrace || (dataset.datasetKind === 'reliability' && !target.supportsFaultInjection) ||
+        if (!target?.supportsGenericTrace || (plan.collaboration && !matchesTeamAsset(target.teamAssets, plan.collaboration.assetRef)) || (dataset.datasetKind === 'reliability' && !target.supportsFaultInjection) ||
             (model && !target.models.some(item => item.id === model))) {
           throw experimentError('EXPERIMENT_DEVICE_TARGET_UNAVAILABLE', 'invalid-input', '所选设备、Agent 或模型当前不可用于实验执行。');
+        }
+        if (plan.collaboration && (availableTeams(target.teamQuota) ?? Infinity) < cases.length) {
+          throw experimentError('EXPERIMENT_TEAM_CAPACITY', 'invalid-input', '企业版剩余团队名额不足以运行所选用例。');
         }
         if (multiTurn && !target.supportsMultiTurn) throw unsupportedConversation();
         if (platform === 'openjiuwen' && isEnterpriseEvaluationAgent(agent) && candidate?.label !== agent) {
@@ -316,7 +321,8 @@ export function createExperimentService({
     if (dataset) sourceVersions.set(dataset.id + '@' + dataset.revision, dataset);
     let storedBytes = 0;
     for (const [snapshotKey, selections] of groups) {
-      const snapshot = await evidence.readOutputs(context, selections[0], snapshotKey);
+      const includeTeam = !selections[0].executionSpanId && plan.evaluators.some(ref => ref.key === 'preset-team-checks');
+      const snapshot = await evidence.readOutputs(context, { ...selections[0], ...(includeTeam && { includeTeam }) }, snapshotKey);
       for (const { caseId, spanId, traceId, referenceOutput, contextSource, inputSource, comparisonCaseId } of selections) {
         const item = comparisonCaseId ? byInput.get(byPairId.get(comparisonCaseId) ?? '') : byCaseId.get(caseId);
         const output = snapshot.outputs.get(spanId);

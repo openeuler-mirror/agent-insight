@@ -45,9 +45,16 @@ export function composeOptimizationCandidates(options: {
 }) {
   const { comparison, tasks, runtime } = options;
   type FrozenProof = { snapshots: ReturnType<typeof snapshots>; plan: BehaviorComparison };
+  function requireSingleAgent(plan: FrozenExperimentPlan) {
+    if (plan.mode === 'device_execute_then_score' && plan.collaboration) {
+      throw error('TEAM_RETEST_REQUIRED', 'Compare the complete team on the original device. A single Skill runtime cannot verify this experiment.');
+    }
+  }
   async function source(context: WorkspaceContext, id: string, name: string, version: number): Promise<BehaviorComparison> {
+    const plan = id.startsWith('wb-native-exp-') ? undefined : await options.readExperimentPlan(context, id);
+    if (plan) requireSingleAgent(plan);
     if (!runtime) throw error('CANDIDATE_RUNTIME_REQUIRED', 'Configure a Skill-capable runtime before comparison.', 'unavailable');
-    if (id.startsWith('wb-native-exp-')) {
+    if (!plan) {
       const prior = await options.workbench.getExperiment(context, id);
       const pinned = prior.cases.filter(row => row.state === 'completed' && row.results.some(result => result.status === 'scored'));
       if (prior.asset.name !== name || prior.asset.version !== version || prior.trigger || !pinned.length ||
@@ -58,7 +65,6 @@ export function composeOptimizationCandidates(options: {
       return { cases, evaluators: prior.evaluators, runtimeVersion: prior.runtime?.version ?? runtime.version, sourceId: id };
     }
     const report = await options.experiments.report(context, id);
-    const plan = await options.readExperimentPlan(context, id);
     if (report.experiment.state !== 'completed' || !report.results.some(row => row.status === 'scored') ||
       plan.mode === 'execute_then_score' && plan.executionTarget !== runtime.key) {
       throw error('CANDIDATE_SOURCE_INVALID', 'The source experiment does not have completed results from a compatible runtime.');
@@ -93,6 +99,10 @@ export function composeOptimizationCandidates(options: {
     return comparison.compare(context, input, await source(context, candidate.sourceExperimentId, candidate.name, candidate.baseVersion));
   }
   const candidates = createSkillCandidates({
+    async assertSingleAgentSource(context, candidate) {
+      const id = candidate.sourceExperimentId;
+      if (id && !id.startsWith('wb-native-exp-')) requireSingleAgent(await options.readExperimentPlan(context, id));
+    },
     catalog: options.catalog, records: options.records, getSession: options.sessions.getSession, diagnose: options.diagnose,
     inspect: scanWorkbenchStatic,
     async generate(context, input) {

@@ -54,6 +54,7 @@ export interface SkillCandidateOptions {
   diagnose(context: WorkspaceContext, id: string): Promise<OptimizationDiagnosis>;
   generate(context: WorkspaceContext, input: { original: SkillFiles; findings: readonly string[]; constraints?: string }): Promise<{ files: SkillFiles; summary: string; restoredPaths: string[] }>;
   inspect(files: SkillFiles): { highIssueCount: number };
+  assertSingleAgentSource(context: WorkspaceContext, candidate: Pick<StoredCandidate, 'sourceExperimentId'>): Promise<void>;
   inspectSource(context: WorkspaceContext, name: string, input: CandidateInput): Promise<boolean>;
   retest(context: WorkspaceContext, candidate: StoredCandidate): Promise<CandidateRetest>;
 }

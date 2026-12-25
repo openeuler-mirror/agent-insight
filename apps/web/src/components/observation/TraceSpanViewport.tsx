@@ -29,13 +29,15 @@ export interface TraceSpanViewportHandle {
 }
 
 export const TraceSpanViewport = forwardRef<TraceSpanViewportHandle, {
+    initialScroll?: number;
+    rememberScroll?: (offset: number) => void;
     navigationKey: unknown;
     contentKeys: ReadonlyArray<string>;
     revision?: string;
     onLoadMore?: () => void;
     onFollowingLatest?: () => void;
     children: React.ReactNode;
-}>(function TraceSpanViewport({ navigationKey, contentKeys, revision, onLoadMore, onFollowingLatest, children }, ref) {
+}>(function TraceSpanViewport({ initialScroll, rememberScroll, navigationKey, contentKeys, revision, onLoadMore, onFollowingLatest, children }, ref) {
     const { t } = useI18n();
     const viewportRef = useRef<HTMLDivElement>(null);
     const contentRef = useRef<HTMLOListElement>(null);
@@ -91,6 +93,16 @@ export const TraceSpanViewport = forwardRef<TraceSpanViewportHandle, {
     useLayoutEffect(() => { refreshContent(); }, [contentKeys, revision, refreshContent]);
 
     useLayoutEffect(() => {
+        const element = viewportRef.current;
+        if (!rememberScroll || !element) return;
+        if (initialScroll !== undefined) {
+            scroll.pauseFollowing();
+            element.scrollTop = initialScroll;
+        }
+        return () => rememberScroll(element.scrollTop);
+    }, [scroll, rememberScroll, initialScroll]);
+
+    useLayoutEffect(() => {
         const viewport = viewportRef.current;
         const content = contentRef.current;
         if (!viewport || !content) return;
@@ -124,7 +136,10 @@ export const TraceSpanViewport = forwardRef<TraceSpanViewportHandle, {
                 role="tree"
                 aria-label={t('traceTree.spanList')}
                 tabIndex={0}
-                onScroll={() => scroll.onScroll(onLoadMore)}
+                onScroll={event => {
+                    rememberScroll?.(event.currentTarget.scrollTop);
+                    scroll.onScroll(onLoadMore);
+                }}
                 onWheel={event => { if (!event.ctrlKey && event.deltaY !== 0) userScroll(event.deltaY < 0); }}
                 onTouchStart={event => { touchY.current = event.touches.length === 1 ? event.touches[0].clientY : undefined; }}
                 onTouchMove={event => {

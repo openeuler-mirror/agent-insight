@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import {
-  conversationDeviceEvaluationVersion, isExecutionConversation, deviceEvaluationKind, isDeviceSkillExecution, isNativeEvaluationAgent, maximumDeviceEvaluationResultBytes, maximumDeviceEvaluationTraceSpans, nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion,
+  teamDeviceEvaluationVersion, isTeamExecution, isEnterpriseEvaluationAgent, conversationDeviceEvaluationVersion, isExecutionConversation, deviceEvaluationKind, isDeviceSkillExecution, isNativeEvaluationAgent, maximumDeviceEvaluationResultBytes, maximumDeviceEvaluationTraceSpans, nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion,
   type DeviceEvaluationCommand, type DeviceEvaluationInput, type DeviceEvaluationResult, type NativeEvaluationTrace,
 } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import type { encodeOpenCodeRun } from '../../../../extensions/observation/agent-runtimes/opencode/otlp';
@@ -13,16 +13,19 @@ const maximumJsonOutputBytes = 512 * 1024;
 
 type EvaluationTrace = ReturnType<typeof encodeOpenCodeRun>;
 interface EvaluationRuntime {
-  execute(input: DeviceEvaluationInput, signal?: AbortSignal): Promise<{ text: string; trace: EvaluationTrace } | { nativeTrace: NativeEvaluationTrace }>;
+  execute(input: DeviceEvaluationInput, signal?: AbortSignal): Promise<{ text: string; trace: EvaluationTrace } | { nativeTrace: NativeEvaluationTrace; teamTrace?: EvaluationTrace }>;
 }
 
 function validateEvaluationCommand(value: DeviceSocketCommand, version: string): DeviceEvaluationCommand {
   const command = value as DeviceEvaluationCommand;
   const input = command?.input;
+  const team = version === teamDeviceEvaluationVersion;
   const multi = version === conversationDeviceEvaluationVersion;
   const skill = version === skillDeviceEvaluationVersion;
   if (!input || command.type !== deviceEvaluationKind || command.version !== version ||
-      (version === nativeDeviceEvaluationVersion || skill || multi ? !isNativeEvaluationAgent(input.runtime) : input.runtime !== undefined) ||
+      (team ? !isTeamExecution(input.collaboration) || input.runtime?.platform !== 'openjiuwen' ||
+        !isEnterpriseEvaluationAgent(input.runtime.agent) : input.collaboration !== undefined) ||
+      (version === nativeDeviceEvaluationVersion || skill || multi || team ? !isNativeEvaluationAgent(input.runtime) : input.runtime !== undefined) ||
       (multi ? input.runtime?.platform !== 'opencode' || !isExecutionConversation(input.conversation)
         || input.conversation.turns[0].input !== input.prompt : input.conversation !== undefined) ||
       (skill ? input.runtime?.platform !== 'opencode' || !isDeviceSkillExecution(input.skillExecution) : input.skillExecution !== undefined) ||
@@ -74,8 +77,9 @@ export function createEvaluationHandler(runtime: EvaluationRuntime, identity: { 
     const requestId = randomUUID();
     try {
       const execution = await runtime.execute(input, signal);
-      if ('nativeTrace' in execution) return { messageId, attempt, outcome: 'processed', nativeTrace: execution.nativeTrace };
-      const { text, trace } = execution;
+      if ('nativeTrace' in execution && !execution.teamTrace) return { messageId, attempt, outcome: 'processed', nativeTrace: execution.nativeTrace };
+      const { text, trace } = 'nativeTrace' in execution ?
+        { text: execution.nativeTrace.text, trace: execution.teamTrace! } : execution;
       if (!text.trim() || Buffer.byteLength(JSON.stringify(text)) > maximumJsonOutputBytes) {
         throw new ApplicationError({ code: 'DEVICE_EVALUATION_OUTPUT_INVALID', category: 'invalid-content',
           safeMessage: '设备执行结果为空或超出大小限制。', retryable: false });

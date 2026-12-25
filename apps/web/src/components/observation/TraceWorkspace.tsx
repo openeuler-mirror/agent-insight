@@ -9,21 +9,22 @@ import { ExecutionEvidence } from './ExecutionEvidence';
 import { TraceListTagCell } from './TraceListTagCell';
 import { TraceFrameworkTag } from './TraceSystemTag';
 import { TraceInferenceButton, TraceInferenceOrigin } from './TraceInferenceAnalysis';
-import { TraceTimeline } from './TraceTimeline';
+import { TraceTimeline, type TraceViewState } from './TraceTimeline';
+import { useRelatedTeamAgents } from './TeamTracePanel';
 import { SmartViewerConfigProvider } from './SmartViewer';
 import { TraceCopy, tracePayloadDialogClass } from './TraceSpanDetails';
 import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/feedback/StatusBadge';
 import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
 import { PageContainer } from '@/components/shell/PageContainer';
-import { createObservationClient, type TraceDetail } from '@/lib/api/observation';
+import { createObservationClient, type TeamTraceView, type TraceDetail } from '@/lib/api/observation';
 import type { BackflowResult } from '@/lib/api/dataset-backflow';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
 import { useI18n } from '@/i18n/provider';
 import { createExecutionEvidence, type ExecutionReliability } from '@/lib/api/execution-evidence';
 import { createTraceOperations, type ExecutionTag } from '@/lib/api/trace-operations';
 import { createVersionManagementApi, type TraceTag } from '@/lib/api/version-management';
-import { indexTraceSpans, spanNumber, spanText, traceChildAgent, traceDescendants, traceUsage } from '@/lib/observation/trace-detail';
+import { indexTraceSpans, spanNumber, spanText, isTeamAgent, teamAgentRows, teamTraceView, traceOwningAgent, traceChildAgent, traceDescendants, traceUsage } from '@/lib/observation/trace-detail';
 import { isTraceInferenceAvailable } from '@/lib/observation/trace-inference';
 import { formatDurationMs } from '@/lib/trace-duration';
 import type { TraceRecoveryScope } from '@/lib/observation/trace-reliability';
@@ -33,6 +34,12 @@ const evidenceApi = createExecutionEvidence();
 const traceApi = createTraceOperations();
 const versions = createVersionManagementApi();
 type DetailAction = 'dataset' | 'evaluation';
+
+function isHistoryTeam(detail?: TraceDetail) {
+  const root = detail?.spans.find(span => span.spanId === detail.rootSpanId);
+  return root?.attributes['evaluation.team.evidence'] === 'team.history.get' &&
+    root.attributes['openjiuwen.execution.subject.kind'] === 'team_leader';
+}
 
 function useTraceReliability(projectId: string, executionId?: string, revision?: string, refreshedAt?: number) {
   const [results, setResults] = useState<Record<string, ExecutionReliability>>({});
@@ -72,6 +79,7 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
 }) {
   const { t: translate, localeTag } = useI18n();
   const [detail, setDetail] = useState<TraceDetail>();
+  const [supplement, setSupplement] = useState<{ projectId: string; view: TeamTraceView }>();
   const [detailLoading, setDetailLoading] = useState(false);
   const [spanPageLoading, setSpanPageLoading] = useState(false);
   const [spanPageError, setSpanPageError] = useState<unknown>();
@@ -92,18 +100,49 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
   const detailRequest = useRef<AbortController | undefined>(undefined);
   const exportRequest = useRef<AbortController | undefined>(undefined);
 
+  const [agentViews] = useState(() => new Map<string, TraceViewState>());
   const refreshDetail = useCallback(async () => {
     if (detailRequest.current) return;
     const controller = detailRequest.current = new AbortController();
     setDetailLoading(true);
     try {
-      const value = await api.spanPage(projectId, initialTraceId, { focus: initialSpanId }, controller.signal);
+      let value = await api.spanPage(projectId, initialTraceId, { focus: initialSpanId }, controller.signal);
       if (controller.signal.aborted) return;
-      setDetail(previous => previous?.revision === value.revision && previous.indexing === value.indexing ? previous : value);
+      // A page cuts across Agent boundaries. Complete bounded team snapshots
+      // before showing branch totals. Larger traces retain cursor navigation.
+      if (value.nextSpanCursor && (value.spanCount ?? Infinity) <= 1000 &&
+          isTeamAgent(value.spans.find(span => span.spanId === value.rootSpanId))) {
+        value = await api.detail(projectId, initialTraceId, controller.signal);
+        if (controller.signal.aborted) return;
+      }
+      setDetail(previous => previous?.traceId === value.traceId && previous.revision === value.revision &&
+        previous.indexing === value.indexing ? previous : value);
       setDetailError(undefined);
       setLastRefreshed(Date.now());
+      if (!isHistoryTeam(value)) { setSupplement(undefined); return; }
+      // Present the archive immediately, even when the native source is slow or offline.
+      const base = { traceId: value.traceId, traceRevision: value.revision };
+      let view: TeamTraceView;
+      if ((value.spanCount ?? value.spans.length) > 1000) view = { ...base, state: 'history', reason: 'limit' };
+      else if (value.indexing || value.nextSpanCursor) view = { ...base, state: 'pending' };
+      else {
+        try {
+          const result = await api.teamView(projectId, initialTraceId, controller.signal);
+          view = result.traceId === value.traceId && result.traceRevision === value.revision
+            ? result : { ...base, state: 'pending' };
+        } catch {
+          view = { ...base, state: 'unavailable' };
+        }
+      }
+      if (!controller.signal.aborted) setSupplement(previous => previous?.projectId === projectId &&
+        previous.view.state === 'native' && view.state === 'native' && previous.view.revision === view.revision
+        ? previous : { projectId, view });
     } catch (failure) {
-      if (!controller.signal.aborted) setDetailError(failure);
+      if (!controller.signal.aborted) {
+        setSupplement(undefined);
+        setDetailError(failure);
+        if (failure instanceof ApiRequestError && [401, 403, 404].includes(failure.status)) setDetail(undefined);
+      }
     } finally {
       if (detailRequest.current === controller) detailRequest.current = undefined;
       if (!controller.signal.aborted) setDetailLoading(false);
@@ -141,7 +180,10 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
   }
 
   useEffect(() => {
-    setDetail(undefined);
+    // A complete team snapshot already contains the focused member. Keep the
+    // workspace mounted while updating the URL, including browser history.
+    setDetail(previous => previous?.traceId === initialTraceId && !previous.nextSpanCursor &&
+      isTeamAgent(previous.spans.find(span => span.spanId === previous.rootSpanId)) ? previous : undefined);
     setDetailError(undefined);
     setLastRefreshed(undefined);
     setSpanPageError(undefined);
@@ -153,7 +195,7 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
       spanPageRequest.current?.abort(); spanPageRequest.current = undefined;
       exportRequest.current?.abort();
     };
-  }, [refreshDetail]);
+  }, [refreshDetail, initialTraceId]);
 
   const waitingForIndex = detailError instanceof ApiRequestError && detailError.details.code === 'TRACE_INDEXING';
   const canAutoRefresh = waitingForIndex || detail?.indexing || detail?.status === 'running' || detail?.status === 'timed_out';
@@ -184,12 +226,22 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
     const controller = exportRequest.current = new AbortController();
     setExporting(true); setExportError(undefined);
     try {
-      const content = await api.exportTrace(projectId, traceId, controller.signal);
+      let content = await api.exportTrace(projectId, traceId, controller.signal);
+      if (team && childAgent && agentId) {
+        const { format, version, spans } = JSON.parse(await content.text()) as {
+          format: string; version: number; spans: TraceDetail['spans'];
+        };
+        const rows = teamAgentRows(indexTraceSpans(spans, agentId), agentId);
+        if (!rows.length) throw new Error(translate('traceAgent.exportChanged'));
+        // Preserve raw nesting, including internal events. Only detach the exported root.
+        const branch = rows.map(({ span }) => span.spanId === agentId ? { ...span, parentSpanId: undefined } : span);
+        content = new Blob([JSON.stringify({ format, version, traceId, spans: branch })], { type: 'application/json' });
+      }
       if (controller.signal.aborted) return;
       const url = URL.createObjectURL(content);
       const download = document.createElement('a');
       download.href = url;
-      download.download = `trace-${traceId}.json`;
+      download.download = team && childAgent ? `trace-${traceId}-${agentId}.json` : `trace-${traceId}.json`;
       document.body.append(download);
       download.click();
       download.remove();
@@ -201,22 +253,40 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
     }
   }
 
-  const timelineSpans = useMemo(() => detail?.displayUserSpan ? [...detail.spans, detail.displayUserSpan] : detail?.spans ?? [], [detail]);
-  const index = useMemo(() => indexTraceSpans(timelineSpans, detail?.rootSpanId), [timelineSpans, detail?.rootSpanId]);
+  const historyTeam = isHistoryTeam(detail);
+  const view = historyTeam && supplement?.projectId === projectId && supplement.view.traceId === initialTraceId &&
+    supplement.view.traceRevision === revision ? supplement.view : undefined;
+  const native = view?.state === 'native' ? view : undefined;
+  const timelineSpans = useMemo(() => native?.spans ?? (detail?.displayUserSpan
+    ? [...detail.spans, detail.displayUserSpan] : detail?.spans ?? []), [detail, native]);
+  const anchor = detail?.spans.find(span => span.spanId === detail.rootSpanId);
+  const links = useRelatedTeamAgents(projectId, historyTeam ? undefined : anchor, revision, true);
+  const index = useMemo(() => indexTraceSpans(links.spans.length ? [...timelineSpans, ...links.spans] : timelineSpans,
+    detail?.rootSpanId), [timelineSpans, detail?.rootSpanId, links.spans]);
   const traceRoot = index.byId.get(index.rootId ?? '')?.span;
-  const childAgent = initialSpanId ? traceChildAgent(index, initialSpanId) : undefined;
+  const team = isTeamAgent(traceRoot);
+  const focusOwner = team && initialSpanId ? traceOwningAgent(index, initialSpanId) : initialSpanId;
+  const childAgent = focusOwner ? traceChildAgent(index, focusOwner) : undefined;
+  const agentId = childAgent?.spanId ?? index.rootId;
   const fields = (childAgent ?? traceRoot)?.attributes ?? {};
   const framework = spanText(fields['agent_insight.framework'], fields['agent.framework'], fields.framework, traceRoot?.attributes['agent_insight.framework']);
   const scopedSpans = useMemo(() => childAgent ? [childAgent, ...traceDescendants(index, childAgent.spanId).map(row => row.span)]
     : timelineSpans, [childAgent, index, timelineSpans]);
-  const paneIndex = useMemo(() => childAgent ? indexTraceSpans(scopedSpans, childAgent.spanId) : index, [childAgent, scopedSpans, index]);
-  const usage = useMemo(() => traceUsage(scopedSpans, childAgent ?? traceRoot), [scopedSpans, childAgent, traceRoot]);
-  const totalTokens = childAgent ? usage.total : detail?.summaryTokens ?? usage.total;
+  const archiveComplete = !detail?.nextSpanCursor && !detail?.indexing;
+  const paneIndex = useMemo<ReturnType<typeof teamTraceView>>(() => team && agentId ? teamTraceView(index, agentId, initialSpanId, archiveComplete)
+    : childAgent ? indexTraceSpans(scopedSpans, childAgent.spanId) : index, [team, agentId, initialSpanId, childAgent, scopedSpans, index, archiveComplete]);
+  const branchSpans = useMemo(() => paneIndex.items.map(item => item.span), [paneIndex]);
+  const usage = useMemo(() => traceUsage(branchSpans, childAgent ?? traceRoot), [branchSpans, childAgent, traceRoot]);
+  const totalTokens = team || childAgent ? usage.total : detail?.summaryTokens ?? usage.total;
+  const viewKey = team ? JSON.stringify([projectId, initialTraceId, revision, agentId]) : undefined;
+  const unresolved = team ? paneIndex.items.filter(item => item.kind === 'skill' && item.span.attributes['agent_insight.skill.owner_unresolved']).length : 0;
   const parentAgent = childAgent && ancestorAgent(index, childAgent.spanId);
   const childSpanId = childAgent?.spanId;
   const executionId = childSpanId ? initialTraceId + ':' + childSpanId : initialTraceId;
-  const focusedExecutionId = focusedAgentId && focusedAgentId !== paneIndex.rootId && paneIndex.byId.get(focusedAgentId)?.kind === 'agent'
-    ? initialTraceId + ':' + focusedAgentId : undefined;
+  const focused = focusedAgentId && focusedAgentId !== paneIndex.rootId ? paneIndex.byId.get(focusedAgentId) : undefined;
+  const focusedTraceId = focused?.span.traceId ?? initialTraceId;
+  const focusedExecutionId = focused?.kind !== 'agent' ? undefined : focusedTraceId === initialTraceId
+    ? initialTraceId + ':' + focusedAgentId : focused.span.parentSpanId === index.rootId ? focusedTraceId : focusedAgentId;
   const primaryEvidence = useTraceReliability(projectId, executionId, revision, lastRefreshed);
   const childEvidence = useTraceReliability(projectId, focusedExecutionId, revision, lastRefreshed);
   const reliability = primaryEvidence.results[executionId];
@@ -247,7 +317,7 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
     return () => active.abort();
   }, [projectId]);
   const cost = spanNumber(fields['gen_ai.usage.cost'], fields.cost);
-  const traceLatency = childAgent ? undefined : detail?.latencyMs;
+  const traceLatency = team || childAgent ? undefined : detail?.latencyMs;
   const duration = formatDurationMs(traceLatency === undefined ? Number(paneIndex.duration) / 1_000_000 : traceLatency ?? undefined, localeTag);
   const status = detail?.status;
   const anomaly = reliability?.anomalyStatus === 'detected' ? 'abnormal' : reliability?.anomalyStatus;
@@ -261,6 +331,11 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
   if (workflowTaskId) workflowQuery.set('taskId', workflowTaskId);
   const spanHref = (id?: string) => {
     const query = new URLSearchParams();
+    const source = id && index.byId.get(id)?.span.traceId;
+    if (id && source && source !== initialTraceId) {
+      query.set('spanId', id.slice(source.length + 1));
+      return '/trace/' + encodeURIComponent(source) + '?' + query;
+    }
     if (returnQuery) query.set('returnFilters', returnQuery);
     if (workflowTaskId) query.set('workflowTaskId', workflowTaskId);
     if (id && id !== index.rootId) query.set('spanId', id);
@@ -289,7 +364,7 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
             <Link href={'/trace?' + workflowQuery}><ArrowLeft className="size-3.5" aria-hidden />{translate('tracePage.backToWorkflow')}</Link>
           </Button>}
           {childAgent && <Button variant="ghost" size="sm" className="h-7 px-2 text-foreground-muted" asChild>
-            <Link href={spanHref(parentAgent)}><ArrowLeft className="size-3.5" aria-hidden />{translate('traceDetail.parent')}</Link>
+            <Link href={spanHref(team ? undefined : parentAgent)}><ArrowLeft className="size-3.5" aria-hidden />{translate(team ? 'traceAgent.backToMain' : 'traceDetail.parent')}</Link>
           </Button>}
           <span className="h-5 w-px bg-border" aria-hidden />
           {childAgent && <span className="rounded border border-primary-border bg-primary-subtle px-1.5 text-[10px] font-medium text-primary">SUB-AGENT</span>}
@@ -303,6 +378,10 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
           {(anomaly === 'abnormal' || anomaly === 'detecting') &&
             <StatusBadge status={anomaly === 'detecting' ? 'running' : 'error'} label={translate('tracePage.anomalyBadge.' + anomaly)} />}
           <TraceFrameworkTag framework={framework} />
+          {native && <Link href={'/trace/' + encodeURIComponent(native.sourceTraceId)} prefetch={false}
+            title={translate('traceAgent.nativeHint')} className="rounded border border-primary-border bg-primary-subtle px-1.5 py-0.5 text-xs text-primary hover:underline">
+            {translate('traceAgent.nativeLink')} ↗
+          </Link>}
           {traceId && <TraceListTagCell key={executionId} projectId={projectId} executionId={executionId} mode="button"
             tags={tagBindings?.executionId === executionId ? tagBindings.tags : undefined} availableTags={availableTags}
             onTagsChanged={(id, updated) => { bindingRead.current?.abort(); setTagBindings({ executionId: id, tags: updated }); }}
@@ -334,20 +413,44 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
               <Button size="sm" variant="outline" className={actionButton} asChild>
                 <Link href={'/observe/collaborations?' + new URLSearchParams({ traceId })}>{translate('traceDetail.callGraph')}</Link>
               </Button>
-              {detail && isTraceInferenceAvailable(framework, detail.spans) && <TraceInferenceButton className={actionButton}
-                source={{ scope: 'trace', spans: detail.spans, loadMore: detail.nextSpanCursor ? loadMoreSpans : undefined,
+              {detail && isTraceInferenceAvailable(framework, team ? branchSpans : detail.spans) && <TraceInferenceButton className={actionButton}
+                source={{ scope: 'trace', spans: team ? branchSpans : detail.spans, loadMore: detail.nextSpanCursor ? loadMoreSpans : undefined,
                   loading: spanPageLoading, loadError: spanPageError === undefined ? undefined : errorMessage(spanPageError) }} />}
               <Button size="sm" className={actionButton} asChild>
                 <Link href={'/diagnosis?' + new URLSearchParams({ executionId: executionId })}>
-                  {translate('tracePage.diagnosis')}
+                  {translate(team ? childSpanId ? 'diagnosis.team.member' : 'diagnosis.team.all' : 'tracePage.diagnosis')}
                 </Link>
               </Button>
+              {team && childSpanId && <Button size="sm" variant="outline" className={actionButton} asChild>
+                <Link href={'/diagnosis?' + new URLSearchParams({ executionId: initialTraceId })}>{translate('diagnosis.team.all')}</Link>
+              </Button>}
               <Button size="sm" variant="outline" className={actionButton} disabled={exporting} onClick={() => void exportDetail(traceId)}>
-                <Upload className="size-3.5" aria-hidden />{translate(exporting ? 'observation.trace-workspace.exporting' : 'observation.trace-workspace.export-trace')}
+                <Upload className="size-3.5" aria-hidden />{translate(exporting ? 'observation.trace-workspace.exporting' : team && childAgent ? 'traceAgent.branchExport' : 'observation.trace-workspace.export-trace')}
               </Button>
             </>}
           </div>
         </header>
+        {team && !childAgent && (links.incomplete || index.items.some(item => isTeamAgent(item.span) && !paneIndex.byId.has(item.span.spanId))) &&
+          <p role="status" className="text-xs text-warning">{translate('traceAgent.unlinkedMembers')}</p>}
+        {historyTeam && view?.state !== 'native' && !detailError && <div role="status" className="mb-1 flex items-center gap-2 text-xs text-foreground-muted">
+          <span>{translate(!view ? 'traceAgent.linking' : view.state === 'conflict'
+            ? view.reason === 'multiple' ? 'traceAgent.multipleSources' : 'traceAgent.mismatch'
+            : view.state === 'unavailable' ? 'traceAgent.unavailable' : view.state === 'pending'
+              ? 'traceAgent.pendingSource' : view.reason === 'limit' ? 'traceAgent.viewLimit' : 'traceAgent.historyOnly')}</span>
+          {view && view.reason !== 'limit' &&
+            <button className="text-primary hover:underline disabled:opacity-50" disabled={detailLoading}
+              onClick={() => void refreshDetail()}>{translate('tracePage.refreshNow')}</button>}
+        </div>}
+        {!!paneIndex.taskConflicts?.length &&
+          <details className="mb-1 text-xs text-warning">
+            <summary className="cursor-pointer">{translate('traceAgent.ambiguousTasks')}</summary>
+            {paneIndex.taskConflicts.map(({ id, members }) => <p className="break-words py-1" key={id}>
+              {[id, ...members].join(' · ')}
+            </p>)}
+          </details>}
+        {(!historyTeam || native) && paneIndex.missingReceipt &&
+          <p role="status" className="mb-1 text-xs text-foreground-muted">{translate('traceAgent.unknownTasks')}</p>}
+        {team && detail?.nextSpanCursor && <p role="status" className="text-xs text-foreground-muted">{translate('traceAgent.partialBranch')}</p>}
         {exportError && <p role="alert" className="break-words text-sm text-error">{exportError}</p>}
         {detailError !== undefined && <div role="alert" className="break-words rounded-md border border-error-border bg-error-subtle p-3 text-sm text-error">
           <p>{errorMessage(detailError)}</p>
@@ -363,14 +466,15 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
         </details> : null}
         <h2 className="mb-2 shrink-0 text-sm font-semibold text-foreground">{translate('tracePage.executionTrace')}</h2>
         {detail && detail.spans.length > 0 ? <SmartViewerConfigProvider jsonCollapsed={framework?.trim().toLowerCase() === 'langfuse-langgraph' ? false : 2}>
-          <TraceTimeline index={paneIndex} fullIndex={index} projectId={projectId} initialSpanId={initialSpanId} traceLatencyMs={traceLatency}
-          summaryTokens={childAgent ? undefined : detail.summaryTokens}
-          recoveryScopes={recoveryScopes} recoveryArchiveComplete={!detail.nextSpanCursor && !detail.indexing} onAgentFocus={setFocusedAgentId}
+          <TraceTimeline key={viewKey} viewKey={viewKey} teamLinks={links} views={agentViews} index={paneIndex} fullIndex={index} projectId={projectId} initialSpanId={initialSpanId} traceLatencyMs={traceLatency}
+          summaryTokens={team || childAgent ? undefined : detail.summaryTokens}
+          recoveryScopes={recoveryScopes} recoveryArchiveComplete={archiveComplete} onAgentFocus={setFocusedAgentId}
           spanHref={spanHref} revision={detail.revision} loadSpanPage={detail.nextSpanCursor ? loadMoreSpans : undefined}
           spanPageLoading={spanPageLoading} spanPageError={spanPageError === undefined ? undefined : errorMessage(spanPageError)}
           evidence={<div className="space-y-3">
             {reliabilityError !== undefined && <p role="alert" className="break-words text-xs text-error">{errorMessage(reliabilityError)}</p>}
-            <ExecutionEvidence key={evidenceExecutionId} projectId={projectId} traceId={detail.traceId} executionId={evidenceExecutionId} />
+            {unresolved > 0 && <p className="text-xs text-foreground-muted">{translate('traceAgent.pendingSkills', { count: unresolved })}</p>}
+            <ExecutionEvidence key={evidenceExecutionId} projectId={projectId} traceId={focusedTraceId} executionId={evidenceExecutionId} />
             <div className="flex flex-wrap gap-1.5">
               <Button variant="outline" size="sm" id="trace-rejudge" onClick={() => setAction('evaluation')}>
                 {translate('evaluation.traceRejudgePanel.reEvaluateResult')}

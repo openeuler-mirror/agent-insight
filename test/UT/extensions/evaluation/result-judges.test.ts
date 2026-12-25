@@ -1,3 +1,5 @@
+import { traceToolContexts } from '../../../../extensions/evaluation/evaluators/result-judges/trajectory-context';
+import type { ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createResultJudgeEvaluators } from '../../../../extensions/evaluation/evaluators/result-judges';
@@ -120,4 +122,23 @@ test('system instruction extraction includes response messages and reads multipa
     interaction: { requestMessages: [{ role: 'system', content: [{ text: 'First' }, { text: 'Second' }] }],
       responseMessage: { role: 'system', content: 'Third' } },
   } }]), ['First\nSecond', 'Third']);
+});
+
+test('team faithfulness reads delivered member reports but excludes unrelated, failed and misdirected messages', () => {
+  const subject = 'openjiuwen.execution.subject.id';
+  const native = { 'agent_insight.native.trace_id': 'native' };
+  const root = span('root', 1, null, 'leader', { ...native, kind: 'agent', 'agent_insight.team.coverage': 'native',
+    'openjiuwen.execution.subject.kind': 'team_leader' });
+  const agent = span('member', 2, 'root', 'reviewer', { kind: 'agent', [subject]: 'auditor',
+    'openjiuwen.execution.subject.kind': 'team_member' });
+  const send = { ...native, [subject]: 'auditor', 'tool.status': 'completed', 'gen_ai.tool.name': 'send_message',
+    'agentteam.message.recipient': 'team-leader', 'gen_ai.tool.call.arguments': { to: 'team-leader', content: 'checked S34' },
+    'gen_ai.tool.call.result': { success: true, data: { type: 'message', from: 'auditor', to: 'team-leader' } } };
+  const items = [root, agent, ...[{}, { 'tool.status': 'failed' }, { 'agentteam.message.recipient': 'other' },
+    { 'gen_ai.tool.name': 'view_task' }, { [subject]: 'collector' }, { 'agent_insight.native.trace_id': 'unrelated' }]
+    .map((extra, index) => span('call' + index, 3 + index, 'member', 'send', { ...send, ...extra }))];
+  const results = traceToolContexts(items as ObservationSpan[], 'ok');
+  assert.equal(results.length, 1);
+  assert.equal(results[0].agentNodeId, 'member');
+  assert.match(results[0].content, /checked S34/);
 });

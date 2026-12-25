@@ -6,7 +6,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createNativeOpenCodeEvaluationRuntime } from '../src/capabilities/execution/native-opencode-evaluation';
-import { deviceExecutionFailures, conversationDeviceEvaluationVersion, nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion } from '../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { isEnterpriseEvaluationAgent, teamDeviceEvaluationVersion, deviceExecutionFailures, conversationDeviceEvaluationVersion, nativeDeviceEvaluationVersion, skillDeviceEvaluationVersion } from '../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { createNativeXiaoOEvaluationRuntime, xiaoOTraceExecutable } from '../src/capabilities/execution/native-xiaoo-evaluation';
 import { createNativeJiuwenEvaluationRuntime } from '../src/capabilities/execution/native-jiuwen-evaluation';
 import { ApplicationError } from '../../../packages/core/foundation/common/errors/runtime';
@@ -143,6 +143,9 @@ async function openWorker(config: { url: string; token: string; projectId: strin
       throw new Error('DEVICE_EVALUATION_RUNTIME_UNAVAILABLE');
     },
   }, config, nativeDeviceEvaluationVersion));
+  if (script && platforms.some(p => p.id === 'openjiuwen' && p.evaluationAgents?.some(a => isEnterpriseEvaluationAgent(a.id)))) {
+    handlers.push(createEvaluationCommandHandler(jiuwen, config, teamDeviceEvaluationVersion));
+  }
   const harbor = script ? await createHarborJobRunner({
     prepare, script, openCode: binary, captureKey: process.env.DEVICE_HARBOR_CAPTURE_KEY, cache: resolve(directory, 'harbor-cache'),
   }, config).catch(error => {

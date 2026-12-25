@@ -43,6 +43,8 @@ export function createExecutionEvidence(transport: typeof fetch = fetch) {
   const path = (projectId: string, executionId: string) => `${base(projectId)}/executions/${encodeURIComponent(executionId)}`;
   async function read<T>(url: string, signal?: AbortSignal) {
     const result = await requestJson(transport, url, signal);
+    // Changing the focused Agent may cancel the read after headers have arrived.
+    signal?.throwIfAborted();
     if (!result || typeof result !== 'object' || Array.isArray(result)) {
       throw createUiError("web.errors.executionEvidence.apiResponseError", "WEB_API_RESPONSE_ERROR");
     }

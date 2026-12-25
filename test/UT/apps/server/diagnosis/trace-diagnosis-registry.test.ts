@@ -21,7 +21,7 @@ test('duplicate and out-of-directory analyzer registrations fail during composit
 
 test('production registers Trace and artifact strategies and reserves one implementation per plugin name',()=>{
   const registry=composeDiagnosisPlugins({...options,identify:executionProjection.identify});
-  assert.deepEqual(registry.list().map(plugin=>plugin.ref.key),['diagnosis','artifact-diagnosis']);
+  assert.deepEqual(registry.list().map(plugin=>plugin.ref.key),['diagnosis','artifact-diagnosis','team-evidence']);
   assert.equal(registry.get({key:'trace-integrity',version:'1'}),undefined);
   const descriptor=registry.list()[0];
   const plugin=registry.get(descriptor.ref)!;

@@ -1,5 +1,6 @@
 'use client';
 
+import { availableTeams, teamCheckList, teamAssetHint } from '@/lib/experiment-score';
 import { datasetDetailHref } from '@/lib/dataset-presentation';
 import { requestUuid } from '@/lib/client/request-uuid';
 import Link from 'next/link';
@@ -16,7 +17,7 @@ import { ExperimentEvaluatorPicker, ExperimentEvaluatorSettings, selectedRunOver
 import { useBenchmarkExperiment } from './BenchmarkExperimentForm';
 import { evaluationPublicText } from '@/lib/evaluation-public-text';
 import { ordinaryExecutionLimits, legacyExecutionTimeoutSeconds } from '@/lib/api/evaluation';
-import { experimentAgentChoices, experimentTraceFilters, isOpenCodeRuntime, matchExperimentAgent } from '@/lib/experiment-agent-choices';
+import { experimentAgentChoices, experimentRunModes, experimentTraceFilters, isEnterpriseExperimentTarget, isOpenCodeRuntime, matchExperimentAgent } from '@/lib/experiment-agent-choices';
 import { DatasetExpectedAnswers, TraceExpectedAnswers } from './ExperimentExpectedAnswers';
 import { useInsightRead } from './InsightReadState';
 import { Button } from '@/components/ui/button';
@@ -178,6 +179,12 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
   const initialEvidence = plan?.mode === 'score_only' && !initialComparison ? plan.evidence : [];
   const initialDevice = plan?.mode === 'device_execute_then_score'
     ? { targetKey: plan.executionTarget, selection: plan.deviceSelection } : undefined;
+  const initialTeam = plan?.mode === 'device_execute_then_score' ? plan.collaboration : undefined;
+  const [teamMode, setTeamMode] = useState(!!initialTeam);
+  const [teamKind, setTeamKind] = useState<'swarm_skill' | 'agent_group'>(initialTeam?.assetRef.kind ?? 'swarm_skill');
+  const [teamChoice, setTeamChoice] = useState(initialTeam ? JSON.stringify([
+    initialDevice?.selection.clientId, initialDevice?.selection.agent, initialTeam.assetRef.kind,
+    initialTeam.assetRef.name, initialTeam.assetRef.version, initialTeam.assetRef.roles]) : '');
   const initialCaseIds = plan?.mode === 'execute_then_score' || plan?.mode === 'device_execute_then_score' || plan?.mode === 'benchmark' ? plan.caseIds : undefined;
   const [deviceAgents, setDeviceAgents] = useState<ExperimentAgent[]>();
   const [observedAgents, setObservedAgents] = useState<Awaited<ReturnType<typeof requests.observedAgents>>>();
@@ -346,7 +353,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
       agent: agent.label, harness: t('evaluation.experimentForm.unknownHarness'),
     });
     const harnesses: Record<string, string> = { opencode: 'OpenCode', xiaoo: 'xiaoO', openjiuwen: 'JiuwenSwarm' };
-    const enterprise = agent.harness === 'openjiuwen' && (agent.name.startsWith('jiuwen-ee-') || agent.name === 'jiuwenswarm-enterprise');
+    const enterprise = isEnterpriseExperimentTarget({ agent: agent.name, platform: agent.harness });
     const harness = enterprise ? 'JiuwenSwarm Enterprise' : harnesses[agent.harness] || agent.harness;
     return t('evaluation.experimentForm.agentWithHarness', { agent: agent.label, harness });
   }
@@ -362,6 +369,24 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
   });
   const step4Evaluators = assets ? [...assets.evaluators, ...eligibleEvaluators.filter(candidate =>
     !assets.evaluators.some(item => item.key === candidate.key && item.version === candidate.version))] : [];
+  const runModes = experimentRunModes(agentName, selectedHarness, mode, isBenchmark);
+  const teamActive = teamMode && runModes === 'team';
+  const teamDevice = teamActive && selectedDevice && selectedDevice.agent === agentName && isEnterpriseExperimentTarget(selectedDevice)
+    ? selectedDevice : undefined;
+  const chooseTeam = teamKind === 'swarm_skill' ? 'team.chooseSkill' : 'team.chooseGroup';
+  const teamOptions = (teamDevice?.teamAssets ?? []).filter(a => a.kind === teamKind).map(asset => ({
+    asset, key: JSON.stringify([teamDevice?.clientId, teamDevice?.agent, asset.kind, asset.name, asset.version, asset.roles]),
+  }));
+  const selectedTeam = teamOptions.find(item => item.key === teamChoice)?.asset;
+  const seats = availableTeams(teamDevice?.teamQuota);
+  const capacityShort = seats !== undefined && seats < selectedExecutionCaseIds.size;
+  const teamBlocked = teamActive && (!selectedTeam || capacityShort);
+  const checkTeamMembers = teamActive && selectedRefs.some(ref => ref.key === 'preset-team-checks');
+  const missingChecks = useMemo(() => checkTeamMembers && !!dataset?.cases.some(row =>
+    selectedExecutionCaseIds.has(row.id) && !teamCheckList(row.trajectory)),
+    [checkTeamMembers, dataset, selectedExecutionCaseIds]);
+  const teamSummary = t('team.required') + ' ' + selectedExecutionCaseIds.size + ' · ' + (seats === undefined
+    ? t('team.unknownQuota') : t('team.seats') + ' ' + seats + ' / ' + teamDevice?.teamQuota?.limit);
   const step4Issue = selectedEvaluatorIssue(step4Evaluators, selectedRefs, step4Context);
   const activeSettings = mode === 'watch' ? [] : selectedRunOverrides(selectedRefs, step4Evaluators, evaluatorSettings);
   const defaults = mode !== 'watch' && step4Evaluators.some(card => supportsAttempts(card) && selectedRefs.some(ref => ref.key === card.key && ref.version === card.version)) ? uniform : undefined;
@@ -484,7 +509,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
     setDeviceAgentError('');
   }, [projectId]);
 
-  const pollAgents = step <= 2 && !benchmarkExperiment.checking;
+  const pollAgents = (step <= 2 || teamActive) && !benchmarkExperiment.checking;
   useEffect(() => {
     if (!pollAgents) return;
     const active = new AbortController();
@@ -651,12 +676,20 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
     }
   }
 
+  function resetTeam() {
+    setTeamMode(false);
+    setTeamChoice('');
+    setTeamKind('swarm_skill');
+    if (teamMode) setRefs(previous => previous.filter(ref => ref.key !== 'preset-team-checks'));
+  }
+
   function changeMode(next: ExperimentMode) {
     if (isBenchmark || next === mode) return;
     if (next === 'comparison' || (next === 'watch' && datasetId)) {
       clearTraceSelections();
     }
     setError('');
+    resetTeam();
     setMode(next);
     if (next === 'watch') {
       setDatasetId('');
@@ -701,6 +734,10 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
       setError(t('evaluation.experimentForm.selectTraceOutputsForToCases'));
       return;
     }
+    if (step === 2 && teamBlocked) {
+      setError(t(capacityShort ? 'team.capacityShort' : chooseTeam));
+      return;
+    }
     if (step === 2 && conversationUnavailable) {
       setError(t('evaluation.experimentForm.multiTurnDeviceRequired'));
       return;
@@ -733,6 +770,8 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
     if (pendingImport) return;
     if (pending.current) return;
     if (step < 4) { nextStep(); return; }
+    if (missingChecks) { setError(t('team.missingChecks')); return; }
+    if (teamBlocked) { setError(t(capacityShort ? 'team.capacityShort' : chooseTeam)); return; }
     if (designIssue) { setError(t(designIssue)); return; }
     setError('');
     if (isBenchmark) {
@@ -803,7 +842,9 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
       const selection = { concurrency, agentTimeoutSeconds, ...(caseIds.length !== dataset?.cases.length && { caseIds }) };
       nextPlan = advancedTarget
         ? { mode: 'device_execute_then_score', dataset: asset, evaluators: selectedRefs, executionTarget: advancedTarget.targetKey, ...selection,
-            deviceSelection: advancedTarget.selection, ...(agentVersion && { agentVersion }) }
+            deviceSelection: advancedTarget.selection,
+            ...(teamActive && selectedTeam && { collaboration: { mode: 'team' as const, assetRef: selectedTeam } }),
+            ...(agentVersion && { agentVersion }) }
         : { mode: 'execute_then_score', dataset: asset, evaluators: selectedRefs, executionTarget: target, ...selection };
     } else {
       return;
@@ -843,6 +884,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
       setDatasetMenuOpen(false);
       return;
     }
+    resetTeam();
     benchmarkExperiment.resetDataset();
     setVisited(1);
     setError('');
@@ -961,7 +1003,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
   const displayedEvaluators = isBenchmark
     ? (benchmarkExperiment.supportsAdditional || reliabilityMode) ? benchmarkExperiment.evaluatorOptions : []
     : step4Evaluators;
-  return <form onSubmit={submit} noValidate>
+  return <form className="experiment-form" onSubmit={submit} noValidate>
     <ExperimentStepper currentStep={step} availableThrough={isBenchmark ? Math.min(visited, step) : visited}
       summaries={summaries} benchmark={isBenchmark} disabled={saving || benchmarkExperiment.checking} onNavigate={next => {
         if (next > 1 && designIssue) { setStep(1); setError(t(designIssue)); return; }
@@ -982,6 +1024,7 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
               <span style={wizardLabel}>{t('evaluation.experimentForm.requiredAgent')}</span>
               <select style={wizardField} value={activeAgent?.id ?? (showSavedAgent ? agentName : '')} required onChange={event => {
                 const chosen = agentChoices.find(item => item.id === event.target.value);
+                resetTeam();
                 setAgentName(chosen?.name ?? '');
                 setAgentHarness(chosen?.harness);
                 setVisited(1);
@@ -1104,6 +1147,42 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
               disabled={!dataset || selectingTraces > 0} title={!dataset ? t('evaluation.experimentTraceSource.requiresDataset') : undefined}
               onClick={() => changeMode('execute_then_score')}>{t('evaluation.experimentTraceSource.generate')}</Button>
           </div>
+          {runModes && <div className="inline-flex flex-wrap items-center gap-3 sm:ml-4">
+            <span className="text-xs text-foreground-muted">{t('team.mode')}</span>
+            <select aria-label={t('team.mode')} className="rounded-lg border border-primary-border bg-card px-3 py-2 text-sm text-primary"
+              value={teamActive ? 'team' : 'single'} onChange={event => {
+                if (event.target.value === 'team' && runModes === 'team') setTeamMode(true);
+                else resetTeam();
+                setError('');
+              }}>
+              <option value="single">{t('team.single')}</option>
+              <option value="team" disabled={runModes !== 'team'}>{t('team.cluster')}</option>
+            </select>
+            {runModes === 'single' && <span className="text-xs text-foreground-muted">{t('team.enterpriseHint')}</span>}
+          </div>}
+          {teamActive && <div className="space-y-3 rounded-lg border border-border p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              {(['swarm_skill', 'agent_group'] as const).map(kind => <Button key={kind} size="sm" type="button"
+                variant={teamKind === kind ? 'default' : 'outline'} aria-pressed={teamKind === kind}
+                onClick={() => { if (teamKind !== kind) { setTeamKind(kind); setTeamChoice(''); setError(''); } }}>
+                {t(kind === 'swarm_skill' ? 'team.skill' : 'team.group')}</Button>)}
+              <select className="min-w-0 max-w-full rounded-lg border border-input bg-background p-2 text-sm disabled:cursor-not-allowed disabled:opacity-60"
+                aria-label={t(chooseTeam)} disabled={!teamOptions.length} value={selectedTeam ? teamChoice : ''}
+                onChange={event => { setTeamChoice(event.target.value); setError(''); }}>
+                <option value="">{t(chooseTeam)}</option>
+                {teamOptions.map(({ key, asset }) => <option key={key} value={key}>{asset.name} · {asset.version || t('team.unknown')}</option>)}
+              </select>
+            </div>
+            <p role="status" className="text-xs">{teamSummary}</p>
+            {capacityShort && <p className="text-xs text-error" role="alert">{t('team.capacityShort')}</p>}
+            {selectedTeam?.roles && <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-foreground-muted">{t('team.planned')}</span>
+              {selectedTeam.roles.map(role => <span key={role.id} className="break-all rounded-md border border-border bg-card px-2 py-1">
+                {role.id}{role.skills.length ? ' → ' + role.skills.join(' · ') : ''}
+              </span>)}
+            </div>}
+            <p className="text-xs text-foreground-secondary" role="status">{t(teamAssetHint(agentName, teamDevice, teamOptions.length, Boolean(deviceAgentError), !deviceAgents))}</p>
+          </div>}
           {manualTraceSelection && <label className={'flex items-start gap-2.5 rounded-lg border p-3 text-xs ' +
             (mode === 'watch' ? 'border-primary bg-primary-subtle' : 'border-border bg-card')}>
             <input type="checkbox" className="mt-0.5 shrink-0 accent-primary" checked={mode === 'watch'} disabled={!agentName}
@@ -1122,6 +1201,13 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
         {mode === 'execute_then_score' && (isBenchmark ? benchmarkExperiment.executionFields : <>
           <ExperimentAdvancedTarget agents={deviceAgents} servers={serverTargets} scopedAgent={agentName} scopedHarness={selectedHarness}
             limits={limits} reliability={reliability} server={target} device={advancedTarget} onChange={(server, device) => {
+              if (advancedTarget?.targetKey !== device?.targetKey ||
+                  advancedTarget?.selection.clientId !== device?.selection.clientId ||
+                  advancedTarget?.selection.platform !== device?.selection.platform ||
+                  advancedTarget?.selection.agent !== device?.selection.agent) {
+                setTeamChoice('');
+                setError('');
+              }
               setTarget(server);
               setAdvancedTarget(device);
             }} concurrency={concurrency} onConcurrency={setConcurrency} timeout={timeout} onTimeout={setTimeoutInput} />
@@ -1195,6 +1281,9 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
           [t('evaluation.experimentList.agent'), evaluationPublicText(agentLabel || '—')],
           [t('evaluation.experimentForm.datasetVersion'), dataset ? dataset.name + ' · v' + dataset.revision : '—'],
           [t('evaluation.experimentWizard.traceSource'), sourceSummary],
+          ...(runModes ? [[t('team.mode'), t(teamActive ? 'team.cluster' : 'team.single')] as [string, string]] : []),
+          ...(teamActive && selectedTeam ? [[t(teamKind === 'swarm_skill' ? 'team.skill' : 'team.group'),
+            selectedTeam.name + ' · ' + (selectedTeam.version || t('team.unknown'))] as [string, string]] : []),
           [t('evaluation.experimentWizard.expectedAnswers'), isBenchmark ? t('evaluation.benchmarkExperimentForm.hiddenReference')
             : mode === 'comparison' && !dataset ? t('evaluation.experimentAutomatic.noReference')
               : step4Context.referenceCount + ' / ' + step4Context.caseCount],
@@ -1225,6 +1314,8 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
         ]} />}
       {step === 4 && !isBenchmark && mode !== 'watch' && <ExperimentEvaluatorSettings selected={selectedRefs}
         evaluators={step4Evaluators} value={evaluatorSettings} onChange={setEvaluatorSettings} uniform={uniform} onUniform={setUniform} />}
+      {step === 4 && teamBlocked && <p role="alert" className="text-xs text-error">{t(capacityShort ? 'team.capacityShort' : chooseTeam)}</p>}
+      {step === 4 && missingChecks && <p role="alert" className="text-xs text-error">{t('team.missingChecks')}</p>}
       {step === 4 && !isBenchmark && invalidSettings && <p role="alert" className="text-xs text-error">
         {t('evaluation.evaluatorRunSettings.invalid')}
       </p>}
@@ -1247,14 +1338,14 @@ export function ExperimentForm({ projectId, initialDataset, source }: {
         }} disabled={selectingTraces > 0 ||
           (step === 1 && Boolean(pendingImport || designIssue || (mode === 'comparison' && automatic?.error))) ||
           (step === 2 && mode === 'execute_then_score' && (isBenchmark
-            ? benchmarkExperiment.checking || !benchmarkExperiment.validExecution : selectedExecutionCaseIds.size === 0))}>
+            ? benchmarkExperiment.checking || !benchmarkExperiment.validExecution : teamBlocked || selectedExecutionCaseIds.size === 0))}>
           {step === 2 && benchmarkExperiment.checking ? t('evaluation.benchmarkExperimentForm.checkingEnvironment')
             : t('evaluation.experimentWizard.advance', {
               step: t('evaluation.experimentWizard.' + (step === 1 && isBenchmark ? 'configureAnswer' : experimentSteps[step])),
             }) + ' →'}
         </Button> : <Button key="submit" type="submit" size="sm"
           className="h-[30px] rounded-lg px-3.5 text-xs font-semibold shadow-none" disabled={saving || selectingTraces > 0 ||
-          (isBenchmark ? !benchmarkExperiment.validExecution : (mode === 'execute_then_score' && !dataset) || Boolean(step4Issue) || invalidSettings || !selectedRefs.length)}>
+          (isBenchmark ? !benchmarkExperiment.validExecution : (mode === 'execute_then_score' && !dataset) || teamBlocked || missingChecks || Boolean(step4Issue) || invalidSettings || !selectedRefs.length)}>
           {saving ? t('evaluation.experimentForm.creating') : t('evaluation.experimentWizard.startExperiment')}
         </Button>}
       </div>

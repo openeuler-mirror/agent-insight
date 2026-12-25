@@ -19,3 +19,18 @@ export function readCaseDiagnosisContext(run: Pick<DiagnosisRun, 'contexts'>): C
       value.results.some(result => !result || Array.isArray(result) || typeof result !== 'object' || typeof result.id !== 'string' || typeof result.evaluator !== 'string' || !(result.score === null || typeof result.score === 'number'))) return undefined;
   return value as unknown as CaseDiagnosisSnapshot;
 }
+
+/** Source links for team rows in the existing diagnosis report payload. */
+export interface TeamSkillObservation {
+  name: string;
+  agent: string;
+  leader: boolean;
+  traceId: string;
+  spanId: string;
+  baseline?: import('./diagnosis-service').DiagnosisSkillBaseline;
+  checks: { label: string; spanId: string; status: 'passed' | 'failed' | 'unknown'; detail: string; finding?: number }[];
+}
+
+export type ResolveTeamSkill = (context: import('../../foundation/common/context/call-context').WorkspaceContext,
+  name: string, loadedAt: number, files: ReadonlyMap<string, string>) =>
+  Promise<import('./diagnosis-service').DiagnosisSkillBaseline | undefined>;

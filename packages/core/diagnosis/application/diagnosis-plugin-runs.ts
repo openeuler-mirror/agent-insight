@@ -48,7 +48,7 @@ export function createDiagnosisPluginRuns(options: {
     const kinds = new Set(input.evidence.map(e => e.kind ?? (e.traceId ? 'trace' : 'artifact')));
     const supports = (descriptor: DiagnosisPluginDescriptor) => descriptor.requiredEvidence.every(kind => kinds.has(kind));
     if (input.analyzer || supports(preferred.descriptor)) return preferred;
-    const matches = registry.list().filter(supports);
+    const matches = registry.list().filter(entry => entry.ref.key !== 'team-evidence' && supports(entry));
     if (matches.length > 1) throw diagnosisError('DIAGNOSIS_ANALYZER_AMBIGUOUS', 'conflict', 'More than one diagnosis method supports these evidence kinds. Configure an explicit default.');
     return matches.length === 1 ? requirePlugin(matches[0].ref) : preferred;
   }
@@ -194,6 +194,9 @@ export function createDiagnosisPluginRuns(options: {
     if (previous) return { id: previous.id };
     if (request.analyzer) validateOptions(request.options ?? {}, requirePlugin(request.analyzer).descriptor.optionsSchema);
     const input = await options.evidence.prepare(context, request, 'diagnosis:' + hash([operationKey, digest]));
+    if (input.analyzer?.key === 'team-evidence' && !origin) {
+      throw pluginError('Select the scoring evidence from an experiment case.');
+    }
     const binding = await prepare(context, input);
     const submission = clone({ ...input, analyzer: binding.descriptor.ref });
     const subjectId = origin ? hash(origin.source) : undefined;

@@ -3,7 +3,7 @@ import type {
   ExperimentRetryBase, ExperimentRetryOutcome, ExperimentRetryService, ExperimentRetryTarget,
 } from '../interfaces/experiment-retry-service';
 import { experimentError, isOrdinaryExperimentId, parseExperimentRetryKey } from '../validation/experiment-input';
-import { managedExperimentResultId } from './experiment-management';
+import { managedExperimentResultId, pinnedTeamSnapshot } from './experiment-management';
 import type { OrdinaryCaseExecution } from '../interfaces/experiment-service';
 import { isEvaluatorExecutionFailure, trackOrdinaryCase } from './experiment-case-progress';
 import { canScoreWithoutTraceOutput, evaluateExperimentCase, getExperimentEvaluators } from './experiments';
@@ -127,10 +127,17 @@ export function createExperimentRetries({ records, evaluators, customEvaluators,
               return scoreWatchCase({ ...worker, principalId: retry.ownerId }, retry.refs, pinned,
                 (evaluator, state, result) => update({ evaluator, state, result }), retry.progress?.partialResults);
             }
+            // A single-result retry must use exactly the artifact that produced the other scores.
+            const snapshot = retry.previousResults && pinnedTeamSnapshot(retry.previousResults);
+            const reader: typeof readTrajectory = snapshot && readTrajectory ? async (ctx, id, _artifact, key, team) => {
+              if (id !== snapshot.traceId) throw experimentError('EXPERIMENT_EVIDENCE_MISMATCH', 'conflict', '评分快照与执行记录不匹配。');
+              const frozen = await readTrajectory(ctx, id, snapshot.artifact, key, team);
+              return frozen && { ...frozen, snapshot };
+            } : readTrajectory;
             return evaluateExperimentCase(worker, retry.id, item, getExperimentEvaluators(evaluators, retry.refs, Boolean(readTrajectory),
               retry.plan.customEvaluatorSnapshots, customEvaluators),
               runtime || undefined, retry.plan.mode === 'device_execute_then_score' ? retry.plan.deviceSelection : undefined,
-              readTrajectory, retry.ownerId, retry.plan, retry.plan.mode === 'score_only' ? undefined : retry.plan, update, retry.progress);
+              reader, retry.ownerId, retry.plan, retry.plan.mode === 'score_only' ? undefined : retry.plan, update, retry.progress);
           }, retry.progress);
         if (results.length !== retry.refs.length || results.some((row, index) => row.caseId !== retry.caseId ||
           row.evaluator.key !== retry.refs[index].key || row.evaluator.version !== retry.refs[index].version)) {

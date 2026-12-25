@@ -69,6 +69,7 @@ function ExperimentRow({ projectId, item, agentCatalog, onChanged }: {
   const evaluatorCount = plan.mode === 'benchmark' ? 1 + (plan.additionalEvaluators?.length ?? 0) : plan.evaluators.length;
   const active = ['running', 'queued'].includes(item.state);
   const overall = listSummary?.overallScore;
+  const team = plan.mode === 'device_execute_then_score' && plan.collaboration?.assetRef;
 
   return <tr className="cursor-pointer transition-colors hover:bg-background-secondary" onClick={() => router.push(path)}>
     <td style={{ ...cell, fontWeight: 500 }}>
@@ -78,9 +79,12 @@ function ExperimentRow({ projectId, item, agentCatalog, onChanged }: {
           onRenamed={() => onChanged()} />
       </span>
     </td>
-    <td style={{ ...cell, color: 'var(--foreground-secondary)' }}>{agent ?? '—'}</td>
+    <td style={{ ...cell, color: 'var(--foreground-secondary)' }}>{agent ?? '—'}
+      {team && <div className="mt-1 break-all text-xs text-foreground-muted">
+        {t(team.kind === 'swarm_skill' ? 'team.skill' : 'team.group')} · {team.name} · {team.version || t('team.unknown')}
+      </div>}</td>
     <td style={cell}><span className="whitespace-nowrap rounded-full bg-primary-subtle px-2 py-0.5 text-[11px] font-medium text-primary">
-      {plan.mode === 'benchmark' ? 'Benchmark' : t('evaluation.experimentList.single')}
+      {plan.mode === 'benchmark' ? 'Benchmark' : team ? t('team.cluster') : t('evaluation.experimentList.single')}
     </span></td>
     <td style={numberCell}>{caseCount ?? '—'}</td>
     <td style={numberCell}>{evaluatorCount}</td>

@@ -157,6 +157,11 @@ function modelRequestObject(input: unknown): Record<string, unknown> {
   return input as Record<string, unknown>;
 }
 
+// The operation comes from the server, never from the provider payload.
+export function modelForwardByteLimit(operation?: string): number {
+  return operation === 'diagnosis' ? 1024 * 1024 : 256 * 1024;
+}
+
 export function parseModelForwardRequest(input: unknown): ModelForwardRequest {
   const payload = modelRequestObject(input);
   const { messages, model, stream, max_tokens, temperature, top_p, tools, stream_options } = payload;

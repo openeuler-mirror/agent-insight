@@ -445,6 +445,9 @@
             "minimum": 0,
             "nullable": true
           },
+          "requiresTeamRetest": {
+            "type": "boolean"
+          },
           "hasRetestableSource": {
             "type": "boolean"
           },

@@ -2,7 +2,7 @@ import { deepEqual, equal } from 'node:assert/strict';
 import { test } from 'node:test';
 import { createTranslator } from '../../../../../apps/web/src/i18n/messages';
 import { presetEvidenceMarkdown } from '../../../../../apps/web/src/lib/preset-scoring-evidence';
-import { scoringPointEvidence, scoringPoints, scoringSummary, supplementaryScoringEvidence } from '../../../../../apps/web/src/lib/evaluation-scoring-evidence';
+import { teamPointLink, scoringPointEvidence, scoringPoints, scoringSummary, supplementaryScoringEvidence } from '../../../../../apps/web/src/lib/evaluation-scoring-evidence';
 
 test('scoring details retain explicit deductions without calculating missing ones', () => {
   const points = scoringPoints({ points: [
@@ -128,4 +128,29 @@ test('specialized evidence keeps dimensions, issue locations and suggestions in 
   deepEqual(supplementaryScoringEvidence(reviewed, 'Short conclusion', 'preset-hallucination-text', t),
     { markdown: [reviewed.md], data: undefined, retryAttempts: undefined });
   equal(scoringSummary({ summary: 'A\n\nB', md: 'C' }), 'A B');
+});
+
+test('team points open the exact event on the result trace and distinguish unknown from skipped', () => {
+  const traceId = 'a'.repeat(32);
+  const spanId = 'b'.repeat(16);
+  const [call, pending, skipped] = scoringPoints({ points: [
+    { label: 'collector', evidence: { json: { traceId, spanId } }, score: 100 },
+    { label: 'auditor', status: 'unknown' }, { label: 'reviewer', status: 'not_applicable' },
+  ] });
+  equal(teamPointLink(call, traceId), '/trace/' + traceId + '?spanId=' + spanId);
+  equal(teamPointLink(call, 'c'.repeat(32)), undefined);
+  equal(teamPointLink(pending, traceId), undefined);
+  const linked = { traceId: 'd'.repeat(32), spanId, rootTraceId: traceId,
+    teamRevision: 'a'.repeat(64), traceRevision: 'b'.repeat(64) };
+  const child = { ...call, evidence: { json: linked } };
+  equal(teamPointLink(child, traceId), '/trace/' + linked.traceId + '?spanId=' + spanId);
+  equal(teamPointLink(child, 'c'.repeat(32)), undefined);
+  equal(teamPointLink({ ...call, evidence: { json: { ...linked, teamRevision: '' } } }, traceId), undefined);
+  equal(pending.teamState, 'unknown');
+  equal(skipped.teamState, 'not_applicable');
+  for (const language of ['zh', 'en'] as const) {
+    const message = createTranslator(language)('team.snapshotConfirm', { revision: 'abc123' });
+    equal(message.includes('abc123'), true);
+    equal(message.includes('{'), false);
+  }
 });

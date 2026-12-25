@@ -11,7 +11,8 @@ export function experimentBaselineKey(plan: ExperimentPlan, frozenCaseIds: reado
     ...(!plan.dataset ? [item.traceId, item.revision, item.spanId] : []),
     item.contextSource && [assetKey(item.contextSource.dataset), item.contextSource.caseId],
   ])).sort() : [...frozenCaseIds].sort();
-  const variant = plan.mode === 'score_only' ? plan.comparison ?? plan.watch : undefined;
+  const variant = plan.mode === 'score_only' ? plan.comparison ?? plan.watch :
+    plan.mode === 'device_execute_then_score' && plan.collaboration ? plan.collaboration.assetRef : undefined;
   return createHash('sha256').update(JSON.stringify([
     plan.mode, plan.dataset && assetKey(plan.dataset), evaluators, cases, ...(variant ? [variant] : []),
   ])).digest('hex');

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   evaluatorSelectionContext, evaluatorSelectionIssue, refreshExperimentEvaluators, selectedEvaluatorIssue,
@@ -14,6 +15,19 @@ const toolSelection = evaluator('preset-agent-tool-selection', ['trajectory']);
 const reliability = evaluator('preset-ras-reliability-detection-recovery', ['trajectory']);
 const trace = (caseId: string, fields: Partial<ExperimentEvidence> = {}): ExperimentEvidence =>
   ({ caseId, traceId: 'trace', revision: 'revision', spanId: 'span', ...fields });
+
+test('cluster experiments keep quota at source selection and share the answer and evaluator steps', () => {
+  const form = readFileSync('apps/web/src/components/evaluation/ExperimentForm.tsx', 'utf8');
+  const source = form.slice(form.indexOf('{step === 2 && <section'), form.indexOf('{step === 3 &&'));
+  assert.match(source, /\{teamSummary\}/);
+  assert.equal(form.match(/\{teamSummary\}/g)?.length, 1);
+  const answers = form.slice(form.indexOf('{step === 3 &&'), form.indexOf('{step === 4 && <ExperimentEvaluatorPicker'));
+  assert.match(answers, /<DatasetExpectedAnswers/);
+  assert.doesNotMatch(answers, /team\.(checks|rubricHint|missingChecks)\b/);
+  assert.match(form, /step === 4 && missingChecks/);
+  assert.doesNotMatch(form, /team\.primary\b/);
+  assert.match(form, /step === 4 && <ExperimentEvaluatorPicker/);
+});
 
 test('covers only selected cases, honors manual clearing and accepts an explicit empty tool catalog', () => {
   const input = {

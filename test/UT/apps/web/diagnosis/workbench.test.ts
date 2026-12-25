@@ -51,3 +51,94 @@ test('a cancelled generic task keeps completed stages and marks its interrupted 
  const snapshot=buildDiagnosisWorkbench(run,{}, {},'/runs/example',text);
  assert.deepEqual(snapshot.stages.map(stage=>stage.state),['completed','cancelled']);assert.equal(snapshot.panels[1].kind,'message');
 });
+
+test('team submission groups only authorized evidence by executed package and rejects version drift', async () => {
+  const { groupTeamSkills, baselineKey, matchesTeamVersion, teamPlanRow, teamPlanHref, updateTeamDraft, isTeamDiagnosis } = await import('../../../../../apps/web/src/lib/diagnosis/team-optimization');
+  const one = { name: 'a', version: 1, digest: 'abc' };
+  const two = { ...one, version: 2, digest: 'def' };
+  const issue = { explanation: 'label', code: 'test', skill: one, evidence: [{ traceId: 'trace',
+    artifact: { id: 'abc', revision: '1', digest: 'abc' } }] };
+  const run: DiagnosisRun = { id: 'run', state: 'completed',
+    capabilities: { skillOptimization: { available: true, eligibleFindings: [0, 1, 3] } },
+    findings: [issue, issue, { ...issue, skill: two }, { ...issue, evidence: [] }] };
+  const groups = groupTeamSkills(run, [[baselineKey(one), one], [baselineKey(two), two]]);
+  assert.deepEqual(groups.map(g => g.items.map(i => i.index)), [[0, 1], []]);
+  assert.equal(groupTeamSkills({ ...run, state: 'running' }, [[baselineKey(one), one]])[0].items.length, 0);
+  const loaded = { name: 'a', version: 1, content: 'body', skill: { id: 'a', revision: '1', digest: 'abc' },
+    files: ['SKILL.md'], fileContents: { 'SKILL.md': 'content' } };
+  assert.equal(matchesTeamVersion(one, loaded), true);
+  assert.equal(matchesTeamVersion(two, loaded), false);
+  assert.equal(matchesTeamVersion(one, { ...loaded, fileContents: {} }), false);
+  assert.equal(matchesTeamVersion({ ...one, digest: 'def' }, loaded), false);
+  assert.equal(isTeamDiagnosis(run), false);
+  const report = generic(1);
+  report.capabilities = { ...run.capabilities!, skillVerification: { executionId: 'trace' } };
+  assert.equal(isTeamDiagnosis(report), false, 'a single Agent can still run independent verification');
+  report.protocol!.stages[0].details = { executionScope: 'team' };
+  assert.equal(isTeamDiagnosis(report), true, 'team run with no recorded Skill');
+  delete report.protocol!.stages[0].details;
+  report.protocol!.result!.report.payload = { teamSkills: [
+    { name: 'audit', agent: 'auditor', leader: false, traceId: 'trace', spanId: 'span', checks: [] },
+  ] };
+  assert.equal(isTeamDiagnosis(report), true, 'expert group without a leader Skill');
+  report.protocol!.result!.report.payload = { teamSkills: [] };
+  assert.equal(isTeamDiagnosis(report), true, 'empty team report');
+  delete report.protocol!.result;
+  report.protocol!.binding.descriptor.ref = { key: 'team-evidence', version: '1' };
+  assert.equal(isTeamDiagnosis({ ...report, state: 'running' }), true);
+  const archived: DiagnosisRun = { ...run, contexts: [{ schema: { type: 'experiment-case', version: '1' }, value: {
+    experimentId: 'e', caseId: 'c', inputHash: 'hash', input: '', actualOutput: '', referenceOutput: null,
+    interactionCount: 0, results: [{ id: 'r', evaluator: 'preset-team-checks', score: 0 }],
+  } }] };
+  assert.equal(isTeamDiagnosis(archived), true, 'legacy case with team scoring only');
+  const [a, b] = groups;
+  let drafts = updateTeamDraft(new Map(), [a.id], { findings: [1], constraints: ' leader ' });
+  assert.equal(teamPlanRow(a, drafts.get(a.id), loaded).checked, false);
+  drafts = updateTeamDraft(drafts, [a.id], { checked: true });
+  const target = teamPlanRow(a, drafts.get(a.id), loaded);
+  assert.equal(target.checked, true);
+  assert.deepEqual(target.selection, { findings: [1], constraints: 'leader' });
+  assert.equal(teamPlanRow(a, drafts.get(a.id), 'unavailable').checked, false);
+  assert.equal(teamPlanRow(b, drafts.get(a.id), loaded).checked, false);
+  assert.equal(teamPlanRow(a, { ...drafts.get(a.id)!, findings: [0, 2] }, loaded).checked, false);
+  assert.equal(teamPlanRow(a, { ...drafts.get(a.id)!, constraints: 'x'.repeat(8001) }, loaded).ready, false);
+
+  const other = { name: 'audit', version: 1, digest: 'def' };
+  const otherSnapshot = { ...loaded, name: other.name, skill: { ...loaded.skill, digest: other.digest } };
+  const [, auditor] = groupTeamSkills({ ...run, findings: [issue, issue, { ...issue, skill: other }],
+    capabilities: { skillOptimization: { available: true, eligibleFindings: [0, 1, 2] } } },
+    [[a.id, one], [baselineKey(other), other]]);
+  drafts = updateTeamDraft(drafts, [auditor.id], { findings: [2], constraints: 'audit' });
+  drafts = updateTeamDraft(drafts, [a.id, auditor.id], { checked: true });
+  const second = teamPlanRow(auditor, drafts.get(auditor.id), otherSnapshot);
+  assert.equal(second.checked, true);
+  assert.deepEqual(second.selection, { findings: [2], constraints: 'audit' });
+  drafts = updateTeamDraft(drafts, [a.id], { checked: false });
+  assert.deepEqual(teamPlanRow(a, drafts.get(a.id), loaded).selection, target.selection);
+  drafts = updateTeamDraft(drafts, [auditor.id], { findings: [] });
+  drafts = updateTeamDraft(drafts, [auditor.id], { findings: [2] });
+  assert.equal(teamPlanRow(auditor, drafts.get(auditor.id), otherSnapshot).checked, false);
+  assert.equal(teamPlanRow(auditor, drafts.get(auditor.id), otherSnapshot).key, second.key);
+
+  const many = { ...a, items: Array.from({ length: 31 }, (_, index) => ({ ...a.items[0], index })) };
+  const indexes = many.items.map(f => f.index);
+  const bulk = { findings: indexes.slice(1).reverse(), checked: true, constraints: '' };
+  assert.deepEqual(teamPlanRow(many, bulk, loaded).selection.findings, indexes.slice(1));
+  assert.equal(teamPlanRow(many, bulk, loaded).checked, true);
+  assert.equal(teamPlanRow(many, { ...bulk, findings: indexes }, loaded).checked, false);
+  assert.notEqual(teamPlanRow(a, { ...drafts.get(a.id)!, constraints: 'changed' }, loaded).key, target.key);
+  const batch = ['first+session', 'second&session'];
+  assert.equal(teamPlanHref(batch[0], [batch[0]]), '/skill-workbench?sessionId=first%2Bsession');
+  const link = new URL(teamPlanHref(batch[1], batch), 'https://example.test');
+  assert.equal(link.searchParams.get('sessionId'), batch[1]);
+  assert.deepEqual(link.searchParams.getAll('plan'), batch, 'reviewing one plan preserves the batch');
+  for (const locale of ['zh', 'en'] as const) {
+    const translate = createTranslator(locale);
+    assert.match(translate('team.selectedSkills', { count: 1, total: 2 }), /1.*2/);
+    assert.match(translate('team.collapsed', { count: 1, total: 3 }), /3.*1/);
+    assert.equal(translate('team.plan'), locale === 'zh' ? '集群优化计划' : 'Cluster optimization plan');
+    assert.equal(translate('diagnosis.runParity.optimizationHistoryCount', { count: 1 }),
+      translate('diagnosis.runParity.optimizationHistory') + ' (1)');
+    assert.equal(translate('diagnosis.skillsVerification.generate'), locale === 'zh' ? '生成 Skills 分析' : 'Generate Skills analysis');
+  }
+});

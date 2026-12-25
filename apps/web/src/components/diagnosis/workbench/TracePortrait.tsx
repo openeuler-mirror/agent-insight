@@ -200,7 +200,11 @@ export function TracePortrait({ url, events, focusStep, trajectoryReady, profile
         if (!response.ok) throw new Error(ui("diagnosis.workbench.e61f12bdfe"));
         return response.json() as Promise<RunTreeSnapshot>;
       })
-      .then(snapshot => { if (!controller.signal.aborted) setTreeSnapshot(snapshot); })
+      .then(snapshot => { if (!controller.signal.aborted) {
+        setTreeSnapshot(snapshot);
+        if (snapshot.team) setCollapsedNodes(new Set(buildRunTraceNodes(snapshot, locale)
+          .filter(node => node.kind === 'agent' && node.depth === 1).map(node => node.id)));
+      } })
       .catch(error => { if (!controller.signal.aborted) setTreeError(error.message); });
     return () => controller.abort();
   }, [url, trajectoryReady]);
@@ -365,6 +369,14 @@ export function TracePortrait({ url, events, focusStep, trajectoryReady, profile
           {ui.label([...new Set([unmatchedEvent.input, unmatchedEvent.belief, unmatchedEvent.output, unmatchedEvent.error].filter(Boolean))].join('\n') || ui("diagnosis.workbench.d83ef7f74a"))}
         </pre>
       </section>}
+      {treeSnapshot?.team && <div className="flex flex-wrap items-center gap-3 text-xs text-foreground-secondary">
+        <span>{ui('diagnosis.team.counts', { agents: treeSnapshot.team.agents, models: treeSnapshot.team.models })}</span>
+        {treeSnapshot.team.coverage === 'native' && treeSnapshot.team.nativeTraceId &&
+          <a className="text-primary" href={'/trace/' + encodeURIComponent(treeSnapshot.team.nativeTraceId)}>{ui('diagnosis.team.native')}</a>}
+        {['history', 'conflict'].includes(treeSnapshot.team.coverage ?? '') &&
+          <span role="status" className="text-warning">{ui(treeSnapshot.team.coverage === 'history'
+            ? 'diagnosis.team.history' : 'diagnosis.team.conflict')}</span>}
+      </div>}
       {treeError ? <p role="alert" className="text-xs text-warning">{ui.label(treeError)}</p> :
         <DiagnosisTraceTree roots={roots} locale={locale} loading={!treeSnapshot} scrollable={false} frames={treeFrames}
           collapsedNodes={collapsedNodes}

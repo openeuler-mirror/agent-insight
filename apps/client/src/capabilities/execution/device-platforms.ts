@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { isOpenCodeAgentId } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { access, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -5,7 +6,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { WebSocket } from 'ws';
 import type { DevicePlatformReport } from '../../../../../packages/core/foundation/device-management/device-lifecycle-service';
 import { findExecutable, findPython, probeCommand } from './environment-probe';
-import { personalJiuwenEndpoint } from './native-jiuwen-evaluation';
+import { personalJiuwenEndpoint, teamCatalog } from './native-jiuwen-evaluation';
 
 function maskedOpenCodeConfiguration(value: unknown, key = '', headers = false): boolean {
   if (typeof value === 'string') return value === '***' && (headers || !['prompt', 'description', 'name', 'system'].includes(key));
@@ -434,7 +435,7 @@ async function enterpriseJiuwenAgents(script?: string) {
   if (!output) return [];
   try {
     const entries = JSON.parse(output) as { id: string; label?: string; models: unknown[]; traceAgentName?: string }[];
-    return entries.filter(row => /^jiuwen-ee-[0-9a-f]{32}$/.test(row.id))
+    const authorized = entries.filter(row => /^jiuwen-ee-[0-9a-f]{32}$/.test(row.id))
       .slice(0, 32).map(row => ({
         id: row.id,
         label: row.label?.replace(/ · JiuwenSwarm Enterprise$/, '').replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 256) || row.id,
@@ -442,6 +443,27 @@ async function enterpriseJiuwenAgents(script?: string) {
         ...(row.traceAgentName && row.traceAgentName.length <= 128 && !/[\x00-\x1f\x7f]/.test(row.traceAgentName) &&
           { traceAgentName: row.traceAgentName }),
       }));
+    const load = createRequire(resolve(script));
+    let enterpriseWs;
+    try { ({ enterpriseWs } = load(resolve(dirname(script), 'enterprise-control.cjs'))); }
+    catch { return authorized; }
+    const deadline = AbortSignal.timeout(6000);
+    let available = 24000;
+    const result: NonNullable<DevicePlatformReport[number]['evaluationAgents']> = [];
+    for (const row of authorized) {
+      try {
+        deadline.throwIfAborted();
+        const { assets, teamQuota } = await teamCatalog(await enterpriseWs.resolve(row.id), deadline);
+        const bytes = Buffer.byteLength(JSON.stringify({ teamAssets: assets, teamQuota }));
+        if (assets.length && bytes <= available) {
+          available -= bytes;
+          result.push({ ...row, teamAssets: assets, ...(teamQuota && { teamQuota }) });
+          continue;
+        }
+      } catch { /* Missing team support must not prevent single-agent evaluation. */ }
+      result.push(row);
+    }
+    return result;
   } catch { return []; }
 }
 

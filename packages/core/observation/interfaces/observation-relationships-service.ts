@@ -1,4 +1,16 @@
+import type { ObservationSpan } from './trace-service';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
+
+export interface TeamTraceProjection {
+  readonly revision: string;
+  readonly traceRevision: string;
+  readonly incomplete: boolean;
+  readonly members: readonly {
+    readonly traceId: string;
+    readonly revision: string;
+    readonly spans: readonly ObservationSpan[];
+  }[];
+}
 
 export interface GoalPlusCompleteness {
   status: 'collecting' | 'complete' | 'partial' | 'unsupported';
@@ -132,6 +144,47 @@ export interface CollaborationPage {
   total: number;
   nextOffset: number | null;
   resolutionComplete: boolean;
+}
+
+export interface TeamExecutionRef {
+  traceId: string;
+  revision: string;
+  spanId: string;
+  subject: string;
+  kind: 'team_member' | 'team_leader' | 'subagent';
+  taskId?: string;
+  startedAt: string;
+  events: number;
+  skills: string[];
+  failed: boolean;
+}
+export interface TeamHandoffRef {
+  traceId: string;
+  revision: string;
+  spanId: string;
+  executionSpanId: string;
+  subject: string;
+  taskId?: string;
+  messageId: string;
+  direction: 'send' | 'receive' | 'unknown';
+  peer?: { traceId: string; spanId: string; subject: string; revision: string };
+}
+export interface TeamRunEvidence {
+  traceId: string;
+  traceRevision: string;
+  revision: string;
+  executions: TeamExecutionRef[];
+  handoffs: TeamHandoffRef[];
+  executionsTotal: number;
+  handoffsTotal: number;
+  incomplete: boolean;
+  conflicts: number;
+  nextCursor?: number;
+}
+export interface TeamEvidenceService {
+  read(context: WorkspaceContext, traceId: string, query: {
+    view?: 'executions' | 'handoffs'; subject?: string; cursor?: number; limit?: number; revision?: string;
+  }): Promise<TeamRunEvidence>;
 }
 
 export interface NativeTraceCollaborationService {

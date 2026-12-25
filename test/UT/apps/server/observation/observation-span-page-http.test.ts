@@ -8,6 +8,9 @@ test('the paged detail route forwards the bounded page without loading the full 
   const traceId = 'a'.repeat(32);
   const spanId = 'b'.repeat(16);
   const app = {
+    async getTeamTraceView(context: { projectId: string }, id: string) {
+      return { projectId: context.projectId, traceId: id, state: 'history' };
+    },
     async getTraceDetail() { return { fullTrace: true }; },
     async getTraceSpanPage(_context: unknown, id: string, page: unknown) {
       return { id, page };
@@ -23,4 +26,7 @@ test('the paged detail route forwards the bounded page without loading the full 
   const url = 'http://127.0.0.1:' + port + '/v1/projects/default/observation/traces/' + traceId;
   const result = await fetch(url + '?spanLimit=100&spanId=' + spanId);
   assert.deepEqual(await result.json(), { id: traceId, page: { limit: 100, focus: spanId } });
+  const view = await fetch(url + '/team-view');
+  assert.equal(view.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await view.json(), { projectId: 'default', traceId, state: 'history' });
 });

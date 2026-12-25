@@ -2,7 +2,7 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import type { DeviceLifecycleService } from '../../foundation/device-management/device-lifecycle-service';
 import type { ExperimentDeviceTarget, ExperimentService } from '../interfaces/experiment-service';
 import { experimentAgentKey } from '../interfaces/experiment-agent-identity';
-import { conversationDeviceEvaluationVersion, deviceEvaluationKind, isEnterpriseEvaluationAgent, isNativeEvaluationAgent, skillDeviceEvaluationVersion } from '../../foundation/device-protocol/evaluation-execution';
+import { teamDeviceEvaluationVersion, conversationDeviceEvaluationVersion, deviceEvaluationKind, isEnterpriseEvaluationAgent, isNativeEvaluationAgent, skillDeviceEvaluationVersion } from '../../foundation/device-protocol/evaluation-execution';
 
 export function createExperimentDeviceTargets(
   devices: Pick<DeviceLifecycleService, 'listRegistered'>,
@@ -45,7 +45,11 @@ export function createExperimentDeviceTargets(
         for (const agent of agents) {
           if (!isNativeEvaluationAgent({ platform: platform.id, agent: agent.id })) continue;
           if (!online && (platform.id !== 'openjiuwen' || !isEnterpriseEvaluationAgent(agent.id))) continue;
-          add(agent.id, agent.label, { ...base, agent: agent.id, supportsGenericTrace: true, ...(supportsSkillSnapshot && { supportsSkillSnapshot }), ...(supportsMultiTurn && { supportsMultiTurn }),
+          const teamAssets = platform.id === 'openjiuwen' && isEnterpriseEvaluationAgent(agent.id) &&
+            device.commands?.some(command => command.type === deviceEvaluationKind && command.version === teamDeviceEvaluationVersion)
+            && 'teamAssets' in agent ? agent.teamAssets : undefined;
+          const teamQuota = teamAssets?.length && 'teamQuota' in agent ? agent.teamQuota : undefined;
+          add(agent.id, agent.label, { ...base, ...(teamAssets?.length && { teamAssets }), ...(teamQuota && { teamQuota }), agent: agent.id, supportsGenericTrace: true, ...(supportsSkillSnapshot && { supportsSkillSnapshot }), ...(supportsMultiTurn && { supportsMultiTurn }),
             models: models(platform.id === 'opencode' ? platform.models ?? [] : agent.models) }, online, 'traceAgentName' in agent ? agent.traceAgentName : undefined);
         }
       }

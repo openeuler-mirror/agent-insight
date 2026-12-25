@@ -5,6 +5,7 @@ import type { Translate } from '@/i18n/messages';
 import Link from 'next/link';
 import { Download, Undo2, Upload } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { TeamVerificationNotice } from '@/components/evaluation/TeamRetest';
 import { Button } from '@/components/ui/button';
 import { canRecheckStaticQuality, createSkillCandidateClient, type CandidateRetest, type SkillCandidate, type SkillCandidateStatus } from '@/lib/api/skill-candidates';
 import { ApiRequestError, errorMessage } from '@/lib/errors/api-request';
@@ -483,7 +484,8 @@ export function SkillCandidateRecords({ projectId, name, version, sessionId, rev
           </div>)}
         </dl>
       </> : <p className="whitespace-pre-wrap break-words">{record.summary}</p>}
-      {actionable.has(status) && (record.sourceExperimentId || record.sourceDiagnosisId) &&
+      {record.requiresTeamRetest && <TeamVerificationNotice />}
+      {!record.requiresTeamRetest && actionable.has(status) && (record.sourceExperimentId || record.sourceDiagnosisId) &&
         <p className="text-xs text-foreground-secondary">{t('optimization.skillCandidateRecords.manualEvaluationHint')}</p>}
       {record.verification && <DraftVerification verification={record.verification} />}
       {verification && <p role="status">{t(verificationStatusLabel[verification.status])}</p>}

@@ -1,3 +1,5 @@
+import { encodeTeamHistory } from '../../../extensions/observation/agent-runtimes/jiuwen/team-history.ts';
+import { createEvaluationCommandHandler } from '../../../apps/client/src/handlers/evaluation-execution.ts';
 import { strict as assert } from 'node:assert';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -1953,6 +1955,182 @@ test('experiment execution and scores are reproducible across two platform insta
     } finally {
       await store.end();
     }
+  });
+
+  await t.test('runs separate team cases through v5 command delivery, scoring and frozen diagnosis', async t => {
+    const agent = 'jiuwen-ee-' + 'c'.repeat(32);
+    const roles = [{ id: 'collector', skills: ['collect'] }, { id: 'auditor', skills: ['audit'] }];
+    const teamQuota = { used: 2, limit: 5, observedAt: Date.now() };
+    const teamAssets = ['swarm_skill', 'agent_group'].map(kind => ({ kind, name: 'test-' + kind, roles }));
+    const installation = await ok(a, '/v1/platform/reliability/install-tokens', 201, { method: 'POST', body: { platform: 'linux' } });
+    const { clientId, deviceCredential } = await ok(b, base + '/platform/reliability/clients/register', 201, {
+      method: 'POST', authorized: false, body: { installToken: installation.installToken, client: { name: 'Team device' },
+        capabilities: { platforms: [{ id: 'openjiuwen', models: ['fixture'], evaluationAgents: [
+          { id: agent, label: 'Invoices', models: ['fixture'], teamAssets, teamQuota }] }] } },
+    });
+    const connection = openDeviceSocket(t, b, base + '/clients/' + clientId + '/commands', deviceCredential);
+    assert.equal(await connection.status, 101);
+    const { socket } = connection;
+    const capabilities = [{ type: 'evaluation.execute', version: '5' }];
+    const ready = once(socket, 'message', { signal: AbortSignal.timeout(8000) });
+    socket.send(JSON.stringify({ type: 'REQUEST', requestId: randomUUID(), operation: deviceCommandReadyOperation,
+      version: '1', payload: { capabilities } }));
+    await ready;
+    const { agents } = await ok(a, base + '/evaluation/execution-targets?view=agents', 200);
+    const target = agents.flatMap(row => row.targets).find(target => target.clientId === clientId);
+    assert.deepEqual(target?.teamAssets, teamAssets);
+    assert.deepEqual(target?.teamQuota, teamQuota);
+    const deviceSelection = { clientId, platform: 'openjiuwen', agent, model: 'fixture' };
+    const trajectory = JSON.stringify({ teamChecks: roles.map(role => ({
+      member: role.id, label: role.id, skill: role.skills[0],
+    })) });
+    const cases = ['M374', 'M375', 'M376'].map(id => ({ id, input: 'Check ' + id,
+      expectedOutput: JSON.stringify({ validIds: [id] }), trajectory }));
+    const { id, revision, digest } = await ok(a, datasetPath, 201, { method: 'POST', key: 'team-set',
+      body: { name: 'Invoices', datasetKind: 'trajectory', cases } });
+    const evaluators = ['preset-team-valid-ids', 'preset-team-checks'].map(key => ({ key, version: '1.0.0' }));
+    const traces = new Set();
+    for (const assetRef of teamAssets) {
+      const collaboration = { mode: 'team', assetRef };
+      const saved = await ok(a, path, 201, { method: 'POST', key: 'team-' + assetRef.kind, body: { name: 'Group ' + assetRef.kind,
+        plan: { dataset: { id, revision, digest }, evaluators, mode: 'device_execute_then_score',
+          executionTarget: 'registered-device', deviceSelection, collaboration, concurrency: 1 } } });
+      await ok(a, path + '/' + saved.id + '/runs', 202, { method: 'POST', key: 'team-start-' + assetRef.kind });
+      for (const row of cases) {
+        const command = await pushedCommand(socket, 12000, capabilities);
+        assert.equal(command.version, '5');
+        assert.deepEqual(command.input.collaboration, collaboration);
+        assert.equal(command.input.caseId, row.id);
+        assert.equal((await receipt(socket, 'ACK', command, { receivedDigest: command.payload.digest })).state, 'received');
+        const handler = createEvaluationCommandHandler({ async execute(input) {
+          const session = randomUUID(), request = randomUUID(), team = randomUUID();
+          const records = roles.flatMap(({ id: member_name, skills }, i) => {
+            const fields = { member_name, role: 'teammate', team_id: team };
+            const tool_call_id = randomUUID();
+            return [
+              { ...fields, event_type: 'chat.tool_call', timestamp: 1720000000 + i,
+                tool_call: { name: 'skill_tool', tool_call_id, arguments: JSON.stringify({ skill_name: skills[0] }) } },
+              { ...fields, event_type: 'chat.tool_result', timestamp: 1720000000.5 + i, success: true, tool_call_id },
+            ];
+          });
+          const teamTrace = encodeTeamHistory(records, { session, request, team, prompt: input.prompt,
+            asset: assetRef.name, source: assetRef.kind, rootId: input.spanId, traceId: input.traceId, leaderTime: 1720000003 });
+          return { nativeTrace: { sessionId: session, requestId: request, text: row.id === 'M376' ? 'invalid' : row.expectedOutput }, teamTrace };
+        } }, { clientId }, '5');
+        const result = await handler.execute(command);
+        assert.equal(result.outcome, 'processed', JSON.stringify(result.error));
+        assert.equal((await receipt(socket, 'RESULT', command, { result })).state, 'processed');
+      }
+      const report = await complete(saved.id);
+      assert.equal(report.results.length, 6);
+      for (const row of report.results) {
+        assert.ok(row.traceId);
+        traces.add(row.traceId);
+        assert.equal(row.score, row.caseId === 'M376' && row.evaluator.key === evaluators[0].key ? 0 : 100, JSON.stringify(row));
+      }
+      const route = base + '/diagnosis/experiments/' + saved.id + '/cases/M376/diagnoses';
+      const choices = await ok(a, route, 200);
+      const resultIds = choices.candidates.map(row => row.id);
+      const preview = await ok(b, route, 200, { method: 'POST', body: { resultIds, preview: true } });
+      assert.deepEqual(preview.snapshot.results.map(row => row.score).sort(), [0, 100]);
+      const accepted = await ok(a, route, 202, { method: 'POST', key: 'team-review-' + assetRef.kind,
+        body: { resultIds, expectedInputHash: preview.inputHash } });
+      const endpoint = base + '/diagnosis/runs/' + accepted.id;
+      let run = await ok(b, endpoint, 200);
+      for (let i = 0; i < 100 && ['queued', 'running'].includes(run.state); i++) {
+        await delay(100);
+        run = await ok(b, endpoint, 200);
+      }
+      assert.equal(run.state, 'completed');
+      assert.deepEqual(readCaseDiagnosisContext(run).results, preview.snapshot.results);
+      const traceId = report.results.find(r => r.caseId === 'M376').traceId;
+      const evidence = base + '/observation/team-runs/' + traceId;
+      const current = await ok(a, evidence, 200);
+      assert.equal(current.executionsTotal, 3);
+      const leader = current.executions.find(s => s.kind === 'team_leader');
+      const member = await ok(b, evidence + '/executions?subject=collector', 200);
+      assert.deepEqual(member.executions.map(r => r.skills), [['collect']]);
+      assert.equal(member.revision, current.revision);
+      const late = await ok(b, base + '/observation/traces', 202, { method: 'POST', body: {
+        resourceSpans: [{ scopeSpans: [{ spans: [{ traceId, spanId: 'dd'.repeat(8), parentSpanId: leader.spanId,
+          name: 'invoke_agent reviewer', startTimeUnixNano: '1720000002100000000', endTimeUnixNano: '1720000002200000000',
+          attributes: Object.entries({ 'gen_ai.operation.name': 'invoke_agent', 'openjiuwen.execution.subject.kind': 'team_member',
+            'openjiuwen.execution.subject.id': 'reviewer' }).map(([key, stringValue]) => ({ key, value: { stringValue } })) }] }] }],
+      } });
+      for (let i = 0; i < 100; i++) {
+        if ((await ok(a, base + '/observation/trace-batches/' + late.receiptId, 200)).state === 'indexed') break;
+        await delay(100);
+      }
+      const revised = await ok(b, evidence, 200);
+      assert.equal(revised.executionsTotal, 4);
+      assert.notEqual(revised.revision, current.revision);
+      assert.equal((await ok(a, evidence + '?cursor=1&revision=' + current.revision, 409)).code, 'TRACE_SNAPSHOT_CONFLICT');
+      assert.deepEqual(readCaseDiagnosisContext(await ok(a, endpoint, 200)), readCaseDiagnosisContext(run));
+      const replay = await ok(b, route, 200, { method: 'POST', body: { resultIds, preview: true } });
+      assert.equal(replay.inputHash, preview.inputHash);
+      assert.equal(replay.snapshot.traceRevision, current.traceRevision);
+
+      // A delayed member may arrive in a separate OTLP trace. Reuse the leader's Span ID on purpose.
+      const main = await ok(a, base + '/observation/traces/' + traceId, 200);
+      const anchor = main.spans.find(s => s.spanId === leader.spanId).attributes;
+      const childId = randomUUID().replaceAll('-', '');
+      const ownership = Object.fromEntries(['device.id', 'evaluation.run_id', 'evaluation.case_id', 'agentteam.team.id',
+        'gen_ai.conversation.id', 'task.id', 'openjiuwen.request.id'].map(k => [k, anchor[k]]));
+      const attrs = values => Object.entries(values).map(([key, stringValue]) => ({ key, value: { stringValue } }));
+      const clock = { startTimeUnixNano: '1720000003100000000', endTimeUnixNano: '1720000003200000000' };
+      const child = await ok(a, base + '/observation/traces', 202, { method: 'POST', body: {
+        resourceSpans: [{ scopeSpans: [{ spans: [
+          { traceId: childId, spanId: leader.spanId, name: 'invoke_agent verifier', ...clock,
+            attributes: attrs({ ...ownership, 'gen_ai.operation.name': 'invoke_agent',
+              'openjiuwen.execution.subject.kind': 'team_member', 'openjiuwen.execution.subject.id': 'verifier' }) },
+          { traceId: childId, spanId: 'ab'.repeat(8), parentSpanId: leader.spanId, name: 'receipt', ...clock,
+            attributes: attrs({ 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'receipt',
+              'openjiuwen.execution.subject.id': 'verifier', 'tool.status': 'completed', output: '{"batch":"M375"}' }) },
+        ] }] }],
+      } });
+      for (let i = 0; i < 100; i++) {
+        if ((await ok(b, base + '/observation/trace-batches/' + child.receiptId, 200)).state === 'indexed') break;
+        await delay(100);
+      }
+      const linked = await ok(b, evidence, 200);
+      assert.ok(linked.executions.some(r => r.traceId === childId && r.subject === 'verifier'));
+      const check = { member: 'verifier', label: 'batch', tool: 'receipt', field: 'batch', equals: 'M376' };
+      const version = await ok(b, datasetPath, 201, { method: 'POST', key: 'late-set-' + assetRef.kind, body: {
+        name: 'Late ' + assetRef.kind, datasetKind: 'trajectory',
+        cases: [{ ...cases[2], trajectory: JSON.stringify({ teamChecks: [check] }) }],
+      } });
+      const scored = await ok(a, path, 201, { method: 'POST', key: 'late-score-' + assetRef.kind, body: {
+        name: 'Late review', plan: { mode: 'score_only', evaluators: [evaluators[1]],
+          dataset: { id: version.id, revision: version.revision, digest: version.digest },
+          evidence: [{ caseId: 'M376', traceId, spanId: leader.spanId, revision: main.revision }] },
+      } });
+      await ok(b, path + '/' + scored.id + '/runs', 202, { method: 'POST', key: 'late-start-' + assetRef.kind });
+      const [grade] = (await complete(scored.id)).results;
+      assert.equal(grade.score, 0, JSON.stringify(grade));
+      const proof = grade.evidence.points[0].evidence.json;
+      assert.equal(proof.traceId, childId);
+      assert.equal(proof.rootTraceId, traceId);
+      assert.equal(proof.teamRevision, linked.revision);
+      assert.equal(Object.hasOwn(grade, 'teamSnapshot'), false);
+      const lateRoute = base + '/diagnosis/experiments/' + scored.id + '/cases/M376/diagnoses';
+      const ids = (await ok(b, lateRoute, 200)).candidates.map(r => r.id);
+      const latePreview = await ok(a, lateRoute, 200, { method: 'POST', body: { resultIds: ids, preview: true } });
+      assert.equal(latePreview.snapshot.results[0].evidence.points[0].evidence.json.traceId, childId);
+      const lateReview = await ok(b, lateRoute, 202, { method: 'POST', key: 'late-review-' + assetRef.kind,
+        body: { resultIds: ids, expectedInputHash: latePreview.inputHash } });
+      const reviewUrl = base + '/diagnosis/runs/' + lateReview.id;
+      let review = await ok(a, reviewUrl, 200);
+      for (let i = 0; i < 100 && ['queued', 'running'].includes(review.state); i++) {
+        await delay(100);
+        review = await ok(a, reviewUrl, 200);
+      }
+      assert.equal(review.state, 'completed');
+      assert.match(JSON.stringify(review), /LINKED_MEMBER_EVENT/);
+      assert.ok(JSON.stringify(review).includes(childId + ' · ' + 'ab'.repeat(8)));
+      const original = await ok(a, route, 200, { method: 'POST', body: { resultIds, preview: true } });
+      assert.equal(original.inputHash, preview.inputHash);
+    }
+    assert.equal(traces.size, 6);
   });
 
   await t.test('associates an enterprise Jiuwen turn inside HTTP with the registered device receipt and scores it', async t => {
