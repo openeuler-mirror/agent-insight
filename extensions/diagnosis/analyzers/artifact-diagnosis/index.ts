@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { AgentTaskRuntime } from '../../../../packages/core/foundation/agent-runtime/interfaces/agent-runtime';
-import type { ArtifactDiagnosisBundle } from '../../../../packages/core/diagnosis/interfaces/artifact-diagnosis';
+import { triggerDescriptionFile, type ArtifactDiagnosisBundle } from '../../../../packages/core/diagnosis/interfaces/artifact-diagnosis';
+import { readCaseDiagnosisContext } from '../../../../packages/core/diagnosis/interfaces/case-diagnosis-context';
 import type { DiagnosisOptions, DiagnosisPlugin, DiagnosisPluginDescriptor, DiagnosisPluginResult } from '../../../../packages/core/diagnosis/interfaces/diagnosis-plugin-service';
 import { diagnosisError } from '../../../../packages/core/diagnosis/validation/diagnosis-input';
 import { loadDiagnosisSkill } from '../../skills';
@@ -36,13 +37,24 @@ export function createArtifactDiagnosisPlugin({ runtime }: { runtime: AgentTaskR
     if (sources.length !== 1) throw diagnosisError('DIAGNOSIS_EVIDENCE_REQUIRED', 'invalid-content', 'Select one fixed artifact evidence bundle.');
     await host.publish({ type: 'stage', stageId: 'evidence', title: 'Artifact evidence', state: 'running' });
     const bundle = await host.readEvidence(sources[0]) as ArtifactDiagnosisBundle;
+    const evaluation = readCaseDiagnosisContext(input);
+    const routing = !traceAvailable && evaluation?.trigger && !evaluation.traceId && evaluation.input === bundle.task.input &&
+      (evaluation.actualOutput === 'trigger' || evaluation.actualOutput === 'skip') &&
+      (evaluation.referenceOutput === 'trigger' || evaluation.referenceOutput === 'skip') &&
+      evaluation.actualOutput === bundle.task.actualOutput && evaluation.referenceOutput === bundle.task.referenceOutput &&
+      bundle.files.some(file => file.id === triggerDescriptionFile && !file.truncated && file.content === evaluation.trigger?.description);
+    const triggerSkill = routing && evaluation.actualOutput !== evaluation.referenceOutput &&
+      evaluation.results.some(result => result.evaluator === 'preset-skill-trigger' && result.score === 0 &&
+        bundle.task.results.some(row => row.id === result.id && row.evaluator === result.evaluator && row.score === result.score))
+      ? evaluation.skill : undefined;
     const inventory = bundle.files.map(({ content: _content, ...file }) => file);
     await host.publish({ type: 'artifact', stageId: 'evidence', key: 'source', visibility: 'progress', content: JSON.parse(JSON.stringify({ task: bundle.task, files: inventory, omitted: bundle.omitted })) });
     await host.publish({ type: 'stage', stageId: 'evidence', title: 'Artifact evidence', state: 'completed' });
     await host.publish({ type: 'stage', stageId: 'analysis', title: 'Artifact analysis', state: 'running' });
     let report: Report | undefined;
     await runtime.run(context, { agentKey: runtime.key, model: input.modelKey, systemAgent: 'artifact-diagnosis', system: skill.content,
-      prompt: 'Diagnose the fixed artifacts using read_context and read_artifact. Submit the evidence-backed result with submit_report. Execution Trace will not be analyzed by this strategy.', timeoutMs: 180_000,
+      prompt: 'Diagnose the fixed artifacts using read_context and read_artifact. Submit the evidence-backed result with submit_report. Execution Trace will not be analyzed by this strategy.' +
+        (routing ? ' Only assess the Skill trigger decision (trigger or skip). Cite exact wording from the routing description and recommend wording changes only when supported by the evidence. The Skill workflow was not executed.' : ''), timeoutMs: 180_000,
       onEvent: async event => { await host.publish({ type: 'activity', stageId: 'analysis', message: event.name + ' · ' + event.status + (event.code ? ' · ' + event.code : '') }); },
       tools: [
         { name: 'read_context', description: 'Read the authorized task, selected assessments, artifact inventory, omitted files and evidence limits.', readOnly: true,
@@ -66,6 +78,8 @@ export function createArtifactDiagnosisPlugin({ runtime }: { runtime: AgentTaskR
     if (!report) throw invalid();
     const result: Report = report;
     const findings = result.findings.map((finding, index) => ({ code: 'ARTIFACT_FINDING_' + (index + 1),
+      ...(triggerSkill && finding.references.some(ref => ref.artifactId === triggerDescriptionFile) && { skill: triggerSkill }),
+      ...(finding.suggestions.length && { correctionGuidance: finding.suggestions.join('\n') }),
       explanation: [finding.title, finding.analysis, ...finding.references.map(ref => {
         const file = bundle.files.find(file => file.id === ref.artifactId)!;
         return file.name + ' · ' + file.digest + '\n' + ref.quote;
@@ -81,6 +95,7 @@ export function createArtifactDiagnosisPlugin({ runtime }: { runtime: AgentTaskR
     if (bundle.omitted.length) sections.push({ type: 'table', title: 'Omitted artifacts', columns: ['File', 'Reason'], rows: bundle.omitted.map(file => [file.name, file.reason]) });
     await host.publish({ type: 'artifact', stageId: 'analysis', key: 'report', visibility: 'final', content: JSON.parse(JSON.stringify(result)) as DiagnosisOptions });
     await host.publish({ type: 'stage', stageId: 'analysis', title: 'Artifact analysis', state: 'completed' });
-    return { summary: result.summary, findings, report: { ...descriptor.report, sections, payload: { executionTraceAvailable: traceAvailable, executionTraceAnalyzed: false } } };
+    return { summary: result.summary, findings, ...(triggerSkill && { skills: [triggerSkill] }),
+      report: { ...descriptor.report, sections, payload: { executionTraceAvailable: traceAvailable, executionTraceAnalyzed: false } } };
   } };
 }

@@ -18,20 +18,25 @@
 
 import Link from 'next/link';
 import { Check, ChevronRight, Circle, CircleAlert, LoaderCircle, Minus, X } from 'lucide-react';
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/shared/ui/button';
+import { ExperimentProgress } from './ExperimentProgress';
 import { evaluatorLabels } from './EvaluatorCatalog';
-import { WorkbenchExperimentProgress } from '@/components/modules/evaluation/WorkbenchExperimentProgress';
 import { useI18n } from '@/i18n/provider';
 import { createEvaluationClient, type EvaluatorDescriptor, type ExperimentComparisonPair, type ExperimentReport, type ExperimentResult } from '@/lib/api/modules/evaluation/evaluation';
 import { createExperimentManagementApi, type ExperimentCaseRow, type ExperimentManagement } from '@/lib/api/modules/evaluation/experiment-management';
+import { evaluatorFailureMessage } from '@/lib/modules/evaluation/experiment-case-progress';
 import { isNativeWorkbenchExperiment, type WorkbenchExperiment } from '@/lib/api/modules/evaluation/workbench-evaluation';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 import { casePageParams, type ExperimentCasePage } from '@/lib/modules/evaluation/experiment-case-page';
 import { comparisonPairVerdict, comparisonScores, skillComparisonScores } from '@/lib/modules/evaluation/experiment-automatic';
 import { averageExperimentScore as average, effectiveExperimentScore, experimentScoreValues, isTrajectoryExperimentScore } from '@/lib/modules/evaluation/experiment-score';
 import { canAppendExperimentCases } from '@/lib/modules/evaluation/experiment-append-cases';
+import { EvaluatorScoreCells, EvaluatorScoreHeaders, useEvaluatorScores, type EvaluatorScoreColumn } from './ExperimentEvaluatorScores';
+import { ExperimentCapture } from './ExperimentCapture';
+import { TraceBackflowNotice } from './TraceDatasetBackflow';
+import type { BackflowResult } from '@/lib/api/modules/evaluation/dataset-backflow';
 import { AddExperimentCasesDialog } from './AddExperimentCasesDialog';
 import { InsightReadState, useInsightRead } from '../../shared/feedback/InsightReadState';
 import { useEvaluationMutation } from './useEvaluationMutation';
@@ -141,7 +146,8 @@ function ComparisonDrawer({ pair, modelA, modelB, onClose, onOpenCase, ...contex
   </dialog>;
 }
 
-function ComparisonReport({ modelA, modelB, pairs, results, ...context }: ComparisonContext & {
+function ComparisonReport({ modelA, modelB, pairs, results, columns, ...context }: ComparisonContext & {
+  columns: readonly EvaluatorScoreColumn[];
   modelA: string; modelB: string; pairs: readonly ExperimentComparisonPair[]; results: readonly ExperimentResult[];
 }) {
   const { t, localeTag } = useI18n();
@@ -175,12 +181,9 @@ function ComparisonReport({ modelA, modelB, pairs, results, ...context }: Compar
     const rows = results.filter(result => side.ids.has(result.caseId));
     return { ...side, rows, completed: new Set(rows.map(row => row.caseId)).size };
   });
-  const evaluators = [...new Map(results.map(({ evaluator }) => [evaluator.key + '@' + evaluator.version, evaluator])).entries()];
   const unavailable = pairs.filter(pair => pair.status !== 'paired');
-  const scoreColumns = ['overallScore', 'resultScore', 'trajectoryScore'] as const;
   function comparisonCell(caseId: string | undefined, traceId: string | undefined) {
     const rows = caseId ? results.filter(result => result.caseId === caseId) : [];
-    const trajectory = (row: ExperimentResult) => isTrajectoryExperimentScore(row, context.descriptors);
     return <>
       <td style={cell}>
         <p className="mb-1 font-semibold">{scoreText(caseId ? metrics.byCase.get(caseId) : undefined, localeTag)}</p>
@@ -188,8 +191,7 @@ function ComparisonReport({ modelA, modelB, pairs, results, ...context }: Compar
           className="text-primary hover:underline" /> : traceId && <Link className="text-primary hover:underline"
             href={'/trace/' + encodeURIComponent(traceId)}>{t('evaluation.experimentWorkspace.viewTrace')}</Link>}
       </td>
-      <td style={cell}>{scoreText(average(rows.filter(row => !trajectory(row))), localeTag)}</td>
-      <td style={cell}>{scoreText(average(rows.filter(trajectory)), localeTag)}</td>
+      <EvaluatorScoreCells columns={columns} results={rows} />
     </>;
   }
   return <div className="space-y-3">
@@ -210,10 +212,10 @@ function ComparisonReport({ modelA, modelB, pairs, results, ...context }: Compar
         {t('evaluation.experimentList.overallScore')} <strong>{scoreText(group.score, localeTag)}</strong>
       </p>
     </section>)}</div>
-    {evaluators.length > 0 && <section className={box + ' space-y-2 p-4'}>
+    {columns.length > 0 && <section className={box + ' space-y-2 p-4'}>
       <h2 className="text-xs font-semibold">{t(i18n + 'evaluatorBreakdown')}</h2>
-      {evaluators.map(([key, evaluator]) => <div key={key} className="grid items-center gap-2 text-xs sm:grid-cols-[minmax(8rem,1fr)_2fr_2fr]">
-        <p className="truncate" title={evaluator.key}>{evaluator.key}</p>
+      {columns.map(evaluator => <div key={evaluator.id} className="grid items-center gap-2 text-xs sm:grid-cols-[minmax(8rem,1fr)_2fr_2fr]">
+        <p className="truncate" title={evaluator.title}>{evaluator.name}</p>
         {groups.map(group => {
           const matching = group.rows.filter(row => row.evaluator.key === evaluator.key && row.evaluator.version === evaluator.version);
           const score = average(matching);
@@ -241,14 +243,15 @@ function ComparisonReport({ modelA, modelB, pairs, results, ...context }: Compar
       <table className="w-full min-w-[850px]">
         <thead><tr>
           <th scope="col" rowSpan={2} style={head}>{t('evaluation.experimentAnalytics.input')}</th>
-          <th scope="colgroup" colSpan={3} style={{ ...head, color: 'var(--group-a)' }}>{t(i18n + 'modelA')}</th>
-          <th scope="colgroup" colSpan={3} style={{ ...head, color: 'var(--group-b)' }}>{t(i18n + 'modelB')}</th>
+          <th scope="colgroup" colSpan={1 + columns.length} style={{ ...head, color: 'var(--group-a)' }}>{t(i18n + 'modelA')}</th>
+          <th scope="colgroup" colSpan={1 + columns.length} style={{ ...head, color: 'var(--group-b)' }}>{t(i18n + 'modelB')}</th>
           <th scope="col" rowSpan={2} style={head}>{t(i18n + 'pairVerdict')}</th>
           <th scope="col" rowSpan={2} style={head}>{t('tracePage.columnActions')}</th>
         </tr><tr>
-          {groups.flatMap(group => scoreColumns.map(key => <th key={group.key + key} scope="col" style={head}>
-            {t('evaluation.experimentAnalytics.' + key)}
-          </th>))}
+          {groups.map(group => <Fragment key={group.key}>
+            <th scope="col" style={head}>{t('evaluation.experimentAnalytics.overallScore')}</th>
+            <EvaluatorScoreHeaders columns={columns} />
+          </Fragment>)}
         </tr></thead>
         <tbody>{filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize).map(pair => <tr key={pair.id} data-comparison-pair-row="" className="cursor-pointer hover:bg-background-secondary"
           onClick={event => {
@@ -361,6 +364,7 @@ function WorkbenchCaseProgress({ row, results, evaluatorCount, agentRuns, groupL
   const state = retrying ? row.retry?.state ?? row.state : row.state;
   const active = state === 'queued' || state === 'running';
   const failure = row.retry?.error;
+  const reason = state === 'failed' && !failure && row.failure && evaluatorFailureMessage(t, row.failure.code, row.failure.message);
   const scored = experimentScoreValues(results).length;
   const Icon = state === 'completed' ? Check : state === 'failed' ? CircleAlert : state === 'running' ? LoaderCircle : state === 'cancelled' ? Minus : Circle;
   const status = t('evaluation.experimentWorkspace.' + (state === 'cancelled' ? 'canceled' : state));
@@ -374,6 +378,7 @@ function WorkbenchCaseProgress({ row, results, evaluatorCount, agentRuns, groupL
       <Icon aria-hidden className={'size-4 shrink-0' + (state === 'running' ? ' motion-safe:animate-spin' : '')} />
       {status}<ChevronRight aria-hidden className="size-3" />
     </button>
+    {reason && <p className="mt-1 line-clamp-2 max-w-52 whitespace-normal break-words text-xs text-error" title={reason}>{reason}</p>}
     <dialog ref={dialog} aria-labelledby={titleId}
       className="m-auto max-h-[85vh] w-[calc(100%-2rem)] max-w-[512px] overflow-y-auto rounded-xl border border-border bg-card p-5 text-foreground shadow-xl backdrop:bg-black/45">
       <header className="mb-3 flex items-center justify-between gap-2">
@@ -437,7 +442,7 @@ function SkillComparisonOverall({ comparison, results, finished }: {
         {groups.map(({ label, version, score, accent }) => <article key={label}
           className={`rounded-xl border border-t-2 border-border bg-card p-4 ${accent}`}>
           <h3 className="text-sm font-semibold text-foreground">{label}
-            {' · '}{version === null ? t('skillWorkbench.workbenchExperiments.withoutSkill') : `v${version}`}
+            {' · '}{version === null ? t('evaluation.skillExperiments.withoutSkill') : `v${version}`}
           </h3>
           <p className="mt-2 flex items-baseline gap-2">
             <strong className="text-lg font-semibold tabular-nums">{scoreText(finished ? score : undefined, localeTag)}</strong>
@@ -470,7 +475,7 @@ function SkillComparisonCases({ cases, results, evaluatorCount }: {
           {group.map(row => {
             const label = t(row.comparisonSide === 'a' ? 'evaluation.grayscaleEvaluation.aControl' : 'evaluation.grayscaleEvaluation.bTreatment');
             const version = row.comparisonVersion === undefined
-              ? t('skillWorkbench.workbenchExperiments.withoutSkill') : `v${row.comparisonVersion}`;
+              ? t('evaluation.skillExperiments.withoutSkill') : `v${row.comparisonVersion}`;
             const caseResults = results.filter(score => score.caseId === row.id);
             return <div key={row.id} className="min-w-0 space-y-1 rounded-md border border-border bg-background-secondary p-2.5">
               <p className="font-medium">{label} · {version}</p>
@@ -497,11 +502,23 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
 }) {
   const { t, localeTag } = useI18n();
   const { experiment, job, results } = report;
+  const captureEnabled = experiment.plan.mode === 'score_only' && !experiment.plan.comparison && !workbench;
+  const [savingTraces, setSavingTraces] = useState(false);
+  const [selectedForDataset, setSelectedForDataset] = useState<ExperimentCaseRow[]>([]);
+  const [savedDataset, setSavedDataset] = useState<BackflowResult>();
+  function selectRows(rows: ExperimentCaseRow[], enabled: boolean) {
+    const ids = new Set(rows.map(row => row.id));
+    setSelectedForDataset(previous => {
+      const filtered = previous.filter(row => !ids.has(row.id));
+      return enabled ? [...filtered, ...rows].slice(0, 100) : filtered;
+    });
+  }
   const comparison = experiment.plan.mode === 'score_only' ? experiment.plan.comparison : undefined;
   const nativeWorkbench = isNativeWorkbenchExperiment(experiment.id);
   const skillComparison = Boolean(report.skillComparison || workbench?.skillComparison);
   const workbenchTrigger = nativeWorkbench && workbench?.preset === 'trigger';
   const [descriptors, setDescriptors] = useState<EvaluatorDescriptor[]>([]);
+  const scores = useEvaluatorScores(experiment.plan, results, descriptors);
   const appendEvaluators = report.experiment.plan.mode === 'score_only' ? report.experiment.plan.evaluators : [];
   const [data, setData] = useState<ExperimentManagement>();
   const [caseRefresh, setCaseRefresh] = useState(0);
@@ -536,7 +553,7 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
 
   useEffect(() => {
     const request = new AbortController();
-    api.listEvaluators(projectId, request.signal).then(({ items }) => {
+    api.listEvaluators(projectId, request.signal, false, true).then(({ items }) => {
       if (!request.signal.aborted) setDescriptors(items);
     }).catch(() => {});
     return () => request.abort();
@@ -596,12 +613,13 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
   const hasNextPage = cursor || !data?.casePage ? Boolean(data?.nextCursor) : lastPage !== undefined && currentPage < lastPage;
   const state = job?.state ?? experiment.state;
   const published = state === 'completed' || !nativeWorkbench && state === 'failed';
-  const isTrajectory = (row: ExperimentResult) => isTrajectoryExperimentScore(row, descriptors);
+  const showOverall = scores.columns.length > 1;
   const cases = data?.cases ?? [];
   const english = localeTag === 'en';
   const actionsColumn = { ...pinned, width: english ? 240 : 192 };
+  const minTableWidth = (english ? 1100 : 920) + (captureEnabled ? 34 : 0) + (showOverall ? 76 : 0) + scores.columns.length * 112;
   const pairs = experiment.plan.mode === 'score_only' ? experiment.plan.comparisonPairs ?? [] : [];
-  const comparisonReport = comparison && <ComparisonReport projectId={projectId} id={experiment.id} modelA={comparison.modelA} modelB={comparison.modelB}
+  const comparisonReport = comparison && <ComparisonReport columns={scores.columns} projectId={projectId} id={experiment.id} modelA={comparison.modelA} modelB={comparison.modelB}
     casePage={casePage.toString()} descriptors={descriptors} published={published} pairs={pairs} results={published ? results : []} onOpenCase={onOpenCase} />;
   function show(nextPage: number, nextLimit = limit, nextCursors: string[] = []) {
     setData(undefined);
@@ -617,11 +635,11 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
 
   return <div className="space-y-3.5">
     {workbench && <>
-      <WorkbenchExperimentProgress report={report} cases={!error && currentPage === 1 && !hasNextPage ? data?.cases : undefined}
+      <ExperimentProgress report={report} cases={!error && currentPage === 1 && !hasNextPage ? data?.cases : undefined}
         trigger={workbenchTrigger} skillComparison={Boolean(skillComparison)}
         existingTraces={workbench.preset === 'use-case' && workbench.traceSource === 'existing'} />
       <section className={box}>
-        <h2 className="border-b border-border px-4 py-2.5 text-sm font-semibold">{t('skillWorkbench.workbenchExperimentResult.frozenConfiguration')}</h2>
+        <h2 className="border-b border-border px-4 py-2.5 text-sm font-semibold">{t('evaluation.experimentProgress.frozenConfiguration')}</h2>
         <div className="grid gap-2 p-4 text-xs sm:grid-cols-3">{workbench.configuration}</div>
       </section>
     </>}
@@ -631,7 +649,9 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
       <strong style={{ color: 'var(--tag-green-fg)' }}>{t('evaluation.experimentParity.watching')}</strong>
       <p className="text-foreground-secondary">
         {experiment.plan.mode === 'score_only' && experiment.plan.watch
-          ? t('evaluation.experimentParity.watchAgentMessage', { agent: experiment.plan.watch.agentName })
+          ? t('evaluation.experimentParity.watchAgentMessage', {
+              agent: 'allAgents' in experiment.plan.watch ? t('evaluation.flow.allAgents') : experiment.plan.watch.agentName,
+            })
           : t('evaluation.experimentParity.watchMessage')}
       </p>
       <Button type="button" size="sm" variant="outline" className="ml-auto" disabled={watch.busy}
@@ -650,11 +670,19 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
     {comparisonReport}
     {report.skillComparison && <SkillComparisonOverall comparison={report.skillComparison} results={results}
       finished={state === 'completed' || state === 'failed' || state === 'cancelled'} />}
-    {!skillComparison && !workbenchTrigger && <ExperimentOverallScore total={total} score={published ? average(results) : undefined} />}
+    {!skillComparison && !workbenchTrigger && <ExperimentOverallScore total={total} score={published ? average(results) : undefined} columns={scores.columns} />}
     {skillComparison && data && <SkillComparisonCases cases={cases} results={data.results} evaluatorCount={experiment.plan.evaluators.length} />}
     <section className={`${box} overflow-hidden`}>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
         <h2 className="text-sm font-semibold">{t('evaluation.experimentAnalytics.caseDetails')}</h2>
+        {captureEnabled && <Button size="sm" variant="outline" className="ml-auto" onClick={() => setSavingTraces(true)}>
+          {t('evaluation.compare.capture')}{selectedForDataset.length > 0 && ' (' + selectedForDataset.length + ')'}
+        </Button>}
+        {savingTraces && <ExperimentCapture projectId={projectId} experiment={experiment} initial={selectedForDataset}
+          onClose={() => setSavingTraces(false)} onSaved={value => {
+            setSavedDataset(value); setSavingTraces(false); setSelectedForDataset([]);
+          }} />}
+        {savedDataset && <TraceBackflowNotice result={savedDataset} onDismiss={() => setSavedDataset(undefined)} />}
         {appendNotice && <span role="status" className="text-[11.5px] text-success">{appendNotice}</span>}
         {canAppendExperimentCases(experiment) && <button type="button" aria-haspopup="dialog"
           style={{ ...action, color: 'var(--primary)', borderColor: 'var(--primary)', fontWeight: 600 }}
@@ -672,37 +700,53 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
         {t('evaluation.experimentAnalytics.focusCaseUnavailable')}
       </p>}
       {cases.length > 0 && <div className="overflow-x-auto">
-        <table className="table-fixed wrap-anywhere tabular-nums" style={{ width: '100%', borderCollapse: 'collapse', minWidth: english ? 1340 : 1100 }}>
+        <table className="table-fixed wrap-anywhere tabular-nums" style={{ width: '100%', borderCollapse: 'collapse', minWidth: minTableWidth }}>
           {/* Keep elapsed time, incoming Trace links and changing actions from resizing adjacent columns. */}
           <colgroup>
+            {captureEnabled && <col style={{ width: 34 }} />}
             <col span={2} />
             <col style={{ width: english ? 244 : 190 }} />
-            <col style={{ width: '14%' }} />
-            <col span={3} style={{ width: english ? 116 : 72 }} />
+            <col style={{ width: english ? 220 : 190 }} />
+            {showOverall && <col style={{ width: 76 }} />}
+            {scores.columns.length > 0 && <col span={scores.columns.length} style={{ width: 112 }} />}
             <col style={{ width: actionsColumn.width }} />
           </colgroup>
           <thead><tr>
-            {['input', 'expected', 'progress', 'output', 'overallScore', 'resultScore', 'trajectoryScore', 'actions'].map(key =>
-              <th scope="col" key={key} style={key === 'actions' ? { ...head, ...actionsColumn, zIndex: 2, textAlign: 'center' }
-                : { ...head, whiteSpace: 'normal' }}>{t('evaluation.experimentAnalytics.' + key)}</th>)}
+            {captureEnabled && <th scope="col" style={{ ...head, width: 34 }}>
+              <input type="checkbox" aria-label={t('evaluation.compare.allPage')}
+                checked={cases.length > 0 && cases.every(row => selectedForDataset.some(item => item.id === row.id))}
+                onChange={event => selectRows(cases, event.target.checked)} />
+            </th>}
+            <th scope="col" className="md:left-0" style={{ ...head, minWidth: 160, zIndex: 2 }}>
+              {t('evaluation.experimentAnalytics.input')}
+            </th>
+            {['expected', 'progress', 'output'].map(key => <th scope="col" key={key}
+              style={{ ...head, minWidth: key === 'progress' ? 170 : 120 }}>{t('evaluation.experimentAnalytics.' + key)}</th>)}
+            {showOverall && <th scope="col" style={{ ...head, width: 76, textAlign: 'center' }}>{t('evaluation.experimentAnalytics.overallScore')}</th>}
+            <EvaluatorScoreHeaders columns={scores.columns} />
+            <th scope="col" style={{ ...head, ...actionsColumn, zIndex: 2, textAlign: 'center' }}>{t('evaluation.experimentAnalytics.actions')}</th>
           </tr></thead>
           <tbody>{cases.map(row => {
-            const caseResults = data?.results.filter(item => item.caseId === row.id) ?? [];
-            const adjusted = caseResults.filter(result => result.status === 'scored' && result.humanScore != null).length;
+            const caseResults = data?.results.filter(item => item.caseId === row.id && !item.provisional) ?? [];
+            const actualOutput = row.actualOutput ?? caseResults.find(item => item.actualOutput !== undefined)?.actualOutput;
             return <tr key={row.id} ref={row.id === focus ? focusRow : undefined} style={{
               scrollMarginBlock: 80, background: row.id === focus && row.id === highlightedCaseId ? 'var(--background-secondary)' : undefined,
             }}>
-              <td style={cell} title={row.input}>
+              {captureEnabled && <td style={cell}><input type="checkbox" aria-label={row.id}
+                checked={selectedForDataset.some(item => item.id === row.id)}
+                disabled={selectedForDataset.length >= 100 && !selectedForDataset.some(item => item.id === row.id)}
+                onChange={event => selectRows([row], event.target.checked)} /></td>}
+              <td className="wrap-anywhere md:sticky md:left-0 md:bg-card" style={{ ...cell, maxWidth: 280 }} title={row.input}>
                 {(comparison || skillComparison) && row.comparisonSide && <span className="mr-1.5 font-semibold text-primary">
                   {skillComparison
                     ? t(row.comparisonSide === 'a' ? 'evaluation.grayscaleEvaluation.aControl' : 'evaluation.grayscaleEvaluation.bTreatment')
                     : t(row.comparisonSide === 'a' ? 'evaluation.experimentAutomatic.modelA' : 'evaluation.experimentAutomatic.modelB')}
                   {skillComparison && (' · ' + (row.comparisonVersion === undefined
-                    ? t('skillWorkbench.workbenchExperiments.withoutSkill') : `v${row.comparisonVersion}`))}
+                    ? t('evaluation.skillExperiments.withoutSkill') : `v${row.comparisonVersion}`))}
                 </span>}
                 {truncate(row.input || row.id, 80)}
               </td>
-              <td style={cell} title={row.expectedOutput}>{row.expectedOutput
+              <td className="wrap-anywhere" style={{ ...cell, maxWidth: 220 }} title={row.expectedOutput}>{row.expectedOutput
                 ? truncate(row.expectedOutput, 60) : <span className="text-[11px] text-foreground-muted">{t('evaluation.experimentParity.referenceMissing')}</span>}</td>
               <td style={cell}>{nativeWorkbench || experiment.plan.mode === 'benchmark' ? <WorkbenchCaseProgress row={row} results={caseResults}
                 evaluatorCount={experiment.plan.mode === 'benchmark' ? 1 : experiment.plan.evaluators.length}
@@ -710,19 +754,17 @@ export function ExperimentReportAnalytics({ projectId, report, revision, onChang
                   descriptors={descriptors} evaluators={experiment.plan.evaluators} existing={experiment.plan.mode === 'score_only'}
                   device={experiment.plan.mode === 'device_execute_then_score' || (experiment.plan.mode === 'execute_then_score' && experiment.plan.executionTarget === 'device')}
                   refreshError={error} onRefresh={() => setCaseRefresh(value => value + 1)} />}</td>
-              <td style={{ ...cell, color: 'var(--foreground-secondary)' }} title={row.actualOutput}>
-                {row.actualOutput ? truncate(row.actualOutput, 80) : !row.traceId && '—'}
+              <td className="wrap-anywhere" style={{ ...cell, maxWidth: 280, color: 'var(--foreground-secondary)' }} title={actualOutput}>
+                {actualOutput ? truncate(actualOutput, 80) : !row.traceId && '—'}
                 {nativeWorkbench && !workbenchTrigger ? <WorkbenchTraceLinks row={row} results={caseResults} /> :
-                  row.traceId && (workbench || !row.actualOutput) &&
-                  <Link className={`text-primary hover:underline ${row.actualOutput ? 'mt-1 block' : ''}`}
+                  row.traceId && (workbench || !actualOutput) &&
+                  <Link className={`text-primary hover:underline ${actualOutput ? 'mt-1 block' : ''}`}
                     href={'/trace/' + encodeURIComponent(row.traceId) + (row.executionSpanId ? '?spanId=' + row.executionSpanId : '')}>{t('evaluation.experimentWorkspace.viewTrace')}</Link>}
               </td>
-              <td style={{ ...cell, fontWeight: 700 }}>{scoreText(average(caseResults), localeTag)}
-                {adjusted > 0 && <span className="ml-1 text-[10px] font-semibold text-warning"
-                  title={t('evaluation.experimentAnalytics.humanScoreTitle', { count: adjusted })}>{t('evaluation.experimentAnalytics.humanScore')}</span>}
-              </td>
-              <td style={cell}>{scoreText(average(caseResults.filter(item => !isTrajectory(item))), localeTag)}</td>
-              <td style={cell}>{scoreText(average(caseResults.filter(isTrajectory)), localeTag)}</td>
+              {showOverall && <td style={{ ...cell, fontWeight: 700, textAlign: 'center' }}>
+                {scoreText(average(caseResults), localeTag)}
+              </td>}
+              <EvaluatorScoreCells columns={scores.columns} results={caseResults} />
               <td style={{ ...cell, ...actionsColumn }}>
                 <CaseActions projectId={projectId} experimentId={experiment.id} row={row} casePage={casePage.toString()} onOpenCase={onOpenCase}
                   retryable={nativeWorkbench ? Boolean(row.comparisonSide && (row.state === 'completed' || row.state === 'failed') &&

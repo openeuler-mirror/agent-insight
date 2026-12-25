@@ -1,3 +1,4 @@
+import { invalidateTraceReviews } from './experiment-feedback-postgresql';
 import { pendingTraceLink, sameAnswer } from '../application/experiment-trace-links';
 import { readTraceLinks, traceSchedule, type TraceSchedule } from './experiment-trace-links';
 import { notifyWork } from '../../foundation/storage/runtime/work-notifications';
@@ -233,6 +234,7 @@ export function createExperimentRetryRecords(runner: TransactionRunner<Workspace
       const changed = await db.execute(mergeResults, { ...query, ...traceSchedule(pending), results: [...all.values()], completedCases,
         completed: completedCases === experiment.plan.cases.length });
       if (changed.affectedRows !== 1) throw new Error('Experiment state changed during retry completion');
+      await db.execute(invalidateTraceReviews, query);
       await db.execute(clearAdjustments, { ...query, resultIds: outcome.results.map(row => managedExperimentResultId(retry.experimentId, row)) });
     });
 

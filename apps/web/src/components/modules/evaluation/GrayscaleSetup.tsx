@@ -1,5 +1,6 @@
 'use client';
 
+import { ChoiceSelect } from '@/components/shared/ui/choice-select';
 import { useCallback, useState } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
@@ -8,14 +9,13 @@ import { createObservationClient } from '@/lib/api/modules/observation/observati
 import { createOptimizationClient } from '@/lib/api/modules/optimization/optimization';
 import { createSpecializedEvaluationApi, type GrayscaleSetup as Setup } from '@/lib/api/modules/evaluation/specialized-evaluation';
 import { useEvaluationMutation } from './useEvaluationMutation';
-import { InsightReadState, insightSelectClass, useInsightRead } from '../../shared/feedback/InsightReadState';
+import { InsightReadState, useInsightRead } from '../../shared/feedback/InsightReadState';
 import { useI18n } from '@/i18n/provider';
 
 const api = createSpecializedEvaluationApi();
 const evaluation = createEvaluationClient();
 const optimization = createOptimizationClient();
 const observation = createObservationClient();
-const select = 'ml-2 ' + insightSelectClass;
 
 export function GrayscaleSetup({ projectId, initialSkill, initialVersion, onCreated }: {
   projectId: string; initialSkill?: string; initialVersion?: number; onCreated: (id: string) => void;
@@ -72,29 +72,46 @@ export function GrayscaleSetup({ projectId, initialSkill, initialVersion, onCrea
     {assets?.data && <fieldset disabled={mutation.busy} className="space-y-2">
       <label className="block">{t('evaluation.grayscaleSetup.taskName')}<Input name="taskName" maxLength={120} required /></label>
       <label className="block">{t('evaluation.grayscaleSetup.description')}<Input name="taskDescription" maxLength={1000} /></label>
-      <label className="block">Skill<select className={select} value={skill} onChange={event => {
-        setSkill(event.target.value); setTrial(''); setControl('');
-      }}>
-        <option value="">{t('evaluation.grayscaleSetup.selectASkill')}</option>{assets.data[0].items.map(item => <option key={item.name}>{item.name}</option>)}
-      </select></label>
+      <label className="block">Skill
+        <ChoiceSelect label="Skill" className="ml-2 w-72" value={skill} onValueChange={nextValue => {
+          setSkill(nextValue); setTrial(''); setControl('');
+        }}>
+          <option value="">{t('evaluation.grayscaleSetup.selectASkill')}</option>{assets.data[0].items.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
+        </ChoiceSelect>
+      </label>
       <div className="flex flex-wrap gap-3">
-        <label>{t('evaluation.grayscaleSetup.controlVersion')}<select className={select} value={control} onChange={event => setControl(event.target.value)}>
-          <option value="">{t('evaluation.grayscaleSetup.noSkill')}</option>{resolved?.versions.map(item => <option key={item.version} value={item.version}>v{item.version}</option>)}
-        </select></label>
-        <label>{t('evaluation.grayscaleSetup.treatmentVersion')}<select className={select} value={trial} onChange={event => setTrial(event.target.value)}>
-          <option value="">{t('evaluation.grayscaleSetup.selectAVersion')}</option>{resolved?.versions.map(item => <option key={item.version} value={item.version}>v{item.version}</option>)}
-        </select></label>
+        <label>{t('evaluation.grayscaleSetup.controlVersion')}
+          <ChoiceSelect label={t('evaluation.grayscaleSetup.controlVersion')} className="ml-2 min-w-32" value={control}
+            onValueChange={setControl}>
+            <option value="">{t('evaluation.grayscaleSetup.noSkill')}</option>{resolved?.versions.map(item => <option key={item.version} value={item.version}>v{item.version}</option>)}
+          </ChoiceSelect>
+        </label>
+        <label>{t('evaluation.grayscaleSetup.treatmentVersion')}
+          <ChoiceSelect label={t('evaluation.grayscaleSetup.treatmentVersion')} className="ml-2 min-w-32" value={trial}
+            onValueChange={setTrial}>
+            <option value="">{t('evaluation.grayscaleSetup.selectAVersion')}</option>{resolved?.versions.map(item => <option key={item.version} value={item.version}>v{item.version}</option>)}
+          </ChoiceSelect>
+        </label>
       </div>
-      <label className="block">{t('evaluation.grayscaleSetup.caseSource')}<select className={select} value={source} onChange={event => setSource(event.target.value === 'trace' ? 'trace' : 'dataset')}>
-        <option value="dataset">{t('evaluation.grayscaleSetup.pinnedDataset')}</option><option value="trace">{t('evaluation.grayscaleSetup.existingTraces')}</option>
-      </select></label>
+      <label className="block">{t('evaluation.grayscaleSetup.caseSource')}
+        <ChoiceSelect label={t('evaluation.grayscaleSetup.caseSource')} className="ml-2 w-72" value={source}
+          onValueChange={nextValue => setSource(nextValue === 'trace' ? 'trace' : 'dataset')}>
+          <option value="dataset">{t('evaluation.grayscaleSetup.pinnedDataset')}</option><option value="trace">{t('evaluation.grayscaleSetup.existingTraces')}</option>
+        </ChoiceSelect>
+      </label>
       {source === 'dataset' ? <>
-        <label className="block">{t('evaluation.grayscaleSetup.datasets')}<select className={select} value={datasetId} onChange={event => setDatasetId(event.target.value)}>
-          <option value="">{t('evaluation.grayscaleSetup.selectADataset')}</option>{assets.data[1].items.map(item => <option key={item.id} value={item.id}>{item.name} · {item.revision}</option>)}
-        </select></label>
-        <label className="block">{t('evaluation.grayscaleSetup.executionTarget')}<select className={select} value={executionTarget} onChange={event => setExecutionTarget(event.target.value)}>
-          <option value="">{t('evaluation.grayscaleSetup.selectATarget')}</option>{assets.data[3].items.map(item => <option key={item.key} value={item.key}>{item.key} · {item.version}</option>)}
-        </select></label>
+        <label className="block">{t('evaluation.grayscaleSetup.datasets')}
+          <ChoiceSelect label={t('evaluation.grayscaleSetup.datasets')} className="ml-2 w-72" value={datasetId}
+            onValueChange={setDatasetId}>
+            <option value="">{t('evaluation.grayscaleSetup.selectADataset')}</option>{assets.data[1].items.map(item => <option key={item.id} value={item.id}>{item.name} · {item.revision}</option>)}
+          </ChoiceSelect>
+        </label>
+        <label className="block">{t('evaluation.grayscaleSetup.executionTarget')}
+          <ChoiceSelect label={t('evaluation.grayscaleSetup.executionTarget')} className="ml-2 w-72" value={executionTarget}
+            onValueChange={setExecutionTarget}>
+            <option value="">{t('evaluation.grayscaleSetup.selectATarget')}</option>{assets.data[3].items.map(item => <option key={item.key} value={item.key}>{item.key} · {item.version}</option>)}
+          </ChoiceSelect>
+        </label>
       </> : <>
         <InsightReadState state={traces} loading={t('evaluation.grayscaleSetup.readingTrace')} />
         <ul className="max-h-40 overflow-auto">{traces?.data?.items.map(item => <li key={item.traceId}>

@@ -37,6 +37,9 @@ test('covers only selected cases, honors manual clearing and accepts an explicit
 test('preserves the Watch, model-comparison and native execution capabilities', () => {
   const base = { cases: [], mappings: new Map(), allowTrajectory: true };
   const watch = evaluatorSelectionContext({ ...base, mode: 'watch' });
+  const annotated = evaluatorSelectionContext({ ...base, mode: 'watch',
+    cases: [{ id: 'a', expectedOutput: '' }], mappings: new Map([['a', trace('a', { referenceOutput: 'yes' })]]) });
+  assert.equal(annotated.referenceCount, 1);
   assert.equal(evaluatorSelectionIssue(traceQuality, watch), undefined);
   assert.equal(evaluatorSelectionIssue(completion, watch), undefined);
   assert.equal(evaluatorSelectionIssue(noReference, watch)?.code, 'watchUnsupported');

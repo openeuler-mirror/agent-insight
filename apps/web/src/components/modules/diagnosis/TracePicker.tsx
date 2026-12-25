@@ -83,7 +83,7 @@ export function TracePicker({ agent, subagents, value, onSelect }: { agent: stri
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <label className="grid gap-1">{ui("diagnosis.workbench.c1b2c7de52")}<Input value={filters.query ?? ''} onChange={event => filter('query', event.target.value)} />
       </label>
-      {[{ key: 'agentName', label: 'Agent', values: choices.agents }, { key: 'skill', label: 'Skill', values: choices.skills }].map(({ key, label, values }) =>
+      {[{ key: 'agentName', label: ui('common.agent'), values: choices.agents }, { key: 'skill', label: 'Skill', values: choices.skills }].map(({ key, label, values }) =>
         <label className="grid gap-1" key={key}>{ui.label(label)}
           <Input value={filters[key] ?? ''} list={'diagnosis-picker-' + key} onChange={event => filter(key, event.target.value)} />
           <datalist id={'diagnosis-picker-' + key}>{values.map(value => <option value={value} key={value} />)}</datalist>

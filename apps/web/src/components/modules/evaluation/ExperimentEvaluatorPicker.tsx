@@ -16,7 +16,8 @@
 
 'use client';
 
-import { useState } from 'react';
+import { ChoiceSelect } from '@/components/shared/ui/choice-select';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
 import { useI18n } from '@/i18n/provider';
@@ -26,6 +27,8 @@ import {
   conflictsWithSelectedCompletion, evaluatorSelectionIssue,
   requiresExperimentToolCatalog, sameEvaluator, selectedEvaluatorIssue, type ExperimentEvaluatorContext, type ExperimentEvaluatorIssue,
 } from '@/lib/modules/evaluation/experiment-evaluator-selection';
+import { evaluationGroup, evaluationGroups, type EvaluationGroup } from '@/lib/modules/evaluation/experiment-flow';
+import { sectionTitle, sidePane, splitPane } from './ExperimentFlow';
 import { evaluatorLabels } from './EvaluatorCatalog';
 import { CheckMark } from './ExperimentStepper';
 import { evaluationPublicText } from '@/lib/shared/evaluation-public-text';
@@ -33,7 +36,7 @@ import { presetMetadata } from './PresetEvaluatorPresentation';
 
 const sources = ['all', 'preset', 'custom', 'benchmark'] as const;
 type Source = typeof sources[number];
-const pageSize = 12;
+const pageSize = 9;
 const settingsCopy = 'evaluation.evaluatorRunSettings.';
 const textMatchers = new Set(['preset-text-exact-match', 'preset-text-entity-f1', 'preset-similarity-text']);
 
@@ -77,14 +80,23 @@ export function ExperimentEvaluatorSettings({ selected, evaluators, value, onCha
   const { t } = useI18n();
   const labels = evaluatorLabels(t);
   const cards = selected.flatMap(reference => evaluators.filter(item => sameEvaluator(item, reference)));
+  const panel = useRef<HTMLDetailsElement>(null);
+  const shared = Boolean(uniform);
+  // The wizard scrolls inside a fixed-height pane. Reveal new fields without moving the user's focus.
+  function revealSettings() {
+    if (panel.current?.open) panel.current.scrollIntoView({ block: 'nearest' });
+  }
+  useLayoutEffect(() => {
+    if (shared) revealSettings();
+  }, [shared]);
   if (!cards.length) return null;
-  return <details className="rounded-lg border border-border p-3">
+  return <details ref={panel} onToggle={revealSettings} className="scroll-mb-[13px] rounded-lg border border-border p-3">
     <summary className="cursor-pointer text-sm font-semibold">{t(settingsCopy + 'title')}</summary>
     <p className="mt-2 text-xs text-foreground-muted">{t(settingsCopy + 'description')}</p>
     {cards.some(supportsAttempts) && <fieldset className="mt-3 space-y-2 text-sm">
       <label className="mr-4"><input type="radio" name="attempt-policy" checked={!uniform}
         onChange={() => onUniform(undefined)} /> {t(settingsCopy + 'system')}</label>
-      <label><input type="radio" name="attempt-policy" checked={Boolean(uniform)}
+      <label><input type="radio" name="attempt-policy" checked={shared}
         onChange={() => onUniform({ timeoutSeconds: 600, maxRetries: 2 })} /> {t(settingsCopy + 'uniform')}</label>
       {uniform && <AttemptFields value={uniform} onChange={change => onUniform({ ...uniform, ...change })} />}
     </fieldset>}
@@ -111,12 +123,12 @@ export function ExperimentEvaluatorSettings({ selected, evaluators, value, onCha
               {t(settingsCopy + key)}
             </label>)}
           {!similarity && <label>{t(settingsCopy + (entity ? 'matchMode' : 'multiCandidateScoring'))}
-            <select className="ml-1 rounded border border-border bg-background p-1"
+            <ChoiceSelect label={t(settingsCopy + (entity ? 'matchMode' : 'multiCandidateScoring'))} className="ml-1 h-8 min-w-28 text-xs"
               value={String(entity ? matching.matchMode ?? 'exact' : matching.multiCandidateScoring ?? 'any')}
-              onChange={event => match(entity ? 'matchMode' : 'multiCandidateScoring', event.target.value)}>
+              onValueChange={nextValue => match(entity ? 'matchMode' : 'multiCandidateScoring', nextValue)}>
               {(entity ? ['exact', 'fuzzy', 'substring'] : ['any', 'fraction']).map(mode =>
                 <option key={mode} value={mode}>{t(settingsCopy + mode)}</option>)}
-            </select>
+            </ChoiceSelect>
           </label>}
           {(similarity || matching.matchMode === 'fuzzy') && <label className="flex items-center gap-1">
             {t(settingsCopy + (similarity ? 'threshold' : 'fuzzyThreshold'))}
@@ -140,19 +152,23 @@ function issueText(t: Translate, issue: ExperimentEvaluatorIssue) {
   return t('evaluation.experimentParity.gate.' + issue.code, { missing: issue.missing ?? 0, total: issue.total ?? 0 });
 }
 
-export function ExperimentEvaluatorPicker({ evaluators, selected, summary, context, official, names, reliabilityLocked, onChange }: {
+export function ExperimentEvaluatorPicker({ evaluators, selected, summary, context, official, names, onChange, grouped, onNew, initialSearch }: {
   evaluators: readonly EvaluatorDescriptor[];
   selected: readonly EvaluatorRef[];
   summary: readonly [string, string][];
+  grouped?: boolean;
+  onNew?(): void;
+  initialSearch?: string;
   context?: ExperimentEvaluatorContext;
   official?: EvaluatorDescriptor & { name: string; description?: string };
   names?: ReadonlyMap<string, string>;
-  reliabilityLocked?: boolean;
   onChange: (refs: EvaluatorRef[]) => void;
 }) {
   const { t } = useI18n();
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialSearch ?? '');
   const [source, setSource] = useState<Source>('all');
+  const [group, setGroup] = useState<EvaluationGroup>();
+  const k = 'evaluation.flow.';
   const [page, setPage] = useState(1);
   const labels = evaluatorLabels(t);
   const isOfficial = (reference: EvaluatorRef) => Boolean(official && sameEvaluator(reference, official));
@@ -168,7 +184,11 @@ export function ExperimentEvaluatorPicker({ evaluators, selected, summary, conte
     ...evaluators.map(card => ({ card, issue: context && evaluatorSelectionIssue(card, context) })),
     ...unavailable.map(reference => ({ card: { ...reference, required: [] }, issue: { code: 'versionUnavailable' as const } })),
   ];
+  const groupOf = (card: EvaluatorRef) => evaluationGroup(card.key, sourceOf(card));
+  const groups = evaluationGroups.filter(group => cards.some(({ card }) => groupOf(card) === group));
+  const active = group && groups.includes(group) ? group : official ? 'official' : (selected[0] && groupOf(selected[0])) || groups[0];
   const filtered = cards.filter(({ card }) => {
+    if (grouped && !search && groupOf(card) !== active) return false;
     const copy = labels[card.key];
     return (source === 'all' || source === sourceOf(card)) &&
       [card.key, nameOf(card), isOfficial(card) ? official?.description : card.description ?? copy?.description].some(text => text?.toLocaleLowerCase().includes(search));
@@ -183,10 +203,28 @@ export function ExperimentEvaluatorPicker({ evaluators, selected, summary, conte
     onChange(selected.filter(item => !sameEvaluator(item, reference)));
   }
 
-  return <section>
-    <h2 className="mb-1 text-sm font-extrabold">{t('evaluation.experimentWizard.evaluators')}</h2>
+  return <div className={grouped ? splitPane : undefined}>
+    {grouped && <aside className={sidePane}>
+      <h2 className={sectionTitle}>{t(k + 'group')}</h2>
+      {groups.map(id => {
+        const length = cards.filter(({card}) => groupOf(card) === id).length;
+        const count = selected.filter(item => groupOf(item) === id).length + (id === 'official' ? 1 : 0);
+        const highlight = !search && active === id;
+        return <button key={id} type="button" aria-pressed={highlight} onClick={() => { setGroup(id); setQuery(''); setPage(1); }}
+          className={'block w-full rounded-lg border p-3 text-left text-xs ' + (highlight ? 'border-primary bg-primary-subtle' : 'border-border hover:bg-background-secondary')}>
+          <span className="flex items-center justify-between gap-2 font-semibold">{t(k + (id === 'reliability' ? 'reliabilityGroup' : id))}
+            <span className={count ? 'text-primary' : 'text-foreground-muted'}>{count} / {length}</span></span>
+          <span className="mt-1 block text-[11px] leading-relaxed text-foreground-muted">{t(k + id + 'Help')}</span>
+        </button>;
+      })}
+    </aside>}
+    <section className="min-w-0">
+    {grouped ? <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <h2 className={sectionTitle}>{t(k + 'metrics')}</h2>
+      {onNew && <Button size="sm" type="button" variant="outline" onClick={onNew}>+ {t(k + 'newEvaluator')}</Button>}
+    </div> : <><h2 className="mb-1 text-sm font-extrabold">{t('evaluation.experimentWizard.evaluators')}</h2>
     <p className="mb-3 text-xs text-foreground-muted">
-      {t(reliabilityLocked ? 'evaluation.reliability.officialEvaluatorOnly' : 'evaluation.experimentParity.evaluatorHelp')}
+      {t(official ? 'evaluation.experimentParity.fixedEvaluatorHelp' : 'evaluation.experimentParity.evaluatorHelp')}
     </p>
     <dl className="mb-3.5 grid gap-px overflow-hidden rounded-[10px] border border-border bg-border"
       style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))' }}>
@@ -195,19 +233,19 @@ export function ExperimentEvaluatorPicker({ evaluators, selected, summary, conte
         <dd className="max-h-[180px] overflow-auto text-xs font-bold wrap-anywhere">{value}</dd>
       </div>)}
     </dl>
-    <p className="mb-3 text-xs leading-relaxed text-foreground-secondary">{t('evaluation.experimentParity.evaluatorRequirements')}</p>
+    <p className="mb-3 text-xs leading-relaxed text-foreground-secondary">{t('evaluation.experimentParity.evaluatorRequirements')}</p></>}
     <div className="mb-3 flex flex-wrap items-center gap-3">
       <Input className="max-w-sm" type="search" aria-label={t('evaluation.experimentParity.searchEvaluators')}
         placeholder={t('evaluation.experimentParity.searchEvaluators')} value={query}
         onChange={event => { setQuery(event.target.value); setPage(1); }} />
-      <label className="flex items-center gap-2 text-xs">
+      {!grouped && <label className="flex items-center gap-2 text-xs">
         {t('evaluation.experimentParity.evaluatorSource')}
-        <select value={source} className="h-[34px] rounded-lg border border-input-border bg-background px-2.5 text-sm"
-          onChange={event => { setSource(event.target.value as Source); setPage(1); }}>
+        <ChoiceSelect label={t('evaluation.experimentParity.evaluatorSource')} value={source} className="h-8 min-w-28 text-xs"
+          onValueChange={nextValue => { setSource(nextValue as Source); setPage(1); }}>
           {sources.filter(value => value !== 'benchmark' || official).map(value =>
             <option key={value} value={value}>{t('evaluation.experimentParity.source.' + value)}</option>)}
-        </select>
-      </label>
+        </ChoiceSelect>
+      </label>}
       <span aria-live="polite" className="ml-auto text-xs text-foreground-muted">{selectedCount}</span>
     </div>
     {selected.length > 0 && <ul aria-label={selectedCount} className="mb-3 flex flex-wrap gap-1.5">
@@ -225,24 +263,23 @@ export function ExperimentEvaluatorPicker({ evaluators, selected, summary, conte
     </ul>}
     {selectionIssue && <p role="status" className="mb-3 text-xs text-warning">{issueText(t, selectionIssue)}</p>}
     {!filtered.length && <p className="py-4 text-sm text-foreground-muted">{t('evaluation.evaluatorLibrary.noMatches')}</p>}
-    <div className="grid gap-2.5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 290px), 1fr))' }}>
+    <div className="grid gap-2.5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, max(242px, 31%)), 1fr))' }}>
       {visible.map(({ card, issue }) => {
         const fixed = isOfficial(card);
-        const checked = fixed || (!reliabilityLocked && selected.some(ref => sameEvaluator(ref, card)));
+        const checked = fixed || selected.some(ref => sameEvaluator(ref, card));
         const name = nameOf(card);
         const metadata = card.version === '1.0.0' ? presetMetadata(card.key) : undefined;
         const trajectory = metadata ? metadata.target === 'trajectory' : card.required.includes('trajectory');
         const incompatible = context && conflictsWithSelectedCompletion(card.key, selected);
         const reason = fixed ? t('evaluation.experimentParity.officialEvaluatorFixed')
-          : reliabilityLocked ? t('evaluation.reliability.officialEvaluatorOnlyShort')
           : issue ? issueText(t, issue)
           : incompatible ? issueText(t, { code: 'conflictingCompletion' })
           : !context && !checked && selected.length >= 100
             ? issueText(t, { code: 'selectionLimit', total: 100 })
           : undefined;
-        const disabled = fixed || Boolean(reliabilityLocked) || !checked && Boolean(reason);
+        const disabled = fixed || !checked && Boolean(reason);
         const tags = [
-          t('evaluation.experimentParity.source.' + sourceOf(card)),
+          fixed ? t('evaluation.flow.requiredMetric') : t('evaluation.experimentParity.source.' + sourceOf(card)),
           ...(metadata ? [t(metadata.type === 'llm' ? 'evaluation.evaluatorLibrary.judge' : 'evaluation.presetParity.code')] : []),
           t('evaluation.evaluatorLibrary.' + (trajectory ? 'trajectory' : 'result')),
           ...(card.required.includes('reference') ? [t('evaluation.evaluatorLibrary.reference')] : []),
@@ -289,5 +326,6 @@ export function ExperimentEvaluatorPicker({ evaluators, selected, summary, conte
         </Button>
       </div>
     </nav>}
-  </section>;
+    </section>
+  </div>;
 }

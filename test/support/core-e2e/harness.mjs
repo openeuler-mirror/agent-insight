@@ -217,6 +217,85 @@ async function sha256(file) {
 
 // Next writes /install and /v1 rewrites at build time. Every isolated job
 // must start its own backend on the port used by this exact production build.
+export async function serveMonaco(page) {
+  // Serve the installed Monaco build so the test exercises the real editor even without CDN access.
+  const assets = 'https://cdn.jsdelivr.net/npm/monaco-editor@*/min/vs/**';
+  const vs = new URL('../../../apps/web/node_modules/monaco-editor/min/vs/', import.meta.url);
+  await page.route(assets, route => {
+    const path = new URL(route.request().url()).pathname.split('/min/vs/')[1];
+    const file = new URL(path, vs);
+    assert.ok(file.href.startsWith(vs.href));
+    return route.fulfill({ path: fileURLToPath(file), headers: { 'access-control-allow-origin': '*' } });
+  });
+  return () => page.unroute(assets);
+}
+
+export function summaryOmissionActions(events, { requirementQuote, answerQuote, summary, step }) {
+  const requirement = events.find(event => JSON.stringify(event.output ?? '').includes(requirementQuote));
+  const final = events.findLast(event => JSON.stringify(event.output ?? '').includes(answerQuote) && !JSON.stringify(event.output ?? '').includes('E2E-SUMMARY'));
+  assert.ok(requirement && final, 'Fixture must demonstrate a real omitted Skill output requirement');
+  const point = (event, note) => ({event_id: event.event_id, step_index: event.step_index, note});
+  const candidate = {candidate_id: final.step_index + ':plan.req_omission', step_index: final.step_index,
+    fm_id: 'plan.req_omission', level: '高', note: 'Loaded Skill requires a structured summary; final answer omits it'};
+  const finding = {fm_type: 'plan.req_omission', name: '遗漏 Skill 要求的结构化摘要', level: '高', confidence: '高', lifecycle: 'active', silent: true,
+    summary: ['Skill 要求' + summary + '结构化摘要，回答仅有文字统计。', '完成脚本后没有核对输出格式。'],
+    development: {manifestation: point(final, '最终回答缺少 E2E-SUMMARY'),
+      direct_cause: point(final, '输出只保留文字统计'), root_cause: point(requirement, '已加载输出格式要求，后续未执行'),
+      additional_points: [{kind: 'requirement', ...point(requirement, '明确要求' + summary + '摘要')}]},
+    evidence: [{event_id: requirement.event_id, quote: requirementQuote, explanation: '固定 Skill 的明确要求'},
+      {event_id: final.event_id, quote: answerQuote, explanation: '实际回答只给文字统计'}],
+    fix: {actions: [{dimension: 'skill', action: '追加独立 Step ' + step + '，明确从脚本 JSON 提取' + summary + '并检查 E2E-SUMMARY'}],
+      verification: '保留原始证据，回答追加同源' + summary + '摘要'}};
+  return [
+    ['platform_write', {path: 'candidates.json', content: JSON.stringify([candidate])}],
+    ['platform_publish', {phase: 'scan'}],
+    ['platform_write', {path: 'candidates.json', content: JSON.stringify([{...candidate, confirmed: true, disposition: {status: 'reported'}}])}],
+    ['platform_write', {path: 'output.json', content: JSON.stringify([{step_index: final.step_index, event_id: final.event_id, fm_list: [finding]}])}],
+    ['platform_publish', {phase: 'review'}], ['platform_publish', {phase: 'verify'}],
+  ];
+}
+
+export function candidateReply(prompt, original, constraints, files, summary) {
+  assert.match(prompt, /Propose a revised Agent Skill that addresses these recorded findings/);
+  const input = JSON.parse(prompt.trim().split('\n').at(-1));
+  assert.deepEqual(input.original, original);
+  assert.equal(input.findings.length, 1);
+  assert.equal(input.constraints, constraints);
+  return { content: JSON.stringify({ summary, files }) };
+}
+
+export async function loadDiagnosisCandidate(ctx, { name, version, diagnosisId, sourcePoints, id, baseFiles, expectedFiles }) {
+  const route = '/v1/projects/default/optimization/skill-workbench/skills/' + encodeURIComponent(name) + '/optimizations';
+  // Workflow candidates retain their diagnoses on individual findings, while direct proposals have one diagnosis.
+  const recordsPath = route + '?' + new URLSearchParams({ version: String(version), ...(!sourcePoints && { diagnosisId }) });
+  const { records } = await ctx.request(recordsPath);
+  assert.equal(records.length, 1);
+  const [record] = records;
+  assert.equal(record.id, id);
+  if (sourcePoints) {
+    assert.deepEqual(record.workflow.points.map(({ diagnosisId, findingIndex }) => ({ diagnosisId, findingIndex })), sourcePoints);
+  } else {
+    assert.ok(diagnosisId);
+    assert.equal(record.sourceDiagnosisId, diagnosisId);
+  }
+  assert.equal(record.status, 'pending_retest');
+  assert.deepEqual(record.diff, [{ path: 'SKILL.md', before: baseFiles['SKILL.md'], after: expectedFiles['SKILL.md'] }]);
+  assert.equal(record.verification.blockingFindings, 0);
+  assert.deepEqual(record.verification.missingReferences, []);
+
+  const zip = await ctx.apiResponse(route + '?' + new URLSearchParams({ version: String(version), downloadCandidate: id }));
+  assert.equal(zip.status, 200);
+  assert.match(zip.headers.get('content-type'), /application\/zip/);
+  // Read the archive in memory. The native run must consume the actual candidate package.
+  const files = JSON.parse(execFileSync('python3', ['-I', '-c', [
+    'import io, json, sys, zipfile',
+    'with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:',
+    '    print(json.dumps({name: archive.read(name).decode("utf8") for name in archive.namelist()}))',
+  ].join('\n')], { input: Buffer.from(await zip.arrayBuffer()), encoding: 'utf8' }));
+  assert.deepEqual(files, expectedFiles);
+  return { record, recordsPath, files };
+}
+
 export async function compileWeb(directory, context) {
   const workspace = await mkdtemp(join(tmpdir(), 'agent-insight-web-build-'));
   try {

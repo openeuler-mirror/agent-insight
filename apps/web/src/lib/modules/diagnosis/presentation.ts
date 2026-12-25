@@ -145,9 +145,11 @@ export function reusableTraceRunId(history: readonly {
 export function latestRunsByTrace(runs: RunSummary[]) {
   const latest = new Map<string, RunSummary>();
   for (const run of runs) {
-    const existing = latest.get(run.executionId);
+    // Artifact diagnoses have no execution. Each has its own independently addressable report.
+    const key = run.executionId ? 'trace:' + run.executionId : 'run:' + run.runId;
+    const existing = latest.get(key);
     if (!existing || run.createdAt > existing.createdAt ||
-        (run.createdAt === existing.createdAt && run.runId > existing.runId)) latest.set(run.executionId, run);
+        (run.createdAt === existing.createdAt && run.runId > existing.runId)) latest.set(key, run);
   }
   return [...latest.values()].sort((a, b) =>
     (b.trace?.timestamp ?? b.createdAt).localeCompare(a.trace?.timestamp ?? a.createdAt) || a.executionId.localeCompare(b.executionId));

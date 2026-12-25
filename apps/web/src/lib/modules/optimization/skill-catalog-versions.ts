@@ -1,9 +1,14 @@
-import type { OptimizationSkill } from '@/lib/api/modules/optimization/optimization';
+import type { OptimizationSkill, SkillVersionSummary } from '@/lib/api/modules/optimization/optimization';
 
 type VersionOption = { version: number; semanticVersion?: string | null };
 
 export function skillCatalogVersionLabel(option: VersionOption) {
   return 'v' + (option.semanticVersion || option.version);
+}
+
+export function optimizationVerificationLabel(version?: SkillVersionSummary) {
+  if (version?.optimizationVerification === 'platform') return 'optimization.experiments.platformVerified';
+  if (version?.optimizationVerification === 'manual') return 'optimization.experiments.manualVerified';
 }
 
 export function formatSkillVersionDate(value: string | undefined, locale: string) {

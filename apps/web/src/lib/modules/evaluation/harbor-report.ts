@@ -3,6 +3,27 @@ import type { BenchmarkCaseResult, BenchmarkCaseState, BenchmarkReport } from '.
 import type { EvaluatorDescriptor, ExperimentResult } from '../../api/modules/evaluation/evaluation';
 import { experimentScoreValues } from './experiment-score';
 
+// Header and body must use the same offsets while the evaluator columns scroll.
+export function harborCaseLayout(reliability: boolean, evaluatorCount: number, english: boolean) {
+  let offset = 0;
+  function column(width: number) {
+    const left = offset;
+    offset += width;
+    return { left, width };
+  }
+  const task = column(168);
+  const perturbation = column(reliability ? (english ? 148 : 116) : 0);
+  const instruction = column(264);
+  const progress = column(english ? 208 : 188);
+  const result = column(reliability || evaluatorCount > 1 ? (english ? 96 : 76) : 0);
+  const evaluatorWidth = english ? 188 : 156;
+  const actionsWidth = reliability ? (english ? 108 : 88) : (english ? 184 : 144);
+  return {
+    task, perturbation, instruction, progress, result, evaluatorWidth, actionsWidth,
+    minWidth: offset + evaluatorCount * evaluatorWidth + actionsWidth,
+  };
+}
+
 export function harborSkillGroup(summary: BenchmarkReport['agentSkill'], group: 'control' | 'skill') {
   const snapshot = summary?.groups.find(item => item.group === group)?.snapshot;
   // Older reports describe one version at the top level and an empty control.
@@ -71,6 +92,11 @@ export function harborCaseProgress(item: ProgressCase & Pick<BenchmarkCaseResult
 
 export function isNativeBenchmarkExperiment(id: string) {
   return id.startsWith('benchmark-native-') || /^bexp_[a-f0-9]{32}$/.test(id);
+}
+
+// The mock adapter serves the same Case report, without native management operations.
+export function usesBenchmarkCaseReport(id: string) {
+  return isNativeBenchmarkExperiment(id) || id.startsWith('benchmark-mock-experiment-');
 }
 
 export function harborReportIsActive(status?: string) {

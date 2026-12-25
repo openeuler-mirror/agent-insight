@@ -251,7 +251,6 @@ export function parseState(raw: string | null | undefined): DemoState {
       ...(typeof parsed.diagnosisAttemptKey === 'string' ? { diagnosisAttemptKey: parsed.diagnosisAttemptKey } : {}),
       ...(typeof parsed.diagnosisForce === 'boolean' ? { diagnosisForce: parsed.diagnosisForce } : {}),
       ...(typeof parsed.diagnosisExecutionId === 'string' ? { diagnosisExecutionId: parsed.diagnosisExecutionId } : {}),
-      ...(typeof parsed.skillWorkbenchSessionId === 'string' ? { skillWorkbenchSessionId: parsed.skillWorkbenchSessionId } : {}),
       ...(typeof parsed.optimizationRecordId === 'string' ? { optimizationRecordId: parsed.optimizationRecordId } : {}),
     };
   } catch {

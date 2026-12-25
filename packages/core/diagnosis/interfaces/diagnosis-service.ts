@@ -81,6 +81,8 @@ export interface DiagnosisRun {
   readonly findings?: readonly {
     readonly code: string;
     readonly explanation: string;
+    /** Keep the reusable fix separate from quotes and case-specific evidence in the report. */
+    readonly correctionGuidance?: string;
     readonly evidence: readonly DiagnosisEvidence[];
     readonly skill?: DiagnosisSkillBaseline;
   }[];

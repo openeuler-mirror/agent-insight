@@ -203,13 +203,15 @@ test('the default SQLite plan preserves existing information and separates child
   }
 });
 
-test('SQLite upgrades the released session schema and both pre-release Harbor histories without replaying DDL', async t => {
+test('SQLite upgrades the released session schema, Skill reviews and both pre-release Harbor histories without replaying DDL', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'sqlite-harbor-upgrade-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const plan = readSchemaPlan(resolve('packages/core/foundation/storage/schema/transactional/sqlite/upgrades'));
   const index = plan.findIndex(step => step.version === '073-account-session-deadlines.sql');
   assert.ok(index > 0);
   const prefix = plan.slice(0, index);
+  const review = plan.find(step => step.version === '076-trace-skill-reviews.sql');
+  assert.ok(review);
   const legacy = [
     { ...plan[index + 1], version: '073-device-result-saved.sql' },
     { ...plan[index + 2], version: '074-experiment-trace-links.sql' },
@@ -217,6 +219,7 @@ test('SQLite upgrades the released session schema and both pre-release Harbor hi
   const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite');
   for (const [name, initial] of [
     ['fresh', []], ['master', [...prefix, plan[index]]],
+    ['reviews', [...prefix, { ...review, version: '073-trace-skill-reviews.sql' }]],
     ['device', [...prefix, legacy[0]]], ['both', [...prefix, ...legacy]],
   ] as const) {
     const file = join(directory, name);
@@ -239,6 +242,8 @@ test('SQLite upgrades the released session schema and both pre-release Harbor hi
       db.prepare('SELECT absolute_expires_at FROM platform_local_sessions LIMIT 0').all();
       db.prepare('SELECT absolute_expires_at FROM platform_external_identity_tokens LIMIT 0').all();
       db.prepare('SELECT trace_links_json,trace_link_due_ms FROM evaluation_experiments LIMIT 0').all();
+      db.prepare('SELECT skill_digest FROM evaluation_trace_skill_reviews LIMIT 0').all();
+      db.prepare('SELECT optimization_verification FROM optimization_skill_versions LIMIT 0').all();
       if (name === 'device' || name === 'both') {
         assert.equal(db.prepare('SELECT result_saved FROM device_command_deliveries').get()?.result_saved, 1);
       }

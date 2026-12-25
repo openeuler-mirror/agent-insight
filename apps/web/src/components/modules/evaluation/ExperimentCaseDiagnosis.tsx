@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/shared/ui/button';
-import { createCaseDiagnosisApi, type CaseDiagnosisPreview, type CaseDiagnosisRun, type CaseDiagnosisSelection } from '@/lib/api/modules/diagnosis/case-diagnosis';
+import { createCaseDiagnosisApi, resolveCaseDiagnosisScores, type CaseDiagnosisPreview, type CaseDiagnosisResult, type CaseDiagnosisRun, type CaseDiagnosisSelection } from '@/lib/api/modules/diagnosis/case-diagnosis';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 import { diagnosisReportHref } from '@/lib/modules/diagnosis/diagnosis-navigation';
 import { useI18n } from '@/i18n/provider';
@@ -30,11 +30,11 @@ function runLabel(state: CaseDiagnosisRun['state'], t: Translate) {
 type TaggedPreview = CaseDiagnosisPreview & { selectionKey: string; requestKey: string };
 type TaggedError = { selectionKey: string; message: string };
 
-export function ExperimentCaseDiagnosis({ projectId, id, caseId, selected, completedCount, evidenceAvailable, evidenceKey, onBusyChange, returnTo: sourceReturnTo }: {
+export function ExperimentCaseDiagnosis({ projectId, id, caseId, selected: selection, completedCount, evidenceAvailable, evidenceKey, onBusyChange, returnTo: sourceReturnTo }: {
   projectId: string;
   id: string;
   caseId: string;
-  selected: readonly CaseDiagnosisSelection[];
+  selected: readonly CaseDiagnosisSelection[] | 'scored';
   completedCount: number;
   evidenceAvailable: boolean;
   evidenceKey: string;
@@ -44,7 +44,11 @@ export function ExperimentCaseDiagnosis({ projectId, id, caseId, selected, compl
   const { t, localeTag } = useI18n();
   const router = useRouter();
   const returnTo = sourceReturnTo ?? '/experiments/' + encodeURIComponent(id) + '/cases/' + encodeURIComponent(caseId);
-  const [runs, setRuns] = useState<CaseDiagnosisRun[]>();
+  const [history, setHistory] = useState<{ key: string; runs: CaseDiagnosisRun[]; candidates?: CaseDiagnosisResult[] }>();
+  const historyKey = JSON.stringify([projectId, id, caseId, selection === 'scored' ? evidenceKey : null]);
+  const current = history?.key === historyKey ? history : undefined;
+  const runs = current?.runs;
+  const selected = resolveCaseDiagnosisScores(selection, current?.candidates);
   const [historyError, setHistoryError] = useState('');
   const [historyRetry, setHistoryRetry] = useState(0);
   const [previewRetry, setPreviewRetry] = useState(0);
@@ -65,13 +69,13 @@ export function ExperimentCaseDiagnosis({ projectId, id, caseId, selected, compl
     const controller = new AbortController();
     api.list(projectId, id, caseId, controller.signal).then(data => {
       if (controller.signal.aborted) return;
-      setRuns(data.runs);
+      setHistory({ key: historyKey, runs: data.runs, candidates: data.candidates });
       setHistoryError('');
     }, failure => {
       if (!controller.signal.aborted) setHistoryError(errorMessage(failure));
     });
     return () => controller.abort();
-  }, [projectId, id, caseId, historyRetry]);
+  }, [projectId, id, caseId, historyRetry, historyKey]);
 
   useEffect(() => {
     if (!selectionKey) return;
@@ -180,6 +184,8 @@ function SnapshotDetails({ projectId, snapshot }: { projectId: string; snapshot:
     <summary className="cursor-pointer text-foreground-secondary">{t(label + 'diagnosisSnapshot')}</summary>
     <dl className="mt-3 space-y-2">
       <div><dt className="font-medium">{t(label + 'executionInput')}</dt><dd className="whitespace-pre-wrap break-words">{snapshot.input}</dd></div>
+      {snapshot.trigger && <div><dt className="font-medium">{t(label + 'triggerDescription')}</dt>
+        <dd className="whitespace-pre-wrap break-words">{snapshot.trigger.description}</dd></div>}
       <div><dt className="font-medium">{t(label + 'actualOutput')}</dt><dd className="whitespace-pre-wrap break-words">{snapshot.actualOutput || '—'}</dd></div>
       <div><dt className="font-medium">{t(label + 'referenceAnswer')}</dt><dd className="whitespace-pre-wrap break-words">{snapshot.referenceOutput ?? '—'}</dd></div>
       <div><dt className="font-medium">{t(label + 'trajectory')}</dt><dd>{snapshot.traceId ? <>

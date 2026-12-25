@@ -109,11 +109,10 @@ const CONTINUOUS_OPTIMIZATION_ITEM: SidebarNavItem = {
     children: [
         {
             key: 'skill',
-            href: '/skills',
-            labelKey: 'nav.skillWorkspace',
+            href: '/skill-opt',
+            labelKey: 'optimization.experiments.title',
             icon: 'skill',
             matchPrefixes: [
-                '/skill-workbench',
                 '/skills',
                 '/skill-history',
                 '/skill-detail',

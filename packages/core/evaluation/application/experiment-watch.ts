@@ -1,4 +1,4 @@
-import { matchesExperimentTraceAgent } from '../interfaces/experiment-agent-identity';
+import { matchesExperimentTraceAgent, specificWatchAgent } from '../interfaces/experiment-agent-identity';
 import { sameExperimentEvaluator } from './experiment-case-progress';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
@@ -47,7 +47,7 @@ export function createExperimentWatch({ records, observation, projection, readFr
       const jobs = refs.map(ref => {
         const evaluator = evaluators.get(ref);
         if (!evaluator) throw new Error('Unknown watch evaluator');
-        return { evaluator, input: { caseId: item.id, allowMissingReference: true, taskInput: item.input, output: item.output,
+        return { evaluator, input: { caseId: item.id, allowMissingReference: true, taskInput: item.input, datasetInput: item.datasetInput, output: item.output,
           reference: item.reference, referencePoints: item.referencePoints, referenceTrajectory: item.referenceTrajectory,
           trajectory: { artifact: item.artifact!, traceId: item.traceId } } };
       });
@@ -76,13 +76,14 @@ export function createExperimentWatch({ records, observation, projection, readFr
   async function scan(context: WorkspaceContext, claim: ExperimentWatchClaim) {
     const { plan } = claim;
     if (plan.mode !== 'score_only' || !plan.watch) return;
+    const selectedAgent = specificWatchAgent(plan.watch);
     const page = await observation.listIndexedTraceDetails(context, { cursor: claim.cursor, limit: 50, ownReceiptsOnly: true });
     const seen = new Set(plan.evidence.map(item => item.traceId));
     for (const trace of page.items) {
       context.signal?.throwIfAborted();
       if (seen.has(trace.traceId) || trace.startedAt <= claim.enabledAt || trace.status !== 'success' || trace.indexing) continue;
       const root = projection.summarize(trace).find(row => !row.isSubagent);
-      if (!root || !matchesExperimentTraceAgent(plan.watch, root.agentName, root.framework, root.platform)) continue;
+      if (!root || (selectedAgent && !matchesExperimentTraceAgent(selectedAgent, root.agentName, root.framework, root.platform))) continue;
       if (!outputSpan(trace)) continue;
       const frozen = await observation.freeze(context, trace.traceId, { revision: trace.revision },
         'experiment-watch:' + claim.id + ':' + trace.revision).catch(error => {

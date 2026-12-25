@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createTranslator, localeTag, parseLocale, resolveLocale } from '../../../../../apps/web/src/i18n/messages';
+import { buildFaultPathSteps } from '../../../../../apps/web/src/lib/modules/diagnosis/trace-display/fault-path';
 
 test('retains the old common dictionary and uses the selected language', () => {
   for (const locale of ['zh', 'en']) {
@@ -56,6 +57,25 @@ test('interpolates Harbor reliability labels in both languages', () => {
   assert.equal(en('evaluation.benchmarkExperimentForm.recommendedMinTimeout', { seconds: 900 }), 'Recommended minimum: 900s (from task timeout settings)');
 });
 
+test('Agent labels follow the locale without translating recorded names or configuration examples', () => {
+  const zh = createTranslator('zh');
+  const en = createTranslator('en');
+  assert.equal(zh('evaluation.agentVersions.version'), '智能体版本');
+  assert.equal(en('evaluation.agentVersions.version'), 'Agent version');
+  assert.equal(zh('evaluation.experimentTraceSource.destination'), '智能体 / 主机');
+  assert.equal(en('evaluation.experimentTraceSource.destination'), 'Agent / Host');
+  assert.equal(zh('evaluation.flow.allAgents'), '全部智能体');
+  assert.equal(en('evaluation.flow.allAgents'), 'All Agents');
+  assert.match(zh('platform.clientInstall.autoGenOtherAgent'), /insight\.agent\(\)/);
+  const label = (locale: string, agent?: string) => buildFaultPathSteps(
+    [{ role: 'user', agent, content: 'Hello' }], locale,
+  ).find(step => step.kind === 'agent')?.meta;
+  assert.equal(label('zh'), '智能体');
+  assert.equal(label('en'), 'Agent');
+  assert.equal(label('zh', 'Agent'), 'Agent');
+  assert.equal(label('zh', 'build'), 'build');
+});
+
 test('the dictionaries carry the same keys and interpolation parameters', async () => {
   const [zh, en] = await Promise.all([
     import('../../../../../apps/web/src/i18n/zh.json').then(module => module.default),
@@ -64,7 +84,11 @@ test('the dictionaries carry the same keys and interpolation parameters', async 
   assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort());
   const parameters = (message: string) => [...new Set([...message.matchAll(/\{\{(\w+)\}\}/g)].map(match => match[1]))].sort();
   const english: Record<string, string> = en;
+  // Exclude placeholders, product names and literal identifiers in configuration examples.
+  const copy = (text: string) => text.replace(/\{\{\w+\}\}|Agent[- ][Ii]nsight|Pi Agent|insight\.agent\(\)|(?:dify|support)-agent/g, '');
   for (const [key, message] of Object.entries(zh)) {
     assert.deepEqual(parameters(message), parameters(english[key]), key);
+    assert.doesNotMatch(copy(message), /\b(?:sub[ -]?)?agents?\b/i, key);
+    assert.doesNotMatch(copy(english[key]), /智能体|\b(?:agents?|AGENTS?)\b/, key);
   }
 });

@@ -7,17 +7,17 @@ import { createEvaluationClient, type EvaluatorDescriptor, type EvaluatorRef, ty
 import { createExperimentManagementApi } from '@/lib/api/modules/evaluation/experiment-management';
 import type { BenchmarkCaseResult } from '@/lib/api/modules/evaluation/benchmark';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
-import { casePageParams, type ExperimentCasePage } from '@/lib/modules/evaluation/experiment-case-page';
+import { casePageParams, experimentCaseHref, type ExperimentCasePage } from '@/lib/modules/evaluation/experiment-case-page';
 import { harborSkillGroup, harborCaseCanRerun, harborCaseEvidence, harborCaseFailed, harborCaseProgressLabel, harborMetrics, isHarborTrajectoryScore } from '@/lib/modules/evaluation/harbor-report';
 import { useI18n } from '@/i18n/provider';
 import { evaluationFailureMessage, evaluationPublicText } from '@/lib/shared/evaluation-public-text';
-import { BenchmarkArtifactItem, stateNames, verdictNames } from './BenchmarkResultView';
-import { CaseEvidence, ExecutionFailureNotice, ExperimentCaseDetail, experimentCaseAction, ScoreGroup, useCaseDiagnosisSelection } from './ExperimentCaseDetail';
+import { BenchmarkArtifactItem, BenchmarkCaseDetails, stateNames, verdictNames } from './BenchmarkResultView';
+import { CaseEvidence, ExecutionFailureNotice, experimentCaseAction, ScoreGroup, useCaseDiagnosisSelection } from './ExperimentCaseDetail';
 import { ExperimentCaseDiagnosis } from './ExperimentCaseDiagnosis';
 import type { DiagnosableCaseScore } from './ExperimentCaseScoreCard';
 import { useHarborReport } from './HarborExperimentReport';
 import { ReliabilityEvidenceCard } from './ReliabilityPanel';
-import { truncate } from './ExperimentReportPresentation';
+import { ExperimentBackButton, truncate } from './ExperimentReportPresentation';
 import { useEvaluationMutation } from './useEvaluationMutation';
 import { ExperimentComments } from './ExperimentManagement';
 
@@ -83,7 +83,7 @@ function HarborScoreCard({ projectId, item, name, diagnosis, adjustment, onDiagn
   </div>;
 }
 
-export function HarborExperimentCaseDetail({ projectId, id, caseId, returnPage = { cursors: [] }, onBack }: {
+export function BenchmarkExperimentCaseDetail({ projectId, id, caseId, returnPage = { cursors: [] }, onBack }: {
   projectId: string; id: string; caseId: string; returnPage?: ExperimentCasePage; onBack?: () => void;
 }) {
   const { t } = useI18n();
@@ -98,19 +98,21 @@ export function HarborExperimentCaseDetail({ projectId, id, caseId, returnPage =
   const item = report?.cases.find(row => row.caseId === caseId);
   const skillSnapshot = item?.skillGroup && harborSkillGroup(report?.agentSkill, item.skillGroup);
   const status = report?.status;
-  const evaluatorKey = report?.benchmark.key === 'harbor' ? report.benchmark.evaluatorKey : undefined;
+  const isHarbor = report?.benchmark.key === 'harbor';
+  const evaluatorKey = isHarbor ? report.benchmark.evaluatorKey : undefined;
   const runId = item?.execution.runId;
   const evaluationId = item?.evaluation?.evaluationId;
   const runStatus = item?.runStatus;
   const linksPending = report?.traceLinksPending;
   const traceId = item?.execution.traceId;
   useEffect(() => {
+    if (!isHarbor) return;
     const request = new AbortController();
     void evaluation.listEvaluators(projectId, request.signal).then(({ items }) => {
       if (!request.signal.aborted) setDescriptors(items);
     }, () => {});
     return () => request.abort();
-  }, [projectId]);
+  }, [projectId, isHarbor]);
   useEffect(() => {
     if (!evaluatorKey || !runId) return;
     const request = new AbortController();
@@ -124,10 +126,8 @@ export function HarborExperimentCaseDetail({ projectId, id, caseId, returnPage =
     return () => request.abort();
   }, [projectId, id, caseId, revision, status, evaluatorKey, runId, runStatus, evaluationId, linksPending, traceId]);
 
-  const reportPath = '/experiments/' + encodeURIComponent(id);
-  const casePath = reportPath + '/cases/' + encodeURIComponent(caseId) + '?' + casePageParams(returnPage);
-  const backPath = reportPath + '?' + casePageParams({ ...returnPage, focus: caseId });
-  const title = item?.instruction ? truncate(item.instruction, 60) : item?.externalCaseId;
+  const casePath = experimentCaseHref(id, caseId, casePageParams(returnPage).toString());
+  const title = isHarbor && item?.instruction ? truncate(item.instruction, 60) : item?.externalCaseId ?? item?.caseId;
   const canRerun = Boolean(item && status && harborCaseCanRerun(item, status));
   const historical = item?.execution.submissionSource === 'legacy';
   const results = scoring?.results ?? [];
@@ -155,20 +155,17 @@ export function HarborExperimentCaseDetail({ projectId, id, caseId, returnPage =
   const expectsTrajectory = scoring?.evaluators.some(ref => isTrajectoryEvaluator(ref, descriptors ?? []));
   const trajectoryPlaceholder = scoring && (descriptors || !scoring.evaluators.length)
     ? t(expectsTrajectory ? 'evaluation.harborReport.waitingForTrajectoryScores' : 'evaluation.harborReport.noTrajectoryEvaluator') : undefined;
-  if (report && report.benchmark.key !== 'harbor') {
-    return <ExperimentCaseDetail projectId={projectId} id={id} caseId={caseId} returnPage={returnPage} onBack={onBack} />;
-  }
   return <>
-    <div className="mb-3.5 flex flex-wrap items-center gap-3">
-      {onBack ? <button type="button" style={experimentCaseAction} onClick={onBack}>‹ {t('evaluation.experimentCaseDetail.backToSkillExperiment')}</button>
-        : <Link href={backPath} style={experimentCaseAction}>‹ {t('evaluation.experimentCaseDetail.backToExperiment')}</Link>}
-      {title && <span className="max-w-[520px] truncate text-[13px] font-semibold" title={item?.instruction}>{title}</span>}
+    <div className="mb-3 flex flex-wrap items-center gap-3">
+      <ExperimentBackButton fromCase={{ id, caseId, returnPage }} onBack={onBack} />
+      {title && <span className="max-w-[min(100%,520px)] truncate text-[13px] font-semibold" title={item?.instruction}>{title}</span>}
+      {report && !isHarbor && <span className="break-words text-xs text-foreground-muted">{evaluationPublicText(report.benchmark.displayName)}</span>}
       <span className="flex-1" />
-      {item && item.execution.submissionSource !== 'imported' && <button type="button" style={experimentCaseAction}
+      {isHarbor && item && item.execution.submissionSource !== 'imported' && <button type="button" style={experimentCaseAction}
         className="disabled:opacity-50" disabled={!canRerun || operation.busy}
         onClick={rerun}>↻ {t('evaluation.harborReport.rerunCase')}</button>}
       {traceId ? <Link href={'/trace/' + encodeURIComponent(traceId)} className="text-xs text-primary hover:underline">
-        {t('evaluation.harborReport.viewExecutionTrace')} →
+        {t(isHarbor ? 'evaluation.harborReport.viewExecutionTrace' : 'evaluation.benchmarkResultView.viewTrace')} →
       </Link> : item?.traceStatus && <span className="text-xs text-foreground-muted">{t('evaluation.harborReport.traceStatus.' + item.traceStatus)}</span>}
     </div>
     {notice && <p role="status" className="mb-3 text-xs text-foreground-muted">{notice}</p>}
@@ -180,11 +177,13 @@ export function HarborExperimentCaseDetail({ projectId, id, caseId, returnPage =
     </div>}
     {!report && error === undefined && <p role="status" className="text-sm text-foreground-muted">{t('evaluation.experimentCaseDetail.loadingCase')}</p>}
     {report && !item && <p role="alert" className="text-sm text-error">{t('web.errors.evaluationDetails.experimentCaseNotFound')}</p>}
-    {item && report && <>
+    {item && report && !isHarbor && <BenchmarkCaseDetails projectId={projectId} experimentId={id} item={item}
+      evaluatorKey={report.benchmark.evaluatorKey} casePath={casePath} />}
+    {item && report && isHarbor && <>
       {item.skillGroup && report.agentSkill && <div className="mb-3 break-all rounded-md border border-border p-3 text-sm">
         <strong>{report.agentSkill.name}</strong>
         {report.agentSkill.groups.length === 2 && <> · {t(item.skillGroup === 'skill' ? 'evaluation.benchmarkSkill.skill' : 'evaluation.benchmarkSkill.control')}</>}
-        {' · '}{skillSnapshot ? 'v' + skillSnapshot.version : t('skillWorkbench.workbenchExperiments.withoutSkill')}
+        {' · '}{skillSnapshot ? 'v' + skillSnapshot.version : t('evaluation.skillExperiments.withoutSkill')}
         {item.runStatus === 'evaluated' && <> · {t('evaluation.benchmarkSkill.verified')}</>}
         {skillSnapshot?.contentSha256 && <div className="mt-1 font-mono text-xs text-foreground-muted">SKILL.md SHA-256 · {skillSnapshot.contentSha256}</div>}
       </div>}
@@ -210,7 +209,7 @@ export function HarborExperimentCaseDetail({ projectId, id, caseId, returnPage =
       <ScoreGroup projectId={projectId} id={id} title={t('evaluation.customEvaluatorWorkspace.trajectoryEvaluation')}
         rows={additional.filter(trajectory)} descriptors={descriptors ?? []} trajectory traceId={traceId ?? undefined} onChanged={refresh}
         diagnosis={diagnosis.selection} allowRetry={!historical} emptyMessage={trajectoryPlaceholder} />
-      <ExperimentCaseDiagnosis projectId={projectId} id={id} caseId={caseId} selected={diagnosis.selectedScores}
+      <ExperimentCaseDiagnosis projectId={projectId} id={id} caseId={caseId} returnTo={casePath} selected={diagnosis.selectedScores}
         completedCount={diagnosis.scores.length} evidenceAvailable={Boolean(traceId || item.submissions.length || item.evidenceArtifacts.length)}
         evidenceKey={JSON.stringify([item.execution.runId, evaluationId, traceId])} onBusyChange={setDiagnosisBusy} />
       <div className="mt-3.5 rounded-[10px] border border-border bg-card px-4 py-3.5">

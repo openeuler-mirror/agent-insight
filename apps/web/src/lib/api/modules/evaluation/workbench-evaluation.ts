@@ -1,9 +1,8 @@
 import { createUiError } from '../../../../i18n/client-message';
-import type { BenchmarkAgentOptions, BenchmarkRuntimeDefinition, BenchmarkSelection } from './benchmark';
-import type { EvaluatorAttemptOptions, EvaluatorConfiguration, EvaluatorExecutionConfiguration } from './workbench-run-options';
-import { createEvaluationClient, type EvaluatorRef, type ExperimentEvidence } from './evaluation';
+import type { BenchmarkAgentOptions, BenchmarkRuntimeDefinition } from './benchmark';
+import type { EvaluatorRef, ExperimentEvidence } from './evaluation';
+import type { AgentEvaluationVersionRef } from './agent-evaluation-versions';
 import { requestJson, requestResponse } from '../../shared/json-request';
-import type { WorkbenchTask } from '../optimization/skill-workbench';
 
 export function isNativeWorkbenchExperiment(id: string) {
   return id.startsWith('wb-native-exp-');
@@ -12,7 +11,6 @@ export function isNativeWorkbenchExperiment(id: string) {
 export interface WorkbenchAsset {
   name: string;
   version: number;
-  sessionId?: string;
 }
 
 export interface WorkbenchStaticEvaluation {
@@ -45,23 +43,34 @@ export interface WorkbenchStaticEvaluation {
   };
 }
 
-export interface WorkbenchStaticRun {
-  kind: 'running' | 'done' | 'failed';
-  overview?: WorkbenchStaticEvaluation;
-  task?: WorkbenchTask | null;
-  reused: boolean;
-}
-
 export type WorkbenchPreset = 'trigger' | 'use-case' | 'skill-ab';
 export type WorkbenchDatasetRef = { id: string; revision: string; digest: string };
 export type WorkbenchDataset = WorkbenchDatasetRef & {
   name: string;
   caseCount: number;
-  datasetKind?: 'ideal_output' | 'benchmark';
   eligiblePresets: WorkbenchPreset[];
 };
 
+export interface ExperimentFinding {
+  traceIds?: string[];
+  basis?: string;
+  reviewedAt?: string;
+  id: string;
+  title: string;
+  category: 'business' | 'process' | 'exception' | 'trigger';
+  caseIds: string[];
+  change: string;
+}
+
 export interface WorkbenchExperiment {
+  review?: {
+    failed: number;
+    findings: ExperimentFinding[];
+    agent?: string;
+    model?: string;
+    host?: string;
+    evaluators: string[];
+  };
   id: string;
   name: string;
   preset: WorkbenchPreset | 'retest';
@@ -99,6 +108,12 @@ export interface WorkbenchExperimentCatalog {
   }[];
 }
 
+type EvaluatorConfiguration = Record<string, Record<string, string | number | boolean>>;
+interface EvaluatorAttemptOptions { attemptTimeoutSeconds: number; maxRetries: number }
+type EvaluatorExecutionConfiguration = {
+  overrides: Record<string, EvaluatorAttemptOptions>;
+} & ({ mode: 'system' } | { mode: 'uniform'; uniform: EvaluatorAttemptOptions });
+
 interface WorkbenchExperimentConfiguration {
   name?: string;
   preset: WorkbenchPreset;
@@ -106,26 +121,9 @@ interface WorkbenchExperimentConfiguration {
   evaluatorConfigs?: EvaluatorConfiguration;
   evaluatorExecutionConfig?: EvaluatorExecutionConfiguration;
   compareVersion?: number;
+  disableSkill?: boolean;
   versionAEnabled?: boolean;
   versionBEnabled?: boolean;
-}
-
-type AgentSkill = NonNullable<BenchmarkSelection['agentSkill']>;
-export type WorkbenchSkillGroups = NonNullable<AgentSkill['groups']>;
-
-export function workbenchSkillGroups(version: number, versions: number[], draft?: WorkbenchExperimentConfiguration,
-  benchmark?: AgentSkill): WorkbenchSkillGroups {
-  if (benchmark?.compare) return benchmark.groups ?? { control: null, skill: benchmark.version };
-  const other = versions.find(candidate => candidate !== version);
-  const control = draft?.versionAEnabled === false ? null : version;
-  const skill = draft?.versionBEnabled === false ? null : draft?.compareVersion ?? other;
-  return skill === undefined ? { control: null, skill: version } : { control, skill };
-}
-
-export function workbenchBenchmarkSkill(name: string, version: number, groups?: WorkbenchSkillGroups): AgentSkill {
-  // Keep the original wire format for the historical no-Skill vs current version pairing.
-  return { name, version, compare: !!groups,
-    ...(groups && (groups.control !== null || groups.skill !== version) && { groups }) };
 }
 
 type ExecutionOptions = {
@@ -139,7 +137,7 @@ type ExecutionOptions = {
 export type WorkbenchTraceInput = { traceId: string; revision: string };
 
 export type WorkbenchExperimentDraft = WorkbenchExperimentConfiguration & (
-  | (ExecutionOptions & { traceSource: 'generate'; dataset: WorkbenchDatasetRef; caseIds: string[] })
+  | (ExecutionOptions & { traceSource: 'generate'; dataset: WorkbenchDatasetRef; caseIds: string[]; agentVersion?: AgentEvaluationVersionRef })
   | { traceSource: 'existing'; preset: 'use-case'; evidence: ExperimentEvidence[]; watchMode?: boolean; dataset?: WorkbenchDatasetRef; caseIds?: string[] }
   | (ExecutionOptions & { traceSource: 'existing'; preset: 'skill-ab'; traces: WorkbenchTraceInput[] })
 );
@@ -176,27 +174,7 @@ export function createWorkbenchEvaluationApi(transport: typeof fetch = fetch) {
   }
   return {
     async staticEvaluation(projectId: string, asset: WorkbenchAsset, signal?: AbortSignal) {
-      const query = asset.sessionId ? '?' + new URLSearchParams({ sessionId: asset.sessionId }) : '';
-      return staticEvaluationBody(await requestJson(transport, evaluations(projectId, asset) + query, signal), asset);
-    },
-    async runStaticEvaluation(projectId: string, asset: WorkbenchAsset, force: boolean, key: string, signal?: AbortSignal) {
-      const body = await post(evaluations(projectId, asset), {
-        sessionId: asset.sessionId,
-        formalAsset: !asset.sessionId,
-        force,
-      }, key, signal) as WorkbenchStaticRun | undefined;
-      if (!body || !['running', 'done', 'failed'].includes(body.kind) || typeof body.reused !== 'boolean') responseError();
-      if (body.overview) staticEvaluationBody(body.overview, asset);
-      return body;
-    },
-    async reusableBenchmarkPlan(projectId: string, asset: WorkbenchAsset, item: WorkbenchExperiment, signal?: AbortSignal) {
-      const { experiment } = await createEvaluationClient(transport).getExperimentReport(projectId, item.id, signal);
-      const plan = experiment.plan;
-      if (experiment.id !== item.id || plan.mode !== 'benchmark' || plan.agentSkill?.name !== asset.name ||
-          plan.agentSkill.version !== asset.version || item.preset !== (plan.agentSkill.compare ? 'skill-ab' : 'use-case')) {
-        throw createUiError('skillWorkbench.workbenchExperiments.configurationUnavailable');
-      }
-      return plan;
+      return staticEvaluationBody(await requestJson(transport, evaluations(projectId, asset), signal), asset);
     },
     async experiments(projectId: string, asset: WorkbenchAsset, signal?: AbortSignal, reuseFromExperimentId?: string) {
       const query = new URLSearchParams({ version: String(asset.version) });
@@ -210,7 +188,7 @@ export function createWorkbenchEvaluationApi(transport: typeof fetch = fetch) {
     },
     async createExperiment(projectId: string, asset: WorkbenchAsset, input: WorkbenchExperimentDraft, key: string, signal?: AbortSignal) {
       const body = await post(skills(projectId, asset.name) + '/experiments', {
-        ...input, sessionId: asset.sessionId, version: asset.version,
+        ...input, version: asset.version,
       }, key, signal) as CreatedWorkbenchExperiment | undefined;
       if (typeof body?.experiment?.id !== 'string' || !body.experiment.id || !Array.isArray(body.selectedCaseIds) ||
           !body.selectedCaseIds.length || body.selectedCaseIds.some(id => typeof id !== 'string' || !id) ||
@@ -219,8 +197,9 @@ export function createWorkbenchEvaluationApi(transport: typeof fetch = fetch) {
             body.experiment.preset !== input.preset)) responseError();
       return body;
     },
-    async generateTriggerDataset(projectId: string, name: string, modelConfigId: string | undefined, key: string, signal?: AbortSignal) {
-      const body = await post(skills(projectId, name) + '/trigger-datasets', { modelConfigId }, key, signal) as
+    async generateTriggerDataset(projectId: string, name: string, modelConfigId: string | undefined, key: string,
+      signal?: AbortSignal, datasetName?: string, skillVersion?: number) {
+      const body = await post(skills(projectId, name) + '/trigger-datasets', { modelConfigId, datasetName, skillVersion }, key, signal) as
         { dataset?: WorkbenchDataset } | undefined;
       const dataset = body?.dataset;
       if (!dataset?.id || !dataset.revision || !dataset.digest || !Array.isArray(dataset.eligiblePresets) ||

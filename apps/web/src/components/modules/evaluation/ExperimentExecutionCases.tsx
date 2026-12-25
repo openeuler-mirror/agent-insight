@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, type ReactNode } from 'react';
+import { FlowPage } from './ExperimentFlow';
 import { Search, X } from 'lucide-react';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
@@ -35,6 +36,7 @@ export function ExperimentExecutionCases({ cases, selected, reliability, faultMo
 }) {
   const { t, locale, localeTag } = useI18n();
   const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
   const needle = query.trim().toLowerCase();
   const compact = /^[\da-z\s._:/-]+$/.test(needle) ? needle.replace(/[^\da-z]/g, '') : '';
   const presentation = benchmark?.presentation?.caseTable;
@@ -47,6 +49,9 @@ export function ExperimentExecutionCases({ cases, selected, reliability, faultMo
       return value.includes(needle) || (compact && value.replace(/[^\da-z]/g, '').includes(compact));
     });
   });
+  const pages = Math.max(1, Math.ceil(matched.length / 8));
+  const current = Math.min(page,pages);
+  const visible = matched.slice((current-1)*8,current*8);
   const fallbackColumns: BenchmarkColumn[] = [
     { path: 'externalCaseId', label: t('evaluation.datasetParity.harborTaskIdentifier'), type: 'code' },
     { path: 'input', label: t('evaluation.datasetParity.harborTaskInstruction'), type: 'text' },
@@ -80,9 +85,9 @@ export function ExperimentExecutionCases({ cases, selected, reliability, faultMo
       <div className="relative w-full max-w-[420px]">
         <Search aria-hidden className="pointer-events-none absolute left-2.5 top-2.5 size-3.5 text-foreground-muted" />
         <Input className="h-8" style={{ paddingInlineStart: 32, paddingInlineEnd: query ? 32 : 10 }}
-          value={query} onChange={event => setQuery(event.target.value)} aria-label={searchLabel} placeholder={searchLabel} />
+          value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} aria-label={searchLabel} placeholder={searchLabel} />
         {query && <button type="button" className="absolute right-2 top-2 text-foreground-muted"
-          aria-label={t(casesCopy + 'clearCaseSearch')} onClick={() => setQuery('')}><X aria-hidden className="size-4" /></button>}
+          aria-label={t(casesCopy + 'clearCaseSearch')} onClick={() => { setQuery(''); setPage(1); }}><X aria-hidden className="size-4" /></button>}
       </div>
       {needle && <span className="text-xs text-foreground-muted">{t(casesCopy + 'matchCount', { count: matched.length })}</span>}
     </div>
@@ -95,7 +100,7 @@ export function ExperimentExecutionCases({ cases, selected, reliability, faultMo
             {evaluationPublicText(column.label)}
           </th>)}
         </tr></thead>
-        <tbody className="divide-y divide-border">{matched.map(item => {
+        <tbody className="divide-y divide-border">{visible.map(item => {
           const checked = selected.has(item.id);
           return <tr key={item.id} className={'cursor-pointer hover:bg-background-secondary' + (checked ? ' bg-primary-subtle' : '')}
             onClick={() => select(item.id, !checked)}>
@@ -110,7 +115,7 @@ export function ExperimentExecutionCases({ cases, selected, reliability, faultMo
             })}
           </tr>;
         })}</tbody>
-      </table> : matched.map(item => <label key={item.id}
+      </table> : visible.map(item => <label key={item.id}
         className={'flex cursor-pointer gap-2.5 border-b border-border px-3 py-2.5 ' + (selected.has(item.id) ? 'bg-primary-subtle' : '')}>
         <input type="checkbox" className="accent-primary" checked={selected.has(item.id)}
           aria-label={t(copy + 'toggleCase', { index: cases.indexOf(item) + 1 })} onChange={event => select(item.id, event.target.checked)} />
@@ -118,11 +123,16 @@ export function ExperimentExecutionCases({ cases, selected, reliability, faultMo
           <span className="block break-words text-xs font-bold">{reliability
             ? reliabilityCaseFaultLabel(item.values, faultModes, locale) || t(copy + 'unspecifiedFault')
             : truncateCasePreview(item.input, 120)}</span>
+          <span className="mt-1 block truncate text-[11px] text-foreground-muted">
+            {item.id} · {t('evaluation.flow.turnCount', { count: Array.isArray(item.values?.turns) ? item.values.turns.length : 1 })}
+            {item.expectedOutput && ' · ' + t('evaluation.flow.expectedOutput') + '  ' + item.expectedOutput}
+          </span>
           {renderCaseMeta?.(item)}
           {reliability && <span className="block truncate text-[11px] text-foreground-muted">{item.input || t(copy + 'noInput')}</span>}
         </span>
       </label>)}
       {!matched.length && <div className="p-4 text-xs text-foreground-muted">{t(needle ? casesCopy + 'noMatchingCases' : copy + 'noCases')}</div>}
     </div>
+    <FlowPage page={current} count={pages} onPage={setPage} />
   </section>;
 }

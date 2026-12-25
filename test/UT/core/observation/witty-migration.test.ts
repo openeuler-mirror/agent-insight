@@ -324,6 +324,7 @@ test('legacy collaborations round-trip through owner-scoped native records and r
   const workbenchReceipt = await history.apply(ctx, workbench);
   assert.ok(workbenchReceipt);
   await history.verify(ctx, workbenchReceipt);
+  await assert.rejects(history.verify({ ...ctx, principalId: 'account:another' }, workbenchReceipt));
   const live = createSkillGeneratorRecords(runner, ctx.projectId);
   await live.update(ctx, generator.value.id, record => { record.title = 'Edited by the owner'; });
   await assert.rejects(history.apply(ctx, generator));

@@ -67,7 +67,9 @@ export function validatePluginResult(value: DiagnosisPluginResult, descriptor: D
   if(value.report.payload!==undefined&&(!value.report.payload||typeof value.report.payload!=='object'||Array.isArray(value.report.payload)))throw pluginError('Invalid diagnosis report payload.','DIAGNOSIS_RESULT_INVALID');
   if(value.skills!==undefined&&(!Array.isArray(value.skills)||value.skills.some(skill=>!skill||typeof skill.name!=='string'||!Number.isSafeInteger(skill.version)||skill.version<=0)))throw pluginError('Invalid diagnosis skill baseline.','DIAGNOSIS_RESULT_INVALID');
   for (const finding of value.findings) {
-    if (!finding || typeof finding.code !== 'string' || typeof finding.explanation !== 'string' || !Array.isArray(finding.evidence)) throw pluginError('The analyzer returned an invalid finding.', 'DIAGNOSIS_RESULT_INVALID');
+    if (!finding || typeof finding.code !== 'string' || typeof finding.explanation !== 'string' ||
+        (finding.correctionGuidance !== undefined && typeof finding.correctionGuidance !== 'string') ||
+        !Array.isArray(finding.evidence)) throw pluginError('The analyzer returned an invalid finding.', 'DIAGNOSIS_RESULT_INVALID');
   }
   for (const section of value.report.sections) {
     if (!section || typeof section.title !== 'string' || !['markdown','table','metrics','evidence'].includes(section.type)) throw pluginError('Unsupported diagnosis report section.', 'DIAGNOSIS_RESULT_INVALID');

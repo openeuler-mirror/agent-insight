@@ -7,6 +7,12 @@ type StepState = 'completed' | 'running' | 'waiting' | 'pending' | 'failed' | 'c
 
 export function evaluatorFailureMessage(t: Translate, code?: string, fallback?: string) {
   switch (code ?? (fallback && /^[A-Z][A-Z0-9_]+$/.test(fallback) ? fallback : undefined)) {
+    case 'EXPERIMENT_SKILL_DISPATCH_FAILED': return t('evaluation.ordinaryCaseProgress.failure.dispatch');
+    case 'DEVICE_SKILL_ISOLATION_UNAVAILABLE': return t('evaluation.ordinaryCaseProgress.failure.isolation');
+    case 'DEVICE_SKILL_NOT_VERIFIED': return t('evaluation.ordinaryCaseProgress.failure.skillLoad');
+    case 'EXPERIMENT_DEVICE_TIMEOUT': return t('evaluation.ordinaryCaseProgress.failure.deviceTimeout');
+    case 'EXPERIMENT_DEVICE_EXECUTION_FAILED': return t('evaluation.ordinaryCaseProgress.failure.deviceExecution');
+    case 'EXPERIMENT_DEVICE_TARGET_UNAVAILABLE': return t('evaluation.ordinaryCaseProgress.failure.deviceUnavailable');
     case 'EXPERIMENT_EVALUATOR_TIMEOUT': return t('evaluation.ordinaryCaseProgress.failure.timeout');
     case 'MODEL_COMPLETION_TRUNCATED':
     case 'EXPERIMENT_JUDGE_OUTPUT_TRUNCATED': return t('evaluation.ordinaryCaseProgress.failure.truncated');

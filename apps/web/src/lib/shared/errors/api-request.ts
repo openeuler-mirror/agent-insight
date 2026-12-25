@@ -25,6 +25,8 @@ export class ApiRequestError extends Error {
 }
 
 const serviceErrorLabels: Record<string, string> = {
+  SKILL_TRACE_SOURCE_UNAVAILABLE: 'optimization.experiments.traceInvalid',
+  SKILL_TRACE_REPLAY_UNAVAILABLE: 'optimization.experiments.traceReplayUnavailable',
   VERIFIER_IMAGE_INVALID: 'evaluation.verifier.VERIFIER_IMAGE_INVALID',
   VERIFIER_DOCKER_UNAVAILABLE: 'evaluation.verifier.VERIFIER_DOCKER_UNAVAILABLE',
   VERIFIER_PULL_FAILED: 'evaluation.verifier.VERIFIER_PULL_FAILED',
@@ -133,7 +135,7 @@ const serviceErrorLabels: Record<string, string> = {
   EVALUATION_RESULT_UNSCORED: 'web.errors.migration.EVALUATION_RESULT_UNSCORED',
   EVALUATION_BATCH_RUNTIME_UNAVAILABLE: 'web.errors.evaluationBatches.runtimeUnavailable',
   EVALUATION_BATCH_OUTPUT_REQUIRED: 'web.errors.evaluationBatches.outputRequired',
-  WORKBENCH_COMPARE_VERSIONS_INVALID: 'skillWorkbench.workbenchExperiments.atLeastOneGroupMustUseASkill',
+  WORKBENCH_COMPARE_VERSIONS_INVALID: 'evaluation.skillExperiments.atLeastOneGroupMustUseASkill',
   GRAYSCALE_TASK_INVALID: 'web.errors.migration.GRAYSCALE_TASK_INVALID',
   GRAYSCALE_TASK_NOT_FOUND: 'web.errors.migration.GRAYSCALE_TASK_NOT_FOUND',
   GRAYSCALE_TASK_CONFLICT: 'web.errors.migration.GRAYSCALE_TASK_CONFLICT',

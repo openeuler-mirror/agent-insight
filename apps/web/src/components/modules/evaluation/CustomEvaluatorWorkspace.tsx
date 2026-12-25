@@ -7,7 +7,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/shared/ui/dialog';
 import { Input } from '@/components/shared/ui/input';
-import { MenuSelect } from '@/components/shared/ui/menu-select';
+import { ChoiceSelect } from '@/components/shared/ui/choice-select';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 import {
   createCustomEvaluatorApi, evaluatorVariables,
@@ -310,11 +310,11 @@ function EvaluatorSkills({ projectId, evaluatorId, version, skills, disabled, on
                 </div>
                 {item.description && <p className="line-clamp-2 text-xs text-foreground-secondary">{item.description}</p>}
                 <div className="mt-auto flex flex-wrap items-center gap-1.5">
-                  <select className="min-w-16 flex-1 rounded-md border border-border bg-background px-2 py-1 text-xs"
-                    aria-label={item.name + ' · ' + t('common.version')} value={selectedVersion ?? ''} disabled={!skill || request.busy}
-                    onChange={event => setVersions(previous => ({ ...previous, [key]: Number(event.target.value) }))}>
+                  <ChoiceSelect className="h-8 min-w-16 flex-1 text-xs"
+                    label={item.name + ' · ' + t('common.version')} value={selectedVersion ?? ''} disabled={!skill || request.busy}
+                    onValueChange={nextValue => setVersions(previous => ({ ...previous, [key]: Number(nextValue) }))}>
                     {item.versions.map(itemVersion => <option key={itemVersion.version} value={itemVersion.version}>v{itemVersion.version}</option>)}
-                  </select>
+                  </ChoiceSelect>
                   <button type="button" className={'ai-btn-s ' + actionClass} disabled={!skill || request.busy}
                     onClick={() => skill && showPreview(skill, false, true)}>{viewLabel}</button>
                   <button type="button" className={'ai-btn-p ' + actionClass} disabled={!skill || duplicate || request.busy}
@@ -546,14 +546,20 @@ function EvaluatorEditor({ projectId, initial, editing, version, firstPublicatio
         </section>
       </section>}
       {code && <>
-        <label className="block">{t('evaluation.customEvaluatorWorkspace.programmingLanguage')}<select className={field} value={code.language} onChange={event =>
-          setDraft({ ...draft, codeConfig: { ...code, language: event.target.value === 'python' ? 'python' : 'javascript' } })}>
-          <option value="python">Python</option><option value="javascript">JavaScript</option>
-        </select></label>
-        <label className="block">{t('evaluation.customEvaluatorWorkspace.scoringMethod')}<select className={field} value={code.scoreMode === 'pass-fail' ? 'pass-fail' : '0-100'} onChange={event =>
-          setDraft({ ...draft, codeConfig: { ...code, scoreMode: event.target.value === 'pass-fail' ? 'pass-fail' : '0-100' } })}>
-          <option value="0-100">0–100</option><option value="pass-fail">{t('evaluation.customEvaluatorWorkspace.passFail')}</option>
-        </select></label>
+        <label className="block">{t('evaluation.customEvaluatorWorkspace.programmingLanguage')}
+          <ChoiceSelect label={t('evaluation.customEvaluatorWorkspace.programmingLanguage')} className="mt-1 w-full" value={code.language}
+            onValueChange={nextValue =>
+              setDraft({ ...draft, codeConfig: { ...code, language: nextValue === 'python' ? 'python' : 'javascript' } })}>
+            <option value="python">Python</option><option value="javascript">JavaScript</option>
+          </ChoiceSelect>
+        </label>
+        <label className="block">{t('evaluation.customEvaluatorWorkspace.scoringMethod')}
+          <ChoiceSelect label={t('evaluation.customEvaluatorWorkspace.scoringMethod')} className="mt-1 w-full" value={code.scoreMode === 'pass-fail' ? 'pass-fail' : '0-100'}
+            onValueChange={nextValue =>
+              setDraft({ ...draft, codeConfig: { ...code, scoreMode: nextValue === 'pass-fail' ? 'pass-fail' : '0-100' } })}>
+            <option value="0-100">0–100</option><option value="pass-fail">{t('evaluation.customEvaluatorWorkspace.passFail')}</option>
+          </ChoiceSelect>
+        </label>
         <label className="block">{t('evaluation.customEvaluatorWorkspace.evaluationCode')}<textarea className={field + ' font-mono'} rows={12} spellCheck={false} required value={code.sourceCode}
           onChange={event => setDraft({ ...draft, codeConfig: { ...code, sourceCode: event.target.value } })} /></label>
       </>}
@@ -629,6 +635,25 @@ function CustomEvaluatorCard({ item, layout, deleting, onDelete }: {
         onClick={onDelete}>{t('common.delete')}</button>
     </div>
   </li>;
+}
+
+export function ExperimentEvaluatorCreator({ projectId, onClose, onSaved }: {
+  projectId: string; onClose(): void; onSaved(name: string): void;
+}) {
+  const { t } = useI18n();
+  const [draft] = useState<CustomEvaluator>(() => ({ id: 'custom-' + requestUuid(), name: '', description: '', category: 'res',
+    status: 'ready', evaluatorType: 'LLM', llmConfig: { systemPrompt: '' } }));
+  return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
+    <DialogContent className="max-h-[90dvh] max-w-4xl overflow-auto" onSubmit={event => event.stopPropagation()}>
+      <DialogTitle>{t(copy + 'newCustomEvaluator')}</DialogTitle>
+      <DialogDescription>{t('evaluation.flow.createEvaluatorHelp')}</DialogDescription>
+      <EvaluatorEditor projectId={projectId} initial={draft} editing={false} onCancel={onClose} onSave={async (item, _, signal) => {
+        const collection = await api.list(projectId, signal);
+        await api.replace(projectId, [item, ...collection.evaluators], collection.revision, signal);
+        if (!signal.aborted) onSaved(item.name);
+      }} />
+    </DialogContent>
+  </Dialog>;
 }
 
 export function CustomEvaluatorCatalog({ projectId, onCreateModeChange }: {
@@ -776,8 +801,8 @@ function EvaluatorVersionComparison({ projectId, id, view }: { projectId: string
     </label>
     {open && <section className="grid min-w-0 basis-full gap-3 rounded-md border border-border p-3" aria-label={t(copy + 'compareVersions')}>
       <div className="w-fit">
-        <MenuSelect title={t(copy + 'compareWithVersion')} value={compareId ?? ''} change={setVersion}
-          choices={candidates.map(item => ({ value: item.id,
+        <ChoiceSelect className="h-8 min-w-28 text-xs" label={t(copy + 'compareWithVersion')} value={compareId ?? ''} onValueChange={setVersion}
+          options={candidates.map(item => ({ value: item.id,
             label: 'v' + item.version + (item.version === view.publishedVersion ? t(copy + 'publishedVersion') : '') }))} />
       </div>
       <InsightReadState state={state} loading={t(copy + 'loadingVersionDifference')} />
@@ -844,10 +869,10 @@ export function CustomEvaluatorDetail({ projectId, id, version }: { projectId: s
     {!view && error === undefined && <p role="status" className="text-sm">{t('evaluation.customEvaluatorWorkspace.loadingVersions')}</p>}
     {view && <>
       <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
-        <MenuSelect title={t(copy + 'evaluatorVersion')} value={view.selected.id}
-          choices={view.versions.map(item => ({ value: item.id,
+        <ChoiceSelect className="h-8 min-w-28 text-xs" label={t(copy + 'evaluatorVersion')} value={view.selected.id}
+          options={view.versions.map(item => ({ value: item.id,
             label: 'v' + item.version + (item.version === view.publishedVersion ? t(copy + 'publishedVersion') : '') }))}
-          change={next => router.push(base + encodeURIComponent(id) + '?' + new URLSearchParams({ custom: '1', version: next }))} />
+          onValueChange={next => router.push(base + encodeURIComponent(id) + '?' + new URLSearchParams({ custom: '1', version: next }))} />
         {versionNote && <p className="whitespace-pre-wrap break-words text-foreground-muted">{versionNote}</p>}
         {view.readOnly && <p className="text-foreground-muted">{t(copy + 'historicalVersionReadOnly')}</p>}
         <EvaluatorVersionComparison projectId={projectId} id={id} view={view} />

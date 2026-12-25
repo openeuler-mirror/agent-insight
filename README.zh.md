@@ -59,7 +59,7 @@
 
 - 🧠 **诊断**：关联执行轨迹、运行上下文和异常事件，定位失败环节并查看诊断依据。
 
-- 🔁 **优化**：根据诊断结论生成 Skill 优化草稿，检查文件差异，通过用例复测或 A/B 测试验证改进效果。
+- 🔁 **优化**：根据诊断结论生成 Skill 优化草稿，检查文件差异，复测原用例并逐条对比实验结果。
 
 - 🔌**生态**：通过插件、Hook 或 OTLP 接入 JiuwenSwarm、xiaoO、OpenCode、DeepSeek Harness 等 Agent 框架和工具。
 
@@ -160,24 +160,19 @@ bash scripts/start-source.sh
 
 ### 生成 Skill
 
-进入 **持续优化 → Skill → 新对话 → 生成一个 Skill**。例如，输入“生成一个订单查询 Skill，缺少订单号时先追问，查不到订单时禁止编造物流信息”。检查 `SKILL.md` 和脚本后保存并发布。已有 Skill 也可以直接上传。
-
-![Skill Copilot 的三个起点](docs/images/skill-gen.png)
+在 **配置 → Skill 管理中心** 新建 Skill，选择上传或生成。例如，输入“生成一个订单查询 Skill，缺少订单号时先追问，查不到订单时禁止编造物流信息”。检查 `SKILL.md` 和脚本后保存并发布。
 
 ### 分析 Skill
 
-1. 选择版本，在 **Skill 评估** 中点击 **开始评估**，查看六维评分、问题证据和建议。
-2. 在 **Skill 实验** 中选择 **触发分析**。选择或生成同时包含“应触发”和“不应触发”用例的评测集。依次核对 Trace 来源、模型、用例、预期答案和评估器，再创建实验。
-3. 要检查真实执行结果或比较两个版本，使用 **用例分析** 或 **A/B 测试**。详见[逐步配置与报告](docs/zh/how-to/evaluation/skill-experiments.md)。
+1. 在指定版本的 **静态合规分析** 页面点击 **开始扫描**，查看分析标准、证据和建议。[打开方式](docs/zh/how-to/optimization/skills.md#创建和检查)
+2. 在 **评测集** 中创建 Skill 触发分析评测集，核对“应触发”和“不应触发”的用例。在 **实验** 中选择该评测集并运行。
+3. 要比较两个版本，复制实验，只改 Skill 版本。勾选两次实验，设定基线并[逐条对比](docs/zh/how-to/evaluation/skill-experiments.md)。
 
-![订单 Skill 的六维静态评估](docs/images/static.png)
-![三类 Skill 实验与历史记录](docs/images/experiment-types.png)
+![订单 Skill 静态扫描入口和六项分析标准](docs/images/static.png)
 
 ### 优化 Skill
 
-在 Skill Copilot 中选择工作版本并提交优化目标。检查修改的文件，可以下载草稿 ZIP，在本机安装后重跑原用例，再用新 Trace 评分。下载不会覆盖已激活的版本。[查看优化和验证流程](docs/zh/how-to/optimization/skills.md)
-
-![订单计算修复草稿和下载入口](docs/images/skill-optimization.png)
+在故障诊断的根因报告中点击 **前往 Skill 优化**，确认优化点并配置策略。数据集实验沿用原执行配置，轨迹实验补充执行配置后可以复测。没有可复测实验或下发失败时，可下载 ZIP 自行验证。[查看优化和验证流程](docs/zh/how-to/optimization/skills.md)
 
 ---
 

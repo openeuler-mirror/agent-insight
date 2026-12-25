@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "x-implementation-status": "implemented",
   "info": {
-    "title": "Agent Insight 调试执行、调试记录与 Skill 评测诊断 REST",
+    "title": "Agent Insight 调试执行、调试记录与 Skill 文档检查 REST",
     "version": "0.1.0"
   },
   "security": [

@@ -42,16 +42,16 @@ test('workbench mock uses existing browser contracts and shared resource routes'
   }
 
   try {
-    const { sessions } = await call('/optimization/skill-sessions?kind=workbench');
-    assert.equal(sessions.length, 2);
-    const repairFixture = sessions.find((item: { id: string }) => item.id === workbenchMockIds.session + 'static-repair');
-    assert.equal(repairFixture.workVersion, 2);
-    const sessionPath = '/optimization/skill-workbench/sessions/' + sessions[0].id;
-    const { session } = await call(sessionPath, 'PATCH', { activeView: 'evaluation' });
-    assert.equal(session.activeView, 'evaluation');
-    assert.ok(session.files['SKILL.md']);
-    const skillPath = '/evaluation/skill-workbench/skills/' + session.skillName;
-    const staticPath = skillPath + '/versions/' + session.workVersion + '/evaluations';
+    const removed = '/optimization/skill-workbench/sessions';
+    await call('/optimization/skill-sessions?kind=workbench', 'GET', undefined, undefined, 404);
+    await call(removed, 'POST', { title: 'Old workspace' }, undefined, 404);
+    await call(removed + '/old', 'GET', undefined, undefined, 404);
+    await call(removed + '/old/upload', 'POST', {}, undefined, 404);
+    await call(removed + '/old/optimization', 'POST', { action: 'repair-static-quality' }, undefined, 404);
+    const skillPath = '/evaluation/skill-workbench/skills/' + workbenchMockSkillName;
+    const staticPath = skillPath + '/versions/1/evaluations';
+    await call(staticPath + '?sessionId=old', 'GET', undefined, undefined, 400);
+    await call(staticPath, 'POST', { formalAsset: false, sessionId: 'old' }, 'draft', 400);
     await call(staticPath, 'GET', undefined, undefined, 401, 'demo', false);
     await call(staticPath, 'GET', undefined, undefined, 403, 'other');
     assert.equal((await call(staticPath)).gate.state, 'not_started');
@@ -66,20 +66,34 @@ test('workbench mock uses existing browser contracts and shared resource routes'
     const completed = await call(staticPath);
     assert.equal(completed.gate.state, 'passed');
     assert.ok(completed.evaluation.scores.scores);
-    assert.equal((await call(sessionPath)).session.tasks[0].status, 'completed');
 
     const { dataset } = await call(skillPath + '/trigger-datasets', 'POST', {}, 'trigger-one', 201);
     const stored = await call('/evaluation/datasets/' + dataset.id + '?revision=' + dataset.revision);
     assert.equal(stored.digest, dataset.digest);
+    const triggers = skillPath + '/trigger-datasets';
+    const named = await call(triggers, 'POST', { datasetName: '  物流异常回归  ' }, 'named', 201);
+    assert.equal(named.dataset.name, '物流异常回归');
+    assert.equal((await call('/evaluation/datasets/' + named.dataset.id)).name, '物流异常回归');
+    assert.equal((await call(triggers, 'POST', { datasetName: '物流异常回归' }, 'named', 201)).dataset.id, named.dataset.id);
+    await call(triggers, 'POST', { datasetName: '另一个名字' }, 'named', 409);
+    const versioned = await call(triggers, 'POST', { skillVersion: 2 }, 'pinned-version', 201);
+    assert.deepEqual((await call('/evaluation/datasets/' + versioned.dataset.id)).tags, ['skill-trigger', 'skill-version:2']);
+    await call(triggers, 'POST', { skillVersion: 1 }, 'pinned-version', 409);
+    await call(triggers, 'POST', { skillVersion: 3 }, 'missing-version', 404);
+    await call(triggers, 'POST', { skillVersion: 0 }, 'no-version', 400);
+    await call(triggers, 'POST', { skillVersion: '2' }, 'not-number', 400);
+    await call(triggers, 'POST', { datasetName: ' ' }, 'blank-name', 400);
+    await call(triggers, 'POST', { datasetName: 'x'.repeat(51) }, 'long-name', 400);
     assert.deepEqual(stored.cases.map((item: { values: { should_trigger: boolean } }) => item.values.should_trigger), [true, false]);
     const experimentsPath = skillPath + '/experiments';
-    const { executionTargets } = await call(experimentsPath + '?version=' + session.workVersion);
+    const { executionTargets } = await call(experimentsPath + '?version=1');
     const target = executionTargets[0];
     const draft = {
-      version: session.workVersion, sessionId: session.id, preset: 'trigger', traceSource: 'generate', name: 'Test',
+      version: 1, preset: 'trigger', traceSource: 'generate', name: 'Test',
       dataset: { id: dataset.id, revision: dataset.revision, digest: dataset.digest }, model: target.models[0],
       executionTarget: target.key, caseIds: stored.cases.map((item: { id: string }) => item.id),
     };
+    await call(experimentsPath, 'POST', { ...draft, sessionId: 'old' }, 'create-draft', 400);
     const created = await call(experimentsPath, 'POST', draft, 'create-one', 201);
     assert.deepEqual(created.selectedCaseIds, draft.caseIds);
     const taskPath = '/diagnosis/grayscale-tasks/' + created.grayscaleTaskId;
@@ -91,7 +105,7 @@ test('workbench mock uses existing browser contracts and shared resource routes'
     assert.equal(report.job.state, 'completed');
     assert.equal(report.results.length, 2);
     assert.equal((await call(experimentPath)).cases.length, 2);
-    const reused = await call(experimentsPath + '?version=' + session.workVersion + '&reuseFromExperimentId=' + created.experiment.id);
+    const reused = await call(experimentsPath + '?version=1&reuseFromExperimentId=' + created.experiment.id);
     assert.equal(reused.reusableDraft.dataset.digest, dataset.digest);
     assert.equal(reused.experiments[0].status, 'completed');
     const loadedTask = await call(taskPath);
@@ -108,7 +122,7 @@ test('workbench mock uses existing browser contracts and shared resource routes'
       referenceOutput: 'Expected order status\nsecond line',
     };
     const existing = await call(experimentsPath, 'POST', {
-      version: session.workVersion, sessionId: session.id, preset: 'use-case', traceSource: 'existing',
+      version: 1, preset: 'use-case', traceSource: 'existing',
       evidence: [selectedTrace], watchMode: true,
     }, 'create-from-trace', 201);
     assert.equal(existing.grayscaleTaskId, undefined);
@@ -120,7 +134,7 @@ test('workbench mock uses existing browser contracts and shared resource routes'
     assert.equal(scored.experiment.plan.evidence[0].revision, selectedTrace.revision);
     assert.equal(scored.experiment.plan.evidence[0].referenceOutput, selectedTrace.referenceOutput);
     await call(experimentsPath, 'POST', {
-      version: session.workVersion, sessionId: session.id, preset: 'use-case', traceSource: 'existing',
+      version: 1, preset: 'use-case', traceSource: 'existing',
       evidence: [{ ...selectedTrace, referenceOutput: 'not\0text' }],
     }, 'invalid-reference', 400);
     assert.equal((await call(scorePath)).watchMode, true);
@@ -185,7 +199,7 @@ test('workbench mock uses existing browser contracts and shared resource routes'
     await call('/evaluation/experiments/ordinary-experiment', 'PATCH', { watchMode: false }, undefined, 404);
 
     const gray = await call('/diagnosis/grayscale-tasks', 'POST', {
-      taskName: 'Compare task', taskDescription: 'Pinned Trace', skillName: session.skillName, versionA: 1, versionB: 2,
+      taskName: 'Compare task', taskDescription: 'Pinned Trace', skillName: workbenchMockSkillName, versionA: 1, versionB: 2,
       evaluators: [{ key: 'workbench-mock-evaluator', version: '1' }], autoEval: false,
       source: { kind: 'trace', traces: [{ traceId: observed.traceId, revision: observed.revision }] },
     }, 'new-gray-task', 201);
@@ -204,69 +218,21 @@ test('workbench mock uses existing browser contracts and shared resource routes'
     assert.equal(graded.caseStatesJson[observed.traceId].b.output, 'Delivered');
 
     const grayWithoutDescription = await call('/diagnosis/grayscale-tasks', 'POST', {
-      taskName: 'Compare without description', taskDescription: '', skillName: session.skillName, versionA: null, versionB: 2,
+      taskName: 'Compare without description', taskDescription: '', skillName: workbenchMockSkillName, versionA: null, versionB: 2,
       evaluators: [{ key: 'workbench-mock-evaluator', version: '1' }], autoEval: false,
       source: { kind: 'trace', traces: [{ traceId: observed.traceId, revision: observed.revision }] },
     }, 'gray-task-no-description', 201);
     assert.equal(grayWithoutDescription.taskName, 'Compare without description');
 
-
-    const repairSessionPath = '/optimization/skill-workbench/sessions/' + repairFixture.id;
-    const repairStatic = skillPath + '/versions/2/evaluations';
-    const repairPath = repairSessionPath + '/optimization';
-    assert.equal((await call(repairStatic)).gate.state, 'not_started');
-    await call(repairStatic, 'POST', { formalAsset: true }, 'static-blocked', 202);
+    const blockedStatic = skillPath + '/versions/2/evaluations';
+    assert.equal((await call(blockedStatic)).gate.state, 'not_started');
+    await call(blockedStatic, 'POST', { formalAsset: true }, 'static-blocked', 202);
     clock += 300;
-    const blocked = await call(repairStatic);
+    const blocked = await call(blockedStatic);
     assert.equal(blocked.gate.state, 'blocked');
     assert.equal(blocked.gate.highIssueCount, 1);
     assert.equal(blocked.evaluation.issues[0].severity, 'high');
-    const command = { action: 'repair-static-quality', staticEvaluationId: blocked.evaluation.id };
-    await call(repairPath, 'POST', command, undefined, 400);
-    await call(repairPath, 'POST', { ...command, extraneous: true }, 'repair-extra', 400);
-    await call(repairPath, 'POST', command, 'repair-unsigned', 401, 'demo', false);
-    await call(repairPath, 'POST', command, 'repair-foreign', 403, 'other');
-    await call(sessionPath + '/optimization', 'POST', command, 'repair-other', 409);
-    const repair = await call(repairPath, 'POST', command, 'repair-one', 202);
-    assert.equal(repair.task.status, 'running');
-    assert.equal(repair.session.optSessionId, repair.optSessionId);
-    const replay = await call(repairPath, 'POST', command, 'repair-one', 202);
-    assert.equal(replay.reused, true);
-    assert.equal(replay.optSessionId, repair.optSessionId);
-    assert.equal((await call(repairPath)).optimization.id, repair.optSessionId);
-    const optimizationPath = '/optimization/skill-opt';
-    assert.equal((await call(optimizationPath + '/sessions/' + repair.optSessionId)).session.iterations.length, 0);
-    assert.equal((await call(optimizationPath + '/plan?sessionId=' + repair.optSessionId)).plan.status, 'running');
-    const candidatesPath = '/optimization/skill-workbench/skills/' + session.skillName + '/optimizations?version=2';
-    assert.equal((await call(candidatesPath)).records[0].status, 'optimizing');
-    clock += 300;
-    assert.equal((await call(candidatesPath)).records[0].status, 'retesting');
-    clock += 300;
-    const candidate = (await call(candidatesPath)).records[0];
-    assert.equal(candidate.status, 'retest_passed');
-    assert.equal(candidate.hasRetestableSource, true);
-    assert.ok(candidate.diff.some((file: { path: string; before: string; after: string }) =>
-      file.path === 'SKILL.md' && file.before !== file.after));
-    assert.ok((await call(optimizationPath + '/sessions/' + repair.optSessionId)).session.iterations[0].files['SKILL.md']);
-    const { plan } = await call(optimizationPath + '/plan?sessionId=' + repair.optSessionId);
-    assert.equal(plan.status, 'applied');
-    assert.equal(plan.items[0].id, blocked.evaluation.issues[0].id);
-    assert.equal((await call(repairSessionPath)).session.tasks.find((item: { id: string }) => item.id === repair.task.id).status, 'completed');
-    await call(repairPath, 'POST', { ...command, staticEvaluationId: 'updated' }, 'repair-one', 409);
-    const { sessions: repairs } = await call('/optimization/skill-sessions?kind=opt&skillName=' + session.skillName + '&baseVersion=2');
-    assert.equal(repairs[0].id, repair.optSessionId);
-    const issuePath = '/optimization/skill-library/' + session.skillName + '/optimization-points?version=2';
-    assert.equal((await call(issuePath)).issues[0].id, blocked.evaluation.issues[0].id);
-    const candidatePath = candidatesPath.split('?')[0] + '/' + candidate.id;
-    await call(candidatePath + '/retest', 'POST', { extraneous: true }, undefined, 400);
-    const retest = await call(candidatePath + '/retest', 'POST');
-    assert.equal(retest.passed, true);
-    assert.ok(retest.candidateScore > retest.sourceScore);
-    assert.equal((await call(candidatePath + '/abandon', 'POST', {})).record.status, 'abandoned');
-    await call(candidatePath + '/retest', 'POST', {}, undefined, 409);
-    await call(repairPath, 'GET', undefined, undefined, 404);
-    await call(repairStatic, 'POST', { formalAsset: true, force: true }, 'static-blocked-rerun', 202);
-    await call(repairPath, 'POST', command, 'repair-stale-version', 409);
+    await call(blockedStatic, 'POST', { formalAsset: true, force: true }, 'static-blocked-rerun', 202);
 
     await call('/evaluation/experiments/real-experiment/report', 'GET', undefined, undefined, 404);
   } finally {

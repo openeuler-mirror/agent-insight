@@ -1,7 +1,9 @@
 import type { DeviceSkillExecution } from '../../../foundation/device-protocol/evaluation-execution';
-import type { ExperimentDeviceSelection, ExperimentExecutor } from '../experiment-service';
+import type { DatasetService } from '../dataset-service';
+import type { NativeWorkbenchCase } from './workbench-native-records';
+import type { ExperimentDeviceSelection, ExperimentExecutor, FrozenExperimentPlan } from '../experiment-service';
 import type { ResolveSourceTrace } from './experiment-trace-links';
-import type { WorkbenchExperimentCatalog } from '../workbench-evaluation-service';
+import type { WorkbenchAsset, WorkbenchExperimentCatalog } from '../workbench-evaluation-service';
 import type { WorkspaceContext } from '../../../foundation/common/context/call-context';
 import type { ObservationService, ObservationTraceDetail } from '../../../observation/interfaces/trace-service';
 
@@ -21,4 +23,13 @@ export interface WorkbenchDeviceExecution {
     readonly deviceSelection: ExperimentDeviceSelection;
     readonly skillExecution: DeviceSkillExecution;
   }): ReturnType<ExperimentExecutor['executeCase']>;
+}
+
+export type ReplaySource = Pick<FrozenExperimentPlan, 'evaluators' | 'customEvaluatorSnapshots' | 'evaluatorSettings' | 'evaluatorDefaults'> &
+  { name: string; cases: NativeWorkbenchCase[] };
+
+export interface TraceReplayOptions {
+  datasets: Pick<DatasetService, 'create'>;
+  targets: WorkbenchDeviceExecution['targets'];
+  readOrdinary(context: WorkspaceContext, id: string, asset: WorkbenchAsset, digest: string): Promise<ReplaySource>;
 }

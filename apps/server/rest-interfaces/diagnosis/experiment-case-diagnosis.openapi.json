@@ -260,6 +260,7 @@
               "cancelled"
             ]
           },
+          "inputHash": {"type": "string", "pattern": "^[a-f0-9]{64}$", "description": "诊断输入快照摘要，用于同一用例、相同证据和评分的任务复用。"},
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -298,6 +299,16 @@
                 "type": "string"
               },
               "executionSpanId": { "type": "string", "pattern": "^[0-9a-f]{16}$", "description": "子 Agent 的根 Span。省略时保留整条 Trace 证据。" },
+              "trigger": {
+                "type": "object", "required": ["description"],
+                "description": "触发测试实际使用的 Skill 描述。",
+                "properties": {"description": {"type": "string"}}
+              },
+              "skill": {
+                "type": "object", "required": ["name", "version", "digest"],
+                "description": "服务端已核对实际执行文件的 Skill 版本。",
+                "properties": {"name": {"type": "string"}, "version": {"type": "integer"}, "digest": {"type": "string"}}
+              },
               "traceRevision": {
                 "type": "string",
                 "description": "确认诊断时使用的可读取 Trace 版本"

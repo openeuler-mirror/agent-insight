@@ -1,7 +1,9 @@
 'use client';
 
+import { ChoiceSelect } from '@/components/shared/ui/choice-select';
+
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import Link from 'next/link';
 import { Button } from '@/components/shared/ui/button';
 import { useI18n } from '@/i18n/provider';
@@ -28,14 +30,14 @@ function validRows(items: readonly TraceRun[]): Row[] {
 }
 
 export function ExperimentTraceSelection({
-  projectId, agentName, agentHarness, traceAgentName, watch, filters, onFiltersChange, selectedInputs, selectedIds, pending,
-  pendingCount, onToggle, onClear, renderBindings, allowSubagents,
+  projectId, agentName, agentHarness, traceAgentName, filters, onFiltersChange, selectedIds, pending,
+  batch, onBatchChange, onToggle, onClear, renderBindings, allowSubagents, agentFilter, onResetAgent,
 }: {
-  projectId: string; agentName: string; agentHarness?: string; traceAgentName?: string; watch: boolean; filters?: ExperimentTraceFilters;
+  projectId: string; agentName: string; agentHarness?: string; traceAgentName?: string; filters?: ExperimentTraceFilters;
   onFiltersChange(value: ExperimentTraceFilters | undefined): void;
-  selectedInputs: ReadonlyMap<string, { input?: string; taskId?: string }>; selectedIds: ReadonlySet<string>; pending: ReadonlyMap<string, AbortController>;
-  pendingCount: number; allowSubagents?: boolean;
-  onToggle(executionId: string, input?: string, signal?: AbortSignal, taskId?: string): Promise<boolean>;
+  selectedIds: ReadonlySet<string>; pending: ReadonlySet<string>;
+  batch: boolean; onBatchChange(busy: boolean): void; allowSubagents?: boolean; agentFilter?: ReactNode; onResetAgent?: () => void;
+  onToggle(row: TraceRun, signal?: AbortSignal): Promise<boolean>;
   onClear(): void;
   renderBindings?: (traces: ExperimentTraceChoice[]) => ReactNode;
 }) {
@@ -44,17 +46,16 @@ export function ExperimentTraceSelection({
   const [result, setResult] = useState<{ key: string; rows: Row[]; hasMore?: boolean; error?: string }>();
   const [count, setCount] = useState<{ scope: string; total: number }>();
   const [tags, setTags] = useState<TraceTag[]>([]);
-  const [batch, setBatch] = useState(false);
   const [batchError, setBatchError] = useState('');
   const activeBatch = useRef<AbortController>(undefined);
   const table = useRef<HTMLDivElement>(null);
   const pageToggle = useRef<HTMLInputElement>(null);
 
   const [showChildren, setShowChildren] = useState(false);
-  const children = allowSubagents && !watch && showChildren;
+  const children = allowSubagents && showChildren;
   const query = useMemo(() => ({
     scope: children ? 'subagent' : 'main', view: 'experiment' as const, ...experimentTraceFilters({ agentName, agentHarness, traceAgentName }), query: filters?.query, timeFrom: filters?.timeFrom,
-    timeTo: filters?.timeTo, tagIds: filters?.tagIds,
+    timeTo: filters?.timeTo, traceHost: filters?.traceHost, tagIds: filters?.tagIds,
   }), [agentName, agentHarness, traceAgentName, filters, children]);
   const scope = JSON.stringify([projectId, query]);
   const total = count?.scope === scope ? count.total : undefined;
@@ -66,7 +67,7 @@ export function ExperimentTraceSelection({
   const rows = visible?.rows ?? [];
   const allOnPage = rows.length > 0 && rows.every(item => selectedIds.has(item.executionId));
   const someOnPage = rows.some(item => selectedIds.has(item.executionId));
-  const blocked = !visible || batch || pendingCount > 0;
+  const blocked = !visible || batch;
 
   useEffect(() => {
     const active = new AbortController();
@@ -107,7 +108,7 @@ export function ExperimentTraceSelection({
     if (blocked || activeBatch.current) return;
     const controller = new AbortController();
     activeBatch.current = controller;
-    setBatch(true);
+    onBatchChange(true);
     setBatchError('');
     let rejected = 0;
     try {
@@ -124,9 +125,13 @@ export function ExperimentTraceSelection({
           if (!result.nextCursor || !result.items.length) break;
         }
       }
-      for (const item of candidates) {
+      // Bound concurrent detail requests, including on a full 100-trace selection.
+      const concurrency = 4;
+      for (let i = 0; i < candidates.length; i += concurrency) {
         if (controller.signal.aborted) break;
-        if (!await onToggle(item.executionId, item.input, controller.signal, item.taskId)) rejected++;
+        const group = candidates.slice(i, i + concurrency);
+        const accepted = await Promise.all(group.map(row => onToggle(row, controller.signal)));
+        rejected += accepted.filter(ok => !ok).length;
       }
       if (!controller.signal.aborted && rejected > 0) setBatchError(t(copy + 'skippedTraces', { count: rejected }));
     } catch (failure) {
@@ -134,66 +139,50 @@ export function ExperimentTraceSelection({
     } finally {
       if (activeBatch.current === controller) {
         activeBatch.current = undefined;
-        setBatch(false);
+        onBatchChange(false);
       }
     }
   }
 
-  const selected = [...selectedIds];
   const limitReached = selectedIds.size >= experimentTraceSelectionLimit;
-  const hasFilters = Boolean(filters?.query || filters?.period || filters?.tagIds);
+  const hasFilters = Boolean(agentName || filters?.traceHost || filters?.query || filters?.period || filters?.tagIds);
   const format = (value: number) => value.toLocaleString(localeTag);
   return <section className="space-y-3" aria-label={t(copy + 'choose')}>
     <div className="rounded-lg border border-border">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5 text-xs">
-        <span className="text-foreground-muted">Agent</span>
-        <span className="rounded-full bg-background-secondary px-2 py-1 font-medium">{agentName || t('tracePage.filterAgentAll')}</span>
-        {allowSubagents && !watch && <select aria-label={t('traceFilter.scope')} className="rounded border border-border bg-background p-1"
-          disabled={batch || pendingCount > 0} value={children ? 'subagent' : 'main'} onChange={event => setShowChildren(event.target.value === 'subagent')}>
+      <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5 text-xs empty:hidden">
+        {agentFilter}
+        {allowSubagents && <ChoiceSelect label={t('traceFilter.scope')} className="h-8 text-xs"
+          disabled={batch} value={children ? 'subagent' : 'main'} onValueChange={value => setShowChildren(value === 'subagent')}>
           <option value="main">{t('traceFilter.rootOnly')}</option>
           <option value="subagent">{t(copy + 'childScope')}</option>
-        </select>}
+        </ChoiceSelect>}
+        {!renderBindings && <Button type="button" size="sm" variant="ghost" className={selectedIds.size ? undefined : 'invisible'}
+          disabled={batch} onClick={onClear}>{t(copy + 'clearSelected')}</Button>}
         {!renderBindings && (total === undefined ? visible?.hasMore : total > experimentTracePageSize) && <Button
           className="ml-auto" type="button" size="sm" variant="outline" disabled={blocked || limitReached}
           onClick={() => void selectMany('all')}>
           {batch ? t(copy + 'selecting') : t(copy + 'selectFiltered', { count: Math.min(total ?? experimentTraceSelectionLimit, experimentTraceSelectionLimit) })}
         </Button>}
       </div>
-      <ExperimentTraceFilter filters={filters} tags={tags} total={total} watch={watch} onApply={onFiltersChange} />
-      {!renderBindings && selected.length > 0 && <section className="mx-3 my-2 rounded-md border border-border">
-        <div className="flex flex-wrap items-center gap-2 border-b border-border bg-background-secondary px-2.5 py-1.5 text-xs">
-          <h3 className="font-semibold">{t('evaluation.experimentForm.selectedTraces', { count: selected.length })}</h3>
-          <span className="text-foreground-muted">{t(copy + 'selectedHelp')}</span>
-          <Button type="button" className="ml-auto h-7" size="sm" variant="ghost" onClick={onClear} disabled={batch}>{t(copy + 'clearSelected')}</Button>
-        </div>
-        <ul className="max-h-28 divide-y divide-border overflow-auto overscroll-contain">
-          {selected.map(id => {
-            const input = selectedInputs.get(id)?.input;
-            return <li key={id} className="flex items-center gap-2 px-2.5 py-1 text-xs">
-            <span className="max-w-48 truncate font-mono text-foreground-muted" title={id}>{id}</span>
-            <span className="min-w-0 flex-1 truncate" title={input}>{input || '—'}</span>
-            <Button type="button" variant="ghost" className="h-7 shrink-0" size="sm" disabled={batch}
-              aria-label={t(copy + 'removeTrace', { id })} onClick={() => void onToggle(id)}>
-              <X className="size-3.5" aria-hidden />{t(copy + 'remove')}
-            </Button>
-          </li>; })}
-        </ul>
-      </section>}
+      <ExperimentTraceFilter projectId={projectId} filters={filters} tags={tags} total={total} onApply={onFiltersChange}
+        extraActive={Boolean((onResetAgent && agentName) || children)}
+        onReset={() => { onResetAgent?.(); setShowChildren(false); }} />
       {batchError && <p role="alert" className="px-3 py-1 text-xs text-error">{batchError}</p>}
-      <div ref={table} className="max-h-[min(42dvh,420px)] overflow-auto overscroll-contain">
-        <table className="w-full min-w-[760px] border-collapse text-left text-xs" aria-busy={!visible}>
+      <div key={scope} ref={table} className="max-h-[min(42dvh,420px)] overflow-auto overscroll-contain">
+        <table className="w-full min-w-[720px] table-fixed border-collapse text-left text-xs" aria-busy={!visible}>
           <thead className="sticky top-0 bg-background-secondary text-foreground-muted">
             <tr className="border-b border-border">
               {!renderBindings && <th scope="col" className="w-10 px-3 py-2">
                 <input ref={pageToggle} type="checkbox" className="accent-primary" checked={allOnPage}
-                  aria-label={t('tracePage.selectPageTraces')} disabled={blocked || !rows.length || (limitReached && !allOnPage)}
+                  aria-label={t(copy + 'selectPage')} disabled={blocked || !rows.length || (limitReached && !allOnPage)}
                   onChange={() => void selectMany('page')} />
               </th>}
-              <th scope="col" className="px-3 py-2">{t('tracePage.columnTraceId')}</th>
+              <th scope="col" className="w-[20%] px-3 py-2">{t(copy + 'traceId')}</th>
+              <th scope="col" className="w-[19%] px-3 py-2">{t(copy + 'destination')}</th>
               <th scope="col" className="px-3 py-2">{t(copy + 'taskInput')}</th>
-              <th scope="col" className="px-3 py-2 text-right">{t(copy + 'latency')}</th>
-              <th scope="col" className="px-3 py-2 text-right">{t('tracePage.columnTokens')}</th>
-              <th scope="col" className="px-3 py-2">{t('tracePage.columnTime')}</th>
+              <th scope="col" className="w-[76px] px-2 py-2 text-right">{t(copy + 'latency')}</th>
+              <th scope="col" className="w-[76px] px-2 py-2 text-right">{t('tracePage.columnTokens')}</th>
+              <th scope="col" className="w-[104px] px-3 py-2">{t('tracePage.columnTime')}</th>
             </tr>
           </thead>
           <tbody>
@@ -201,31 +190,36 @@ export function ExperimentTraceSelection({
               const traceLabel = item.isSubagent ? item.executionId : item.traceId;
               const missingAnswer = (item.traceStatus ?? item.status) === 'failed' && !item.output?.trim();
               const checked = selectedIds.has(item.executionId);
-              const disabled = batch || pending.has(item.executionId) || (!checked && limitReached);
+              const disabled = batch || (!checked && limitReached);
               return <tr key={item.executionId} className={'border-b border-border last:border-b-0 ' + (checked ? 'bg-primary-subtle' : '')}
-                onClick={renderBindings || disabled ? undefined : () => void onToggle(item.executionId, item.input, undefined, item.taskId)}>
+                onClick={renderBindings || disabled ? undefined : () => void onToggle(item)}>
                 {!renderBindings && <td className="px-3 py-2">
-                  <input type="checkbox" className="accent-primary" checked={checked} disabled={disabled}
+                  <input type="checkbox" className="accent-primary" checked={checked} aria-busy={pending.has(item.executionId)} disabled={disabled}
                     aria-label={t(copy + 'toggleTrace', { id: traceLabel })}
-                    onClick={event => event.stopPropagation()} onChange={() => void onToggle(item.executionId, item.input, undefined, item.taskId)} />
+                    onClick={event => event.stopPropagation()} onChange={() => void onToggle(item)} />
                 </td>}
                 <td className="max-w-56 truncate px-3 py-2 font-mono" title={traceLabel}>{traceLabel}
                   {item.taskId && item.taskId !== traceLabel && <div className="truncate text-xs text-foreground-muted" title={item.taskId}>{t('evaluation.experimentForm.sessionOrTask')} · {item.taskId}</div>}
                 </td>
-                <td className="max-w-96 truncate px-3 py-2" title={item.input}>{item.isSubagent && <strong className="mr-2">{item.agentName}</strong>}{item.input || '—'}
+                <td className="max-w-40 px-3 py-2">
+                  <div className="truncate" title={item.agentName}>{item.agentLabel || item.agentName || item.framework || '-'}</div>
+                  <div className="truncate text-foreground-muted" title={item.traceHost}>{item.traceHost || '-'}</div>
+                </td>
+                <td className="px-3 py-2" title={item.input}>
+                  <div className="line-clamp-2 break-words">{item.isSubagent && <strong className="mr-2">{item.agentName}</strong>}{item.input || '—'}</div>
                   {missingAnswer && <div className="whitespace-normal text-xs text-warning">{t('evaluation.experimentForm.failedTraceNoSummary')}</div>}
                 </td>
-                <td className="px-3 py-2 text-right tabular-nums">{formatDurationMs(item.latencyMs, localeTag)}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{item.tokens == null ? '—' : format(item.tokens)}</td>
-                <td className="whitespace-nowrap px-3 py-2 text-foreground-muted">
+                <td className="break-words px-2 py-2 text-right tabular-nums">{formatDurationMs(item.latencyMs, localeTag)}</td>
+                <td className="break-words px-2 py-2 text-right tabular-nums">{item.tokens == null ? '—' : format(item.tokens)}</td>
+                <td className="px-3 py-2 text-foreground-muted">
                   {new Date(item.timestamp).toLocaleString(localeTag, { hour12: false })}
                 </td>
               </tr>;
             })}
-            {!rows.length && <tr><td colSpan={renderBindings ? 5 : 6} className="p-4 text-center text-foreground-muted">
+            {!rows.length && <tr><td colSpan={renderBindings ? 6 : 7} className="p-4 text-center text-foreground-muted">
               {visible?.error ? <p role="alert" className="text-error">{visible.error}</p>
                 : <p role="status">{!visible ? t('evaluation.experimentForm.loadingTraces') : t(copy + (hasFilters ? 'noMatches' : 'noTraces'))}</p>}
-              {visible && !visible.error && !hasFilters && !watch &&
+              {visible && !visible.error && !hasFilters &&
                 <Link className="mt-1 inline-block text-primary hover:underline" href="/trace">{t('evaluation.experimentForm.importATraceFirst')}</Link>}
             </td></tr>}
           </tbody>

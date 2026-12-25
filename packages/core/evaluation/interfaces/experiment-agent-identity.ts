@@ -4,6 +4,13 @@ export interface ExperimentTraceAgent {
   readonly traceAgentName?: string;
 }
 
+/** Applies only to incoming traces. Initial evidence is selected independently. */
+export type ExperimentWatchScope = ExperimentTraceAgent | { readonly allAgents: true };
+
+export function specificWatchAgent(watch: ExperimentWatchScope | undefined): ExperimentTraceAgent | undefined {
+  return watch && 'allAgents' in watch ? undefined : watch;
+}
+
 // The xiaoO TUI reports main for Core, while the CLI runs the default agent as defaultagent.
 const xiaooDefaultNames = ['xiaoo', 'defaultagent', 'xiaoO', 'main'];
 const jiuwenHarnesses = ['openjiuwen', 'jiuwen', 'jiuwenswarm'] as const;

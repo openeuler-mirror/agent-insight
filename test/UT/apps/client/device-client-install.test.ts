@@ -134,10 +134,11 @@ test('reads the active OpenCode provider key from both credential export formats
       console.log(JSON.stringify(integration === 'legacy' ? { data } : data));
     } else process.exitCode = 1;
   `, { mode: 0o700 });
-  const signal = AbortSignal.timeout(10_000);
+  // Each resolution is a separate device request. Earlier CLI probes must not consume its timeout.
+  const requestSignal = () => AbortSignal.timeout(10_000);
   const platforms = await detectDevicePlatforms(binary, 'current/test-model');
   assert.deepEqual(platforms.find(row => row.id === 'opencode')?.evaluationAgents?.map(agent => agent.id), ['build', 'plan']);
-  assert.deepEqual(JSON.parse(await resolveOpenCodeAgent(binary, 'plan', signal)), { system: 'Plan changes', mode: 'primary' });
+  assert.deepEqual(JSON.parse(await resolveOpenCodeAgent(binary, 'plan', requestSignal())), { system: 'Plan changes', mode: 'primary' });
   await writeFile(binary + '.subcommand-flags', '');
   const currentCli = await detectDevicePlatforms(binary, undefined);
   assert.ok(currentCli.find(row => row.id === 'opencode')?.models?.includes('current/test-model'));
@@ -148,37 +149,37 @@ test('reads the active OpenCode provider key from both credential export formats
   assert.ok(settledOpenCode?.models?.includes('current/test-model'));
   assert.deepEqual(settledOpenCode?.evaluationAgents?.map(agent => agent.id), ['build', 'plan']);
   await rm(binary + '.cold-catalog');
-  await assert.rejects(resolveOpenCodeAgent(binary, 'hidden', signal), /DEVICE_OPENCODE_AGENT_UNAVAILABLE/);
-  const mounted = await resolveMountedHarborOpenCode(binary, 'build', 'current/test-model', signal);
+  await assert.rejects(resolveOpenCodeAgent(binary, 'hidden', requestSignal()), /DEVICE_OPENCODE_AGENT_UNAVAILABLE/);
+  const mounted = await resolveMountedHarborOpenCode(binary, 'build', 'current/test-model', requestSignal());
   assert.equal(mounted.adapter.definitions.hidden.mode, 'primary');
   assert.deepEqual(Object.keys(mounted.adapter.definitions).sort(), ['build', 'hidden', 'plan']);
-  await assert.rejects(resolveMountedHarborOpenCode(binary, 'hidden', 'current/test-model', signal), /DEVICE_OPENCODE_AGENT_UNAVAILABLE/);
+  await assert.rejects(resolveMountedHarborOpenCode(binary, 'hidden', 'current/test-model', requestSignal()), /DEVICE_OPENCODE_AGENT_UNAVAILABLE/);
   await writeFile(binary + '.no-agents', '');
   const defaultOnly = (await detectDevicePlatforms(binary, undefined)).find(row => row.id === 'opencode');
   assert.ok(defaultOnly?.models?.includes('current/test-model'));
   assert.equal(defaultOnly?.evaluationAgents, undefined);
-  assert.deepEqual(JSON.parse(await resolveOpenCodeAgent(binary, 'build', signal)), { mode: 'primary' });
-  await assert.rejects(resolveOpenCodeAgent(binary, 'plan', signal), /DEVICE_OPENCODE_AGENT_UNAVAILABLE/);
+  assert.deepEqual(JSON.parse(await resolveOpenCodeAgent(binary, 'build', requestSignal())), { mode: 'primary' });
+  await assert.rejects(resolveOpenCodeAgent(binary, 'plan', requestSignal()), /DEVICE_OPENCODE_AGENT_UNAVAILABLE/);
   const debugAgents = binary + '.debug-agents';
   await writeFile(debugAgents, '');
   const debugOnly = (await detectDevicePlatforms(binary, 'current/test-model')).find(row => row.id === 'opencode');
   assert.deepEqual(debugOnly?.evaluationAgents?.map(agent => agent.id), ['build', 'plan']);
   assert.deepEqual(debugOnly?.benchmarkAgents, ['build', 'plan'].map(id => ({ id, models: ['current/test-model'] })));
-  assert.deepEqual(JSON.parse(await resolveOpenCodeAgent(binary, 'plan', signal)), { system: 'Plan changes', mode: 'primary' });
+  assert.deepEqual(JSON.parse(await resolveOpenCodeAgent(binary, 'plan', requestSignal())), { system: 'Plan changes', mode: 'primary' });
   const emptyModelCatalog = binary + '.empty-model-catalog';
   await writeFile(emptyModelCatalog, '');
   const configuredFallback = (await detectDevicePlatforms(binary, undefined)).find(row => row.id === 'opencode');
   const fallbackModels = ['configured/test-model', 'deepseek/test-model'];
   assert.deepEqual(configuredFallback?.models, fallbackModels);
   assert.deepEqual(configuredFallback?.benchmarkAgents, ['build', 'plan'].map(id => ({ id, models: fallbackModels })));
-  const configuredPlan = await resolveMountedHarborOpenCode(binary, 'plan', 'configured/test-model', signal);
+  const configuredPlan = await resolveMountedHarborOpenCode(binary, 'plan', 'configured/test-model', requestSignal());
   assert.equal(configuredPlan.adapter.agent, 'plan');
   assert.equal(configuredPlan.connection.baseURL, 'https://models.example.test/v1');
   assert.equal(configuredPlan.connection.apiKey, undefined);
-  const deepseekBuild = await resolveMountedHarborOpenCode(binary, 'build', 'deepseek/test-model', signal);
+  const deepseekBuild = await resolveMountedHarborOpenCode(binary, 'build', 'deepseek/test-model', requestSignal());
   assert.equal(deepseekBuild.connection.apiKey, 'active-fixture-key');
   assert.equal(deepseekBuild.connection.baseURL, 'https://deepseek.example.test/v1');
-  assert.equal((await resolveHarborOpenCodeModel(binary, 'deepseek/test-model', signal))?.apiKey, 'active-fixture-key');
+  assert.equal((await resolveHarborOpenCodeModel(binary, 'deepseek/test-model', requestSignal()))?.apiKey, 'active-fixture-key');
   const unavailableModel = (await detectDevicePlatforms(binary, 'missing/test-model')).find(row => row.id === 'opencode');
   assert.deepEqual(unavailableModel?.benchmarkAgents, []);
   await rm(emptyModelCatalog);
@@ -189,19 +190,19 @@ test('reads the active OpenCode provider key from both credential export formats
   assert.equal(configuredDefault?.evaluationAgents, undefined);
   for (const provider of ['current', 'legacy']) {
     const model = provider + '/test-model';
-    const settings = await resolveHarborOpenCodeModel(binary, model, signal);
+    const settings = await resolveHarborOpenCodeModel(binary, model, requestSignal());
     assert.equal(settings?.apiKey, 'active-fixture-key');
     assert.equal(JSON.parse(settings!.config).model, model);
   }
-  const keyless = await resolveHarborOpenCodeModel(binary, 'unconfigured/test-model', signal);
+  const keyless = await resolveHarborOpenCodeModel(binary, 'unconfigured/test-model', requestSignal());
   assert(keyless);
   assert.equal(keyless.apiKey, undefined);
   assert.equal(JSON.parse(keyless.config).model, 'unconfigured/test-model');
   for (const provider of ['broken-export', 'missing-key']) {
-    await assert.rejects(resolveHarborOpenCodeModel(binary, provider + '/test-model', signal), /DEVICE_HARBOR_OPENCODE_MODEL_UNAVAILABLE/);
+    await assert.rejects(resolveHarborOpenCodeModel(binary, provider + '/test-model', requestSignal()), /DEVICE_HARBOR_OPENCODE_MODEL_UNAVAILABLE/);
   }
   await writeFile(binary + '.offline', '');
-  await assert.rejects(resolveHarborOpenCodeModel(binary, 'unconfigured/test-model', signal), /MODEL_UNAVAILABLE/);
+  await assert.rejects(resolveHarborOpenCodeModel(binary, 'unconfigured/test-model', requestSignal()), /MODEL_UNAVAILABLE/);
 });
 
 test('reuses a compatible Harbor environment when the first candidate lacks ATIF', { skip: unsupported }, async t => {
