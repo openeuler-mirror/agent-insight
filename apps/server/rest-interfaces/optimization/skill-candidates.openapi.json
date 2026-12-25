@@ -427,7 +427,7 @@
               },
               "maxRounds": {"type": "integer", "minimum": 1, "maximum": 10},
               "goal": {"type": "integer", "minimum": 1, "maximum": 100},
-              "scoreThreshold": {"type": "integer", "minimum": 0, "maximum": 100, "description": "原实验与每轮复测使用的百分制评估器最低分。未记录此字段的历史任务沿用满分规则。"},
+              "scoreThreshold": {"type": "integer", "minimum": 0, "maximum": 100, "description": "原实验与每轮复测使用的百分制评估器最低分。新复测受理时保存实际阈值，默认 80。仅未记录此字段的历史任务沿用满分规则。"},
               "patience": {"type": "integer", "minimum": 0, "maximum": 10},
               "protect": {"type": "boolean"},
               "early": {"type": "boolean"}

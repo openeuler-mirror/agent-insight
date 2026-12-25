@@ -521,11 +521,11 @@
               "maxRounds": {"type": "integer", "minimum": 1, "maximum": 10},
               "goal": {"type": "integer", "minimum": 1, "maximum": 100, "description": "提前停止的目标通过率，按全部来源实验的用例总数计算。"},
               "scoreThreshold": {
-                "type": "integer", "minimum": 0, "maximum": 100,
-                "description": "原实验与复测共用的百分制评估器最低分。所有评估器须达到此分数，且有明确通过标准的评估器须判定通过。省略时沿用所有评估器满分才通过的旧规则。"
+                "type": "integer", "minimum": 0, "maximum": 100, "default": 80,
+                "description": "新复测省略时按 80 分受理，与显式传入 80 等价。原实验和复测中所有评估器均须达到该分数，且有明确通过标准的评估器须判定通过。仅已受理且未保存阈值的历史任务在重试时沿用满分规则。"
               },
               "patience": {"type": "integer", "minimum": 0, "maximum": 10},
-              "protect": {"type": "boolean", "description": "启用保护时，原来通过的用例不能退化。指定分数阈值后，还要求原来通过的评估器仍通过，原来达到阈值的得分不下降。"},
+              "protect": {"type": "boolean", "description": "启用保护时，原来通过的用例不能退化。包括默认阈值在内，采用分数阈值的任务还要求原来通过的评估器仍通过，原来达到阈值的得分不下降。"},
               "early": {"type": "boolean"}
             },
             "additionalProperties": false

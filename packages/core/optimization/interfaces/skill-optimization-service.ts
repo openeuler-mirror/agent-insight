@@ -207,7 +207,7 @@ export interface VerificationSettings {
   sources: string[];
   traceTargets?: TraceVerificationTarget[];
   maxRounds: number;
-  /** Minimum normalized score per evaluator, inclusive. Omitted for legacy full-score verification. */
+  /** Inclusive minimum per evaluator. New requests default to 80. Only legacy saved plans omit it. */
   scoreThreshold?: number;
   goal: number;
   early: boolean;

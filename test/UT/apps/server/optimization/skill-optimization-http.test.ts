@@ -13,6 +13,8 @@ import { composeOptimizationCandidates } from '../../../../../apps/server/src/bo
 import { caseDiagnosisContext } from '../../../../../packages/core/diagnosis/interfaces/case-diagnosis-context';
 import type { DiagnosisRun } from '../../../../../packages/core/diagnosis/interfaces/diagnosis-service';
 import { createWorkbenchRecords } from '../../../../../packages/core/evaluation/adapters/workbench-native-postgresql';
+import { createSourceReplay } from '../../../../../packages/core/evaluation/application/optimization-source';
+import type { ClaimedEvaluationTask } from '../../../../../packages/core/evaluation/interfaces/internal/evaluation-task-records';
 import { json, type ProjectRequest } from '../../../../../apps/server/src/http/shared/project-request';
 import { ApplicationError, httpStatusForError } from '../../../../../packages/core/foundation/common/errors/runtime';
 import { createSkillGeneratorMock } from '../../../../../packages/core/optimization/adapters/skill-generator-mock';
@@ -172,7 +174,8 @@ test('experiment candidates support manual verification, immutable publication a
       return 'execution-' + round;
     },
     async result(_, experimentId, sourceExperimentId) {
-      return { score: { experimentId, sourceExperimentId, initial: 1, total: 3, passed: 1 + improved, improved, regressed: 0 }, failed: [] };
+      return { score: { experimentId, sourceExperimentId, initial: 1, total: 3, passed: 1 + improved, improved, regressed: 0,
+        protectedDrops: 0 }, failed: [] };
     },
     async cancel() {},
   };
@@ -332,6 +335,7 @@ test('experiment candidates support manual verification, immutable publication a
       message: 'Cannot dispatch', error_id: 'failure', request_id: 'test' } });
     const failed = await get(id);
     assert.equal(failed.canRetryVerification, true);
+    assert.equal(failed.workflow.settings.scoreThreshold, 80);
     assert.equal(failed.canConfirmManually, true);
     assert.equal(failed.candidateVersionLabel, 'v1.2');
     assert.equal(failed.summary, 'Draft ' + drafts);
@@ -390,7 +394,8 @@ test('experiment candidates support manual verification, immutable publication a
     await tasks.finish(context, task, { result });
     const legacy = await get(id);
     assert.equal(legacy.status, 'retest_passed');
-    assert.equal(legacy.workflow.settings.scoreThreshold, undefined);
+    // The finding predates thresholds, but no retest had been submitted for this draft.
+    assert.equal(legacy.workflow.settings.scoreThreshold, 80);
     await call(history + '/' + id + '/confirm-manual', 'POST', confirm, 409);
     const { version } = await call(history + '/' + id + '/publish', 'POST', publish);
     assert.equal(version.optimizationVerification, 'platform');
@@ -567,6 +572,89 @@ test('experiment candidates support manual verification, immutable publication a
     const done = await get(id);
     assert.equal(done.status, 'retest_passed');
     assert.deepEqual(done.workflow.points, record.workflow.points);
+  });
+  await t.test('source retests honor explicit failures at full score and preserve previously accepted policies', async t => {
+    const workbench = createWorkbenchRecords(runner);
+    const replay = createSourceReplay(workbench);
+    const dataset = { id: 'orders', revision: '1', digest: 'sha256:' + 'a'.repeat(64) };
+    const evaluator = { key: 'exact', version: '1' };
+    const result = (caseId: string, score: number, verdict: 'pass' | 'fail') => ({
+      caseId, evaluator, status: 'scored' as const, score, minimum: 0, maximum: 100, evidence: { verdict },
+    });
+    const caseIds = ['A102', 'A101'];
+    const templates = caseIds.map(id => ({ id, input: id, expectedOutput: id }));
+    const source = await workbench.createExperiment(context, {
+      id: 'wb-native-exp-base', name: 'Check', asset: { name, version: 1 }, runId: 'baseline', createdAt: new Date().toISOString(),
+      draft: { preset: 'use-case', name: 'Check', traceSource: 'generate', dataset, caseIds, executionTarget: 'host:build' },
+      runtime: { key: 'host:build', version: '3', timeoutMs: 30000, files: { 'SKILL.md': '# Orders\n1. Read order.' } },
+      dataset, templates, evaluators: [evaluator],
+      cases: templates.map(item => ({ ...item, templateId: item.id, state: 'completed', runtimeTraceId: 'trace-1',
+        results: [item.id === 'A102' ? result(item.id, 40, 'fail') : result(item.id, 100, 'pass')] })),
+    }, { key: 'baseline', digest: dataset.digest });
+    const original = { ...runtime };
+    t.after(() => { Object.assign(runtime, original); });
+    runtime.diagnosisSource = replay.diagnosisSource;
+    runtime.result = replay.result;
+    runtime.start = async (...args) => {
+      const experimentId = await replay.start(...args);
+      await workbench.changeExperiment(context, experimentId, undefined, experiment => ({
+        experiment: { ...experiment, cases: experiment.cases.map(item => ({
+          ...item, state: 'completed', results: [result(item.id, 100, 'fail')],
+        })) }, result: undefined,
+      }));
+      return experimentId;
+    };
+    const settings = { maxRounds: 1, goal: 100, patience: 0, sources: [source.id], protect: true, early: false };
+    const submit = (id: string, key: string, scoreThreshold?: number, expected = 202) => call('/candidates/' + id + '/retests',
+      'POST', { plan: { mode: 'source_experiments', ...settings, scoreThreshold } }, expected, 'owner', { key });
+    async function claim(jobId: string) {
+      const task = (await tasks.claim(context, [kind], 60000))!;
+      assert.equal(task.id, jobId);
+      return task;
+    }
+    async function finish(id: string, task: ClaimedEvaluationTask) {
+      const result = await verification.run(context, id, task.id);
+      await tasks.finish(context, task, { result });
+      return get(id);
+    }
+    for (const threshold of [undefined, 80, 0]) {
+      const key = 'threshold-' + (threshold ?? 'default');
+      await t.test(key, async () => {
+        const id = await create(key, [source.id], 'platform');
+        const job = await submit(id, key, threshold);
+        const task = await claim(job.id);
+        if (threshold === 0) await submit(id, key, undefined, 409);
+        else assert.deepEqual(await submit(id, key, threshold === undefined ? 80 : undefined), job);
+        const done = await finish(id, task);
+        await call(history + '/' + id + '/publish', 'POST', publish, 409);
+        assert.equal(done.workflow.settings.scoreThreshold, threshold ?? 80);
+        const [round] = done.workflow.rounds;
+        assert.deepEqual([round.initial, round.passed, round.regressed, round.protectedDrops], [1, 0, 1, 1]);
+        assert.deepEqual(round.experiments[0].protectedCaseIds, ['A101']);
+        assert.equal(done.status, 'retest_failed');
+      });
+    }
+    await t.test('an interrupted legacy retest keeps its saved full-mark rule', async () => {
+      const id = await create('legacy-replay', [source.id], 'platform');
+      await records.updateWithSession(context, id, async (row, db) => {
+        const task = await tasks.enqueueIn(db, context, {
+          id: 'legacy-proof', key: 'legacy', fingerprint: 'legacy', kind, scopeKey: id, serialKey: id, input: {}, view: {},
+        });
+        row.retestProofId = task.id;
+        row.workflow!.settings = settings;
+        row.iterationDraft = { files: row.files, summary: row.summary, index: 1 };
+      });
+      const task = await claim('legacy-proof');
+      await tasks.finish(context, task, { error: { code: 'DISPATCH_FAILED', retryable: true,
+        message: 'Cannot dispatch', error_id: 'failure', request_id: 'test' } });
+      await submit(id, 'change-legacy', 80, 409);
+      const retry = await submit(id, 'resume-legacy');
+      const done = await finish(id, await claim(retry.id));
+      assert.equal(done.workflow.settings.scoreThreshold, undefined);
+      const [round] = done.workflow.rounds;
+      assert.deepEqual([round.initial, round.passed, round.regressed, round.protectedDrops], [1, 2, 0, undefined]);
+      assert.equal(done.status, 'retest_passed');
+    });
   });
   await t.test('queued diagnosis jobs still produce a readable candidate after the session routes retire', async () => {
     const sessions = createSkillOptimizationSessionRecords(runner);

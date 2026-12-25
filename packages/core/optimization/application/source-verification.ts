@@ -193,14 +193,19 @@ export function createSourceVerification(options: VerificationOptions) {
     if (saved.fingerprint !== fingerprint) throw conflict();
     return { id: saved.id };
   }
-  async function verifyFromExperiments(context: WorkspaceContext, id: string, settings: VerificationSettings,
+  async function verifyFromExperiments(context: WorkspaceContext, id: string, requested: VerificationSettings,
     key: string, files?: SkillFiles) {
-    if (settings.scoreThreshold !== undefined && (!Number.isInteger(settings.scoreThreshold) ||
-        settings.scoreThreshold < 0 || settings.scoreThreshold > 100)) throw invalid('scoreThreshold');
+    const { maxRounds, goal, scoreThreshold = 80, ...rest } = requested;
+    if (!Number.isInteger(scoreThreshold) || scoreThreshold < 0 || scoreThreshold > 100) throw invalid('scoreThreshold');
     const entry = await records.get(context, id);
     if (!entry?.workflow) throw missing();
     if (entry.status !== 'pending_retest' || entry.verificationMode === 'manual') throw conflict();
     const { points } = entry.workflow;
+    // Only an already accepted plan can use the legacy full-score rule. Keep the
+    // REST field order in the fingerprint so omitted and explicit 80 are identical.
+    const saved = entry.retestProofId && entry.workflow.settings;
+    const settings = saved && saved.scoreThreshold === undefined
+      ? requested : { maxRounds, goal, scoreThreshold, ...rest };
     // Previously queued workflows may have selected only one source per equivalent finding.
     const locked = !!entry.retestProofId && isDeepStrictEqual(entry.workflow.settings, settings);
     const selected = locked ? settings.sources : selectSources(points, settings.sources);
