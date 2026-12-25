@@ -156,6 +156,7 @@ import type { ModelCompletionOptions } from '../../../../packages/core/foundatio
 import { createQuickstartGuideMock } from '../../../../packages/core/foundation/quickstart/adapters/quickstart-guide-mock';
 import { createStoredQuickstartGuide } from '../../../../packages/core/foundation/quickstart/adapters/quickstart-guide-storage';
 import { createAgentRuntime } from '../../../../packages/core/foundation/agent-runtime/application/agent-runtime';
+import { createRegisteredOpenCodeRuntime } from './registered-model-opencode';
 import { createRuntimeCapacity, defaultRuntimeConcurrency } from '../../../../packages/core/foundation/agent-runtime/application/concurrency-control';
 import { createRegisteredDiagnosisRuntime } from './registered-diagnosis-opencode';
 import { bundledOpenCodeBinary, createOpenCodeProvider } from '../../../../packages/core/foundation/agent-runtime/adapters/opencode';
@@ -390,10 +391,11 @@ const configuredRuntime = runtimeConfigured ? createAgentRuntime(createOpenCodeP
   configPath: required('EVALUATION_OPENCODE_CONFIG'),
   model: required('EVALUATION_OPENCODE_MODEL'),
 }), { capacity }) : undefined;
-const runtime = configuredRuntime ?? (storedModelConfiguration && createAgentRuntime(createOpenCodeProvider({
+const runtime = configuredRuntime ?? (storedModelConfiguration && createRegisteredOpenCodeRuntime(storedModelConfiguration, {
   ...runtimeOptions,
+  capacity,
   binary: bundledOpenCodeBinary(),
-}), { capacity, models: storedModelConfiguration }));
+}));
 
 const evaluationCompletionOptions = { retryOnTruncation: true } satisfies ModelCompletionOptions;
 

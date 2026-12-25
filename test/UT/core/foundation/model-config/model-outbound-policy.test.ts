@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ApplicationError } from '../../../../../packages/core/foundation/common/errors/runtime';
-import { assertModelTargetAllowed } from '../../../../../packages/core/foundation/model-config/model-outbound-policy';
+import { assertModelTargetAllowed, authorizeModelTarget } from '../../../../../packages/core/foundation/model-config/model-outbound-policy';
 
 const target = (value: string) => new URL(value);
 const code = (expected: string) => (error: unknown) =>
@@ -35,4 +35,14 @@ test('private and loopback targets require explicit permission and every DNS ans
   await assert.rejects(assertModelTargetAllowed(target('https://dns.example.test/v1'), {
     allowPrivate: false, resolveHost: async () => { throw new Error('DNS unavailable'); },
   }), code('MODEL_CONFIGURATION_TARGET_UNRESOLVABLE'));
+});
+
+
+test('model outbound authorization returns the exact addresses that passed policy', async () => {
+  const url = target('https://models.example.test/v1');
+  const authorized = await authorizeModelTarget(url, {
+    allowPrivate: false, resolveHost: async () => ['93.184.216.34', '2606:4700:4700::1111'],
+  });
+  assert.equal(authorized.url, url);
+  assert.deepEqual(authorized.addresses, ['93.184.216.34', '2606:4700:4700::1111']);
 });

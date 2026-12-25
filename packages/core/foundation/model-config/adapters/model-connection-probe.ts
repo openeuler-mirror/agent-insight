@@ -4,6 +4,8 @@ import type {
   ModelCompletionOptions, ModelConnection, ModelForwardOptions, ModelForwardRequest, ModelProtocolPath, ModelProxySummary,
 } from '../model-configuration-service';
 import { forwardModelRequest, reportedTokens } from './model-proxy-forward';
+import { createPinnedModelTransport, type ModelTransport } from './model-outbound-transport';
+import type { ModelTarget } from '../model-outbound-policy';
 
 const builtInUrls: Record<string, string> = {
   openai: 'https://api.openai.com/v1',
@@ -26,7 +28,7 @@ function modelDeadline(timeoutMs: number, caller?: AbortSignal) {
   };
 }
 
-export function createModelConnectionProbe(transport: typeof fetch = fetch) {
+export function createModelConnectionProbe(transport: ModelTransport = createPinnedModelTransport()) {
   function target(config: ModelConnection) {
     const fallback = Object.hasOwn(builtInUrls, config.provider) ? builtInUrls[config.provider] : undefined;
     const base = config.baseUrl ?? fallback;
@@ -42,19 +44,19 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
     return url;
   }
 
-  function request(config: ModelConnection, url: URL, body: string, signal: AbortSignal) {
+  function request(config: ModelConnection, target: ModelTarget, body: string, signal: AbortSignal) {
     const anthropic = config.protocol === 'anthropic';
     const headers = new Headers({ 'Content-Type': 'application/json' });
     if (anthropic) headers.set('anthropic-version', '2023-06-01');
     if (config.apiKey) headers.set(anthropic ? 'x-api-key' : 'authorization', anthropic ? config.apiKey : 'Bearer ' + config.apiKey);
     for (const [header, value] of Object.entries(config.headers ?? {})) headers.set(header, value);
-    return transport(url, { method: 'POST', headers, redirect: 'error', signal, body });
+    return transport(target.url, { method: 'POST', headers, redirect: 'error', signal, body }, target);
   }
 
-  async function invoke(config: ModelConnection, payload: Record<string, unknown>, signal?: AbortSignal) {
+  async function invoke(config: ModelConnection, authorized: ModelTarget, payload: Record<string, unknown>, signal?: AbortSignal) {
     const deadline = modelDeadline(config.testTimeoutMs, signal);
     try {
-      const response = await request(config, target(config), JSON.stringify({ model: config.model, ...payload }), deadline.signal);
+      const response = await request(config, authorized, JSON.stringify({ model: config.model, ...payload }), deadline.signal);
       if (!response.ok || !response.body) {
         await response.body?.cancel();
         throw modelConfigError('MODEL_UPSTREAM_HTTP_ERROR', 'upstream-failure', 'The model service returned HTTP ' + response.status + '.',
@@ -82,8 +84,9 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
   return {
     target,
     async forward(config: ModelConnection, path: ModelProtocolPath, input: ModelForwardRequest, signal?: AbortSignal,
-      onComplete?: (summary: ModelProxySummary) => Promise<void>, options?: ModelForwardOptions) {
-      const url = target(config);
+      onComplete?: (summary: ModelProxySummary) => Promise<void>, options?: ModelForwardOptions, authorized?: ModelTarget) {
+      const url = authorized?.url ?? target(config);
+      const requestTarget = authorized ?? { url, addresses: [] };
       const timeoutMs = options?.timeoutMs ?? 120_000;
       if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000) throw modelConfigError(
         'MODEL_COMPLETION_OPTIONS_INVALID', 'invalid-input', 'Invalid model generation limits.');
@@ -95,7 +98,7 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
       };
       let stream = false;
       try {
-        const reply = await forwardModelRequest(config, path, input, body => request(config, url, body, deadline.signal), onComplete, options);
+        const reply = await forwardModelRequest(config, path, input, body => request(config, requestTarget, body, deadline.signal), onComplete, options);
         if (reply.kind !== 'stream') return reply;
         stream = true;
         return { ...reply, chunks: (async function* () {
@@ -113,11 +116,11 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
         if (!stream) deadline.clear();
       }
     },
-    async test(config: ModelConnection, signal?: AbortSignal) {
-      target(config);
+    async test(config: ModelConnection, signal?: AbortSignal, authorized?: ModelTarget) {
+      const requestTarget = authorized ?? { url: target(config), addresses: [] };
       const begin = performance.now();
       try {
-        const data = await invoke(config, { messages: [{ role: 'user', content: 'Reply OK.' }], max_tokens: modelOutputLimit(config, 24) }, signal);
+        const data = await invoke(config, requestTarget, { messages: [{ role: 'user', content: 'Reply OK.' }], max_tokens: modelOutputLimit(config, 24) }, signal);
         if (config.protocol === 'anthropic' ? !Array.isArray(data?.content) || !data.content.length : !data?.choices?.[0]?.message) {
           throw new Error('Unrecognized model reply');
         }
@@ -129,8 +132,10 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
       }
       return { success: true as const, elapsedMs: Math.round(performance.now() - begin), timeoutMs: config.testTimeoutMs };
     },
-    async complete(config: ModelConnection, prompt: string, signal?: AbortSignal, options: ModelCompletionOptions = {}) {
-      const url = target(config);
+    async complete(config: ModelConnection, prompt: string, signal?: AbortSignal, options: ModelCompletionOptions = {},
+      authorized?: ModelTarget) {
+      const url = authorized?.url ?? target(config);
+      const requestTarget = authorized ?? { url, addresses: [] };
       const direct = options.preferDirectResponse && config.protocol === 'openai-compatible' &&
         config.provider === 'deepseek-official' && url.origin === builtInUrls['deepseek-official'] &&
         /^deepseek-(?:v4-(?:flash|pro)|flash)$/.test(config.model);
@@ -148,7 +153,7 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
         const timeoutMs = options.timeoutMs ?? 120_000;
         if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000)
           throw modelConfigError('MODEL_COMPLETION_OPTIONS_INVALID', 'invalid-input', 'Invalid model generation limits.');
-        const data = await invoke({ ...config, testTimeoutMs: timeoutMs },
+        const data = await invoke({ ...config, testTimeoutMs: timeoutMs }, requestTarget,
           { messages: [...(options.system && config.protocol !== 'anthropic' ? [{ role: 'system', content: options.system }] : []),
               { role: 'user', content: prompt }], max_tokens: maxTokens,
             ...(options.system && config.protocol === 'anthropic' && { system: options.system }),

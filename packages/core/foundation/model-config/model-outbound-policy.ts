@@ -4,6 +4,11 @@ import { modelConfigError } from './model-configuration-input';
 
 export type ModelHostResolver = (hostname: string) => Promise<readonly string[]>;
 
+export interface ModelTarget {
+  readonly url: URL;
+  readonly addresses: readonly string[];
+}
+
 type AddressClass = 'public' | 'private' | 'blocked';
 
 function normalizeAddress(value: string): string | undefined {
@@ -70,10 +75,10 @@ function unresolvableTarget() {
  * permission; DNS answers are checked so a public hostname cannot resolve to a
  * private address.
  */
-export async function assertModelTargetAllowed(url: URL, options: {
+export async function authorizeModelTarget(url: URL, options: {
   allowPrivate: boolean;
   resolveHost?: ModelHostResolver;
-}): Promise<void> {
+}): Promise<ModelTarget> {
   const hostname = url.hostname.startsWith('[') ? url.hostname.slice(1, -1) : url.hostname;
   let addresses: readonly string[];
   if (isIP(hostname)) {
@@ -90,4 +95,13 @@ export async function assertModelTargetAllowed(url: URL, options: {
   if (classes.includes('blocked') || (!options.allowPrivate && classes.includes('private'))) {
     throw forbiddenTarget();
   }
+  return { url, addresses };
+}
+
+/** Compatibility wrapper for callers that only need a pass/fail check. */
+export async function assertModelTargetAllowed(url: URL, options: {
+  allowPrivate: boolean;
+  resolveHost?: ModelHostResolver;
+}): Promise<void> {
+  await authorizeModelTarget(url, options);
 }

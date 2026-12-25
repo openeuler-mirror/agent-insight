@@ -10,9 +10,10 @@ import type {
   ModelGenerationService, ModelRequestForwarder, RuntimeModelSource, ModelPrice, ModelSettings, SearchProvider,
 } from '../model-configuration-service';
 import { modelPricingView } from '../model-pricing-view';
-import { assertModelTargetAllowed, type ModelHostResolver } from '../model-outbound-policy';
+import { authorizeModelTarget, type ModelHostResolver, type ModelTarget } from '../model-outbound-policy';
 import { createTavilySearch } from './tavily';
 import { createModelConnectionProbe } from './model-connection-probe';
+import type { ModelTransport } from './model-outbound-transport';
 
 interface SavedModel extends Omit<ModelConnection, 'apiKey' | 'headers'> {
   id: string;
@@ -46,7 +47,7 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
   recordUsage?(context: CallContext, data: ModelUsage & {
     operation: string; taskId?: string; attempt: number; modelRevision: string;
   }): void;
-  modelTransport?: typeof fetch;
+  modelTransport?: ModelTransport;
   searchTransport?: typeof fetch;
   resolveModelHost?: ModelHostResolver;
 }): ModelConfigurationService & ModelGenerationService & ModelRequestForwarder & BoundModelForwarder & RuntimeModelSource {
@@ -56,13 +57,11 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
   const cipher = createCredentialCipher(options.encryptionKey, () => modelConfigError('MODEL_CREDENTIAL_STORAGE_UNAVAILABLE',
     'unavailable', 'Model credential storage is unavailable.'));
   const probe = createModelConnectionProbe(options.modelTransport);
-  async function authorizeTarget(context: CallContext, config: ModelConnection) {
-    const url = probe.target(config);
-    await assertModelTargetAllowed(url, {
+  async function authorizeTarget(context: CallContext, config: ModelConnection): Promise<ModelTarget> {
+    return authorizeModelTarget(probe.target(config), {
       allowPrivate: options.canReachPrivateTargets?.(context) ?? false,
       resolveHost: options.resolveModelHost,
     });
-    return url;
   }
   const search = createTavilySearch(options.searchTransport);
   function countHeaders(context: CallContext, id: string, encrypted?: string) {
@@ -109,8 +108,8 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
       if (!current.active) return undefined;
       const saved = requireModel(current, current.active);
       const { model, protocol, apiKey, headers } = revealModel(context, saved);
-      const endpoint = await authorizeTarget(context, saved);
-      const baseURL = endpoint.href.slice(0, -(protocol === 'anthropic' ? '/messages' : '/chat/completions').length);
+      const target = await authorizeTarget(context, saved);
+      const baseURL = target.url.href.slice(0, -(protocol === 'anthropic' ? '/messages' : '/chat/completions').length);
       const output = modelOutputLimit(saved);
       return { revision: revision(saved), model, protocol, baseURL, apiKey, headers,
         ...(output !== undefined && { limit: { context: 65_536, output } }) };
@@ -127,8 +126,8 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
         throw modelConfigError('MODEL_CONFIGURATION_CHANGED', 'conflict', 'The bound model configuration changed.');
       }
       const revealed = revealModel(context, model);
-      await authorizeTarget(context, revealed);
-      return probe.complete(revealed, prompt, context.signal, { ...options, onUsage: observe(context, model, options) });
+      const target = await authorizeTarget(context, revealed);
+      return probe.complete(revealed, prompt, context.signal, { ...options, onUsage: observe(context, model, options) }, target);
     },
     async forwardBoundRequest(context, binding, path, input, options) {
       const model = requireModel(await state.read(context), binding.configId);
@@ -136,22 +135,22 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
         throw modelConfigError('MODEL_CONFIGURATION_CHANGED', 'conflict', 'The bound model configuration changed.');
       }
       const revealed = revealModel(context, model);
-      await authorizeTarget(context, revealed);
+      const target = await authorizeTarget(context, revealed);
       return probe.forward(revealed, path, input, context.signal, undefined,
-        { ...options, onUsage: observe(context, model, options) });
+        { ...options, onUsage: observe(context, model, options) }, target);
     },
     async forwardRequest(context, configId, path, input, onComplete, forwardOptions) {
       const model = requireModel(await state.read(context), configId);
       const revealed = revealModel(context, model);
-      await authorizeTarget(context, revealed);
+      const target = await authorizeTarget(context, revealed);
       return probe.forward(revealed, path, input, context.signal, onComplete,
-        { ...forwardOptions, onUsage: observe(context, model, forwardOptions) });
+        { ...forwardOptions, onUsage: observe(context, model, forwardOptions) }, target);
     },
     async completeText(context, configId, prompt, options) {
       const model = requireModel(await state.read(context), configId);
       const revealed = revealModel(context, model);
-      await authorizeTarget(context, revealed);
-      return probe.complete(revealed, prompt, context.signal, { ...options, onUsage: observe(context, model, options) });
+      const target = await authorizeTarget(context, revealed);
+      return probe.complete(revealed, prompt, context.signal, { ...options, onUsage: observe(context, model, options) }, target);
     },
     async search(context, query) {
       const config = await state.read(context);
@@ -200,14 +199,14 @@ export function createStoredModelConfiguration(runner: TransactionRunner<CallCon
       const draft: ModelConnection | undefined = config ?? before;
       if (!draft) throw modelConfigError('MODEL_CONFIGURATION_TARGET_REQUIRED', 'invalid-input', 'Select a model to test.');
       const baseUrl = draft.baseUrl ?? (sameProvider(before, draft) ? before?.baseUrl : undefined);
-      const target = { ...draft, baseUrl };
-      await authorizeTarget(context, target);
+      const configDraft = { ...draft, baseUrl };
+      const authorized = await authorizeTarget(context, configDraft);
       const retain = before && sameProvider(before, draft) && baseUrl === before.baseUrl;
       return probe.test({
-        ...target,
+        ...configDraft,
         apiKey: draft.apiKey === undefined && retain ? cipher.reveal<string>(context, before.id + '/api-key', before.key) : draft.apiKey,
         headers: draft.headers === undefined && retain ? cipher.reveal<Record<string, string>>(context, before.id + '/headers', before.headerValues) : draft.headers,
-      }, context.signal);
+      }, context.signal, authorized);
     },
     async readPricing(context) {
       const [current, custom] = await Promise.all([state.read(context), prices.read(context)]);
