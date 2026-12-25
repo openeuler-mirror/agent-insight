@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyDatasetReferences, experimentTraceInput, experimentTraceOutput, hasEvaluationCatalog } from '../../../../../apps/web/src/lib/experiment-reference-import';
-import type { TraceDetail } from '../../../../../apps/web/src/lib/api/observation';
+import { applyDatasetReferences, experimentTraceInput, experimentTraceOutput, hasEvaluationCatalog } from '../../../../../apps/web/src/lib/modules/evaluation/experiment-reference-import';
+import type { TraceDetail } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
 
 const referenceDataset = { id: 'reference', revision: '2', digest: 'sha256:reference' };
 const source = [

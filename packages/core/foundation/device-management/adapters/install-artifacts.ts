@@ -6,7 +6,7 @@ import { deviceManagementError } from '../device-management-input';
 interface Distribution {
   version: 1;
   installers: { variant: string; platform: string; frameworks: string[]; path: string }[];
-  assets: { key: string; file?: string; path: string }[];
+  assets: { key: string; file?: string; path: string; sha256?: string }[];
 }
 
 const unavailable = () => deviceManagementError('INSTALL_ARTIFACT_NOT_AVAILABLE', 'not-found', 'The requested distribution file is unavailable.');
@@ -60,6 +60,26 @@ export function createFilesystemInstallDownloads(directory?: string, maxBytes = 
   }
 
   return {
+    async openHarborRuntime(_context, file) {
+      if (file !== 'linux-amd64.tar.gz' && file !== 'linux-arm64.tar.gz') throw unavailable();
+      const { root, manifest } = await catalog();
+      const entry = manifest.assets.find(item => item?.key === 'harbor-runtime' && item.file === file);
+      if (!entry?.sha256 || !/^[0-9a-f]{64}$/.test(entry.sha256)) throw unavailable();
+      try {
+        const { target, name } = await locate(root, entry.path);
+        const handle = await open(target, 'r');
+        try {
+          const info = await handle.stat();
+          if (!info.isFile() || !info.size || info.size > 512 * 1024 ** 2) throw unavailable();
+          return { filename: name, size: info.size, sha256: entry.sha256, stream: handle.createReadStream() };
+        } catch (error) {
+          await handle.close();
+          throw error;
+        }
+      } catch {
+        throw unavailable();
+      }
+    },
     async listFrameworks(platform) {
       const { root, manifest } = await catalog();
       const expected = platform === 'windows' ? '.ps1' : '.sh';

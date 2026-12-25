@@ -34,6 +34,18 @@ function summaryTables(view: readonly { trace_id: string; receipt_id: string }[]
 export function createTraceSummaryProjection(runner: TransactionRunner<WorkspaceContext>, client: AnalyticalQueryClient): TraceSummaryProjection {
   const records = registerTransactions(runner, 'workspace', 'observation.trace-summary');
   const analytics = registerAnalyticalOperations('workspace', 'observation.trace-summary');
+  let projection: { facts: string; settings: string } | undefined;
+  async function summarySql() {
+    if (projection) return projection;
+    const [major, minor] = (await client.execute('SELECT version()')).trim().split('.').map(Number);
+    const sortedLookup = major > 24 || (major === 24 && minor >= 12);
+    projection = {
+      facts: executionFactsSql(true, sortedLookup ? 'indexOfAssumeSorted' : 'indexOf'),
+      // The 24.8 analyzer can exceed the request timeout expanding the nested summary expressions.
+      settings: major === 24 && minor === 8 ? ' SETTINGS enable_analyzer=0' : '',
+    };
+    return projection;
+  }
   const read = records.snapshot('prepare', (session, context, ids: readonly string[], pendingReceipt?: string) =>
     readSummaryInputs(session, { projectId: context.projectId, traceIds: ids, pendingReceipt }));
   const page = records.snapshot('backfill-page', (session, context, after: string) =>
@@ -44,11 +56,11 @@ export function createTraceSummaryProjection(runner: TransactionRunner<Workspace
       if (!view.length) continue;
       const scope = { project: context.projectId };
       const tables = summaryTables(view, masks);
-      const projection = executionFactsSql(true);
+      const { facts, settings } = await summarySql();
       await client.execute(`INSERT INTO observation_trace_summaries
-        ${projection}
+        ${facts}
         SELECT {project:String},v.summary_revision,f.root_span_id,f.* EXCEPT(root_span_id)
-        FROM facts f ALL INNER JOIN summary_versions v ON v.trace_id=f.trace_key`, scope, undefined, tables);
+        FROM facts f ALL INNER JOIN summary_versions v ON v.trace_id=f.trace_key${settings}`, scope, undefined, tables);
     }
   });
   const candidates = analytics.query('jiuwen-cleanup-page', async (context, after: string) => {
@@ -64,12 +76,13 @@ export function createTraceSummaryProjection(runner: TransactionRunner<Workspace
       const scope = { project: context.projectId };
       const tables = summaryTables(view, input.masks);
       // ReplacingMergeTree replaces existing keys but retains executions removed by a new projection.
-      const obsolete = await client.execute(`${executionFactsSql(true)}
+      const { facts, settings } = await summarySql();
+      const obsolete = await client.execute(`${facts}
         SELECT concat(trace_key,'/',toString(summary_revision),'/',execution_key) AS summary_key
         FROM observation_trace_summaries FINAL WHERE project_id={project:String} AND (is_subagent OR empty(task_key))
           AND framework='jiuwen' AND source_kind='otlp'
           AND (trace_key,toString(summary_revision)) IN (SELECT trace_id,summary_revision FROM summary_versions)
-          AND (trace_key,execution_key) NOT IN (SELECT trace_key,execution_key FROM facts)
+          AND (trace_key,execution_key) NOT IN (SELECT trace_key,execution_key FROM facts)${settings}
         FORMAT JSONEachRow`, scope, undefined, tables);
       const keys = obsolete.trim().split('\n').filter(Boolean).map(line => (JSON.parse(line) as { summary_key: string }).summary_key);
       for (let offset = 0; offset < keys.length; offset += 100) {

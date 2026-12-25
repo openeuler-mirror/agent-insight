@@ -1,5 +1,7 @@
 """Run JiuwenSwarm and its native tools in the Harbor task sandbox."""
 import json
+import benchmark_skill
+from device_operations import probe_device, run_device
 import os
 from pathlib import Path
 import shlex
@@ -28,6 +30,8 @@ def extension_directory():
 
 
 class JiuwenOptions(InstalledAgentOptions):
+    benchmark_skill: dict | None = None
+    device_agent: str | None = None
     # Harbor validates the Job before its plugin prepares the runtime for each sandbox.
     runtime_venv: str | None = None
     runtime_source: Literal["client-installation", "linux-cache"] | None = None
@@ -35,7 +39,7 @@ class JiuwenOptions(InstalledAgentOptions):
 
 class JiuwenSwarm(BaseInstalledAgent):
     options_model = JiuwenOptions
-    capabilities = AgentCapabilities(base_url=True)
+    capabilities = AgentCapabilities(base_url=True, skills=True)
     reliability_bridge: str | None = None
     MODEL_CONNECTION = ModelConnectionSpec(
         default_provider="openai",
@@ -51,6 +55,11 @@ class JiuwenSwarm(BaseInstalledAgent):
     def name():
         return JIUWEN_AGENT
 
+    async def setup(self, environment):
+        if not self.options.device_agent:
+            return await super().setup(environment)
+        await probe_device(environment, [])
+
     def get_version_command(self):
         bin_dir = shlex.quote(f"{self.options.runtime_venv}/bin")
         check = shlex.quote(JIUWEN_IMPORT_CHECK + VERSION_CHECK)
@@ -63,7 +72,7 @@ class JiuwenSwarm(BaseInstalledAgent):
             raise RuntimeError(f"题目沙箱无法运行客户端 JiuwenSwarm {self.options.version}，请检查挂载、解释器和原生依赖")
 
     async def configure(self, environment):
-        if self.skills_dir or self.mcp_servers:
+        if (self.skills_dir and not getattr(self.options, "benchmark_skill", None)) or self.mcp_servers:
             raise ValueError("This JiuwenSwarm adapter does not provision task-supplied skills or MCP servers")
         source = extension_directory()
         extension = f"{ADAPTER_DIR}/extensions/agent-insight-observability"
@@ -74,9 +83,16 @@ class JiuwenSwarm(BaseInstalledAgent):
             await environment.upload_file(source / name, f"{extension}/{name}")
         await environment.upload_file(Path(__file__).with_name("jiuwen_trace.py"), f"{ADAPTER_DIR}/jiuwen_trace.py")
         await environment.upload_file(Path(__file__).with_name("jiuwen_sandbox.py"), f"{ADAPTER_DIR}/run.py")
+        if getattr(self.options, "benchmark_skill", None):
+            source = Path(__file__).parent
+            await environment.upload_file(source / "reliability/jiuwen/gateway_run.py", f"{ADAPTER_DIR}/gateway_run.py")
+            await environment.upload_file(source / "benchmark_skill.py", f"{ADAPTER_DIR}/benchmark_skill.py")
 
     @with_prompt_template
     async def run(self, instruction, environment, context):
+        if getattr(getattr(self, "options", None), "device_agent", None):
+            args = [self.options.device_agent, self.model_name or ""]
+            return await run_device(environment, args, instruction, self.logs_dir, skills_dir=self.skills_dir)
         connection = self.model_connection
         use_host_model = bool(os.environ.get("INSIGHT_HARBOR_MODEL_CONFIG"))
         model = self.model_name if use_host_model else connection.model_id
@@ -97,6 +113,10 @@ class JiuwenSwarm(BaseInstalledAgent):
         }
         if not env["API_KEY"]:
             raise ValueError("JiuwenSwarm requires a model API key in Harbor's model configuration")
+        pinned = getattr(self.options, "benchmark_skill", None)
+        if pinned:
+            instruction, entry, _ = await benchmark_skill.prepare(self, environment, instruction, "read_file")
+            env["INSIGHT_BENCHMARK_SKILL"] = json.dumps({"path": entry, **pinned})
         config_path = f"{ADAPTER_DIR}/request.json"
         await self._upload_config_text(
             environment, content=json.dumps(instruction), remote_path=config_path, filename="request.json",
@@ -108,4 +128,9 @@ class JiuwenSwarm(BaseInstalledAgent):
             'export PYTHONDONTWRITEBYTECODE=1; '
             f'exec {bin_dir}/python {ADAPTER_DIR}/run.py {config_path} {trace_file}{bridge_arg}'
         )
-        await self.exec_as_agent(environment, command=command, env=env, cwd=environment.task_env_config.workdir)
+        result = await self.exec_as_agent(environment, command=command, env=env, cwd=environment.task_env_config.workdir)
+        if pinned:
+            if result.return_code:
+                raise RuntimeError("JiuwenSwarm Benchmark Skill execution failed")
+            proof = await benchmark_skill.read_file(environment, self.environment_logs_dir / "jiuwen-skill.json")
+            benchmark_skill.attest(self, json.loads(proof)["loaded"])

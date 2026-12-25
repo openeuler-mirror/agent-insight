@@ -139,7 +139,7 @@ test('native platform settings and fault catalog are available without Mock', { 
   assert.deepEqual(await request(second, path + '/' + dataset.id + '?revision=1', 200), dataset);
 
   const settings='/v1/projects/' + projectId + '/platform/model-config';
-  const contract = JSON.parse(await readFile(join(root, 'apps/server/rest-interfaces/model-config.openapi.json'), 'utf8'));
+  const contract = JSON.parse(await readFile(join(root, 'apps/server/rest-interfaces/foundation/model-config/model-config.openapi.json'), 'utf8'));
   const { ModelConnectionInput, ModelRegistration, ModelSummary } = contract.components.schemas;
   for (const input of [ModelConnectionInput, ModelRegistration]) {
     assert.equal(input.additionalProperties, false);

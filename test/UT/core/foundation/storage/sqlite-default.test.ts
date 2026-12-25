@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { databaseConfig } from '../../../../../apps/server/src/bootstrap/config';
+import { mariaOptions } from '../../../../../packages/core/foundation/storage/adapters/transactional/mariadb/database';
 import { readSchemaPlan } from '../../../../../packages/core/foundation/storage/schema/schema-plan';
 import { createSqliteRunner } from '../../../../../packages/core/foundation/storage/adapters/transactional/sqlite/session';
 import { migrationTable } from '../../../../../packages/core/foundation/storage/adapters/transactional/sqlite/database';
@@ -29,6 +30,56 @@ test('database configuration defaults to a persistent SQLite file and keeps exte
   assert.throws(() => databaseConfig({ ...environment, STORAGE_TRANSACTIONAL_ADAPTER: 'mariadb' }), /URL is required/);
   assert.throws(() => databaseConfig({ ...environment, POSTGRESQL_URL: 'postgresql://db/platform',
     OPENGAUSS_URL: 'postgresql://gauss/platform' }), /conflict/i);
+});
+
+const splitMaria = {
+  CLICKHOUSE_URL: 'http://localhost:8123', MARIADB_URL: '',
+  MARIADB_HOST: 'db.example.invalid', MARIADB_PORT: '4404', MARIADB_DATABASE: 'insight',
+  MARIADB_RUNTIME_USER: 'app@local', MARIADB_RUNTIME_PASSWORD: 'demo:/?#@%3D+] 中文',
+};
+
+test('split MariaDB credentials reach the driver unchanged with TLS verification enabled', () => {
+  const config = databaseConfig({ ...splitMaria, STORAGE_TRANSACTIONAL_ADAPTER: 'mariadb' }).transactional;
+  assert.equal(config.adapter, 'mariadb');
+  const options = mariaOptions(config.connectionString!);
+  assert.equal(options.host, 'db.example.invalid');
+  assert.equal(options.port, 4404);
+  assert.equal(options.database, 'insight');
+  assert.equal(options.user, 'app@local');
+  assert.equal(options.password, splitMaria.MARIADB_RUNTIME_PASSWORD);
+  assert.deepEqual(options.ssl, { rejectUnauthorized: true });
+});
+
+test('MariaDB URL takes precedence over split variables and preserves escaping and options', () => {
+  const url = 'mariadb://app:pass%2540@primary/insight?sslmode=verify-full&connect_timeout=5';
+  assert.deepEqual(databaseConfig({ ...splitMaria, MARIADB_URL: url, MARIADB_PORT: 'invalid' }).transactional,
+    { adapter: 'mariadb', connectionString: url });
+});
+
+test('split MariaDB settings infer the adapter, support IPv6 and default to port 3306', () => {
+  for (const host of ['::1', '[::1]']) {
+    const config = databaseConfig({ ...splitMaria, MARIADB_HOST: host, MARIADB_PORT: '' }).transactional;
+    assert.equal(config.adapter, 'mariadb');
+    const options = mariaOptions(config.connectionString!);
+    assert.equal(options.host, '::1');
+    assert.equal(options.port, 3306);
+  }
+});
+
+test('incomplete or conflicting MariaDB settings fail without disclosing credentials', () => {
+  for (const key of ['MARIADB_HOST', 'MARIADB_DATABASE', 'MARIADB_RUNTIME_USER', 'MARIADB_RUNTIME_PASSWORD']) {
+    assert.throws(() => databaseConfig({ ...splitMaria, [key]: '' }), { message: key + ' is required' });
+  }
+  for (const port of ['0', '65536', '33.5', '1e3', '3306/path']) {
+    assert.throws(() => databaseConfig({ ...splitMaria, MARIADB_PORT: port }), { message: 'Invalid MARIADB_PORT' });
+  }
+  for (const host of ['db:3306', 'db/path', 'db@other', 'db?sslmode=disable', 'db#fragment']) {
+    assert.throws(() => databaseConfig({ ...splitMaria, MARIADB_HOST: host }), { message: 'Invalid MARIADB_HOST' });
+  }
+  for (const conflict of [{ POSTGRESQL_URL: 'postgresql://db/platform' }, { OPENGAUSS_URL: 'postgresql://gauss/platform' },
+    { STORAGE_TRANSACTIONAL_ADAPTER: 'sqlite' }]) {
+    assert.throws(() => databaseConfig({ ...splitMaria, ...conflict }), /conflict/i);
+  }
 });
 
 test('SQLite migrates, commits, rolls back, and reopens the same database', async t => {
@@ -72,6 +123,9 @@ test('SQLite migrates, commits, rolls back, and reopens the same database', asyn
   }
 });
 
+const incompatible = (error: unknown) => error instanceof Error &&
+  'reason' in error && error.reason === 'schema-incompatible';
+
 test('SQLite validates the migration history once per opened database', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'insight-sqlite-schema-startup-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -104,8 +158,6 @@ test('SQLite validates the migration history once per opened database', async t 
     await runner.close();
   }
 
-  const incompatible = (error: unknown) => error instanceof Error &&
-    'reason' in error && error.reason === 'schema-incompatible';
   assert.throws(() => createSqliteRunner(original, plan), incompatible);
   await migrateSqlite(original, plan);
   const upgraded = createSqliteRunner(original, plan);
@@ -149,6 +201,57 @@ test('the default SQLite plan preserves existing information and separates child
   } finally {
     db.close();
   }
+});
+
+test('SQLite upgrades the released session schema and both pre-release Harbor histories without replaying DDL', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'sqlite-harbor-upgrade-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const plan = readSchemaPlan(resolve('packages/core/foundation/storage/schema/transactional/sqlite/upgrades'));
+  const index = plan.findIndex(step => step.version === '073-account-session-deadlines.sql');
+  assert.ok(index > 0);
+  const prefix = plan.slice(0, index);
+  const legacy = [
+    { ...plan[index + 1], version: '073-device-result-saved.sql' },
+    { ...plan[index + 2], version: '074-experiment-trace-links.sql' },
+  ];
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite');
+  for (const [name, initial] of [
+    ['fresh', []], ['master', [...prefix, plan[index]]],
+    ['device', [...prefix, legacy[0]]], ['both', [...prefix, ...legacy]],
+  ] as const) {
+    const file = join(directory, name);
+    if (initial.length) await migrateSqlite(file, initial);
+    if (name === 'device' || name === 'both') {
+      const db = new DatabaseSync(file);
+      try {
+        db.exec(`INSERT INTO device_command_deliveries
+          (project_id,client_id,message_id,request_key,fingerprint,envelope,result_saved)
+          VALUES ('p','c','m','k','hash','{}',1)`);
+      } finally { db.close(); }
+      assert.throws(() => createSqliteRunner(file, plan), incompatible);
+    }
+    await migrateSqlite(file, plan);
+    await migrateSqlite(file, plan);
+    const db = new DatabaseSync(file);
+    try {
+      assert.deepEqual(db.prepare(`SELECT version,checksum FROM ${migrationTable} ORDER BY version`).all()
+        .map(row => [row.version, row.checksum]), plan.map(step => [step.version, step.checksum]));
+      db.prepare('SELECT absolute_expires_at FROM platform_local_sessions LIMIT 0').all();
+      db.prepare('SELECT absolute_expires_at FROM platform_external_identity_tokens LIMIT 0').all();
+      db.prepare('SELECT trace_links_json,trace_link_due_ms FROM evaluation_experiments LIMIT 0').all();
+      if (name === 'device' || name === 'both') {
+        assert.equal(db.prepare('SELECT result_saved FROM device_command_deliveries').get()?.result_saved, 1);
+      }
+    } finally { db.close(); }
+  }
+  const invalid = join(directory, 'invalid');
+  await migrateSqlite(invalid, [...prefix, { ...legacy[0], checksum: 'changed' }]);
+  await assert.rejects(migrateSqlite(invalid, plan), /history/);
+  const db = new DatabaseSync(invalid);
+  try {
+    assert.equal(db.prepare(`SELECT version FROM ${migrationTable} ORDER BY version DESC LIMIT 1`).get()?.version, legacy[0].version);
+    assert.throws(() => db.prepare('SELECT absolute_expires_at FROM platform_local_sessions'), /no such column/);
+  } finally { db.close(); }
 });
 
 test('SQLite retries contention asynchronously and commits after the writer releases its lock', async t => {

@@ -49,9 +49,21 @@ For a fixed external runtime only, set `EVALUATION_OPENCODE_BINARY`, `EVALUATION
 | `CLICKHOUSE_DATABASE`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` | Database `default`. Image setup generates `agent_insight` and a random password. Supply actual credentials for external services |
 | `CLICKHOUSE_PORT` | Host loopback port for bundled ClickHouse only, default `8123` |
 
-Set at most one external transactional URL. Leaving all three blank selects SQLite. Changing the URL does not move data. Normally leave `STORAGE_TRANSACTIONAL_ADAPTER`, `STORAGE_ANALYTICAL_ADAPTER`, `STORAGE_ARTIFACT_ADAPTER` and `STORAGE_CACHE_ADAPTER` unset. An explicit transactional adapter must match the URL.
+Configure at most one external transaction database. Leave the transaction database URLs and MariaDB fields empty to use SQLite. Changing the URL does not move data. Normally leave `STORAGE_TRANSACTIONAL_ADAPTER`, `STORAGE_ANALYTICAL_ADAPTER`, `STORAGE_ARTIFACT_ADAPTER` and `STORAGE_CACHE_ADAPTER` unset. An explicit transactional adapter must match the selected database.
 
 ### MariaDB requirements
+
+The API and migration job give a nonempty `MARIADB_URL` precedence and preserve its encoding and options. To inject the password separately, leave `MARIADB_URL` empty and supply these fields to each process using an account with the appropriate privileges.
+
+| Environment variable | Value |
+| --- | --- |
+| `MARIADB_HOST` | Hostname or IP address, e.g. `db.example.invalid` |
+| `MARIADB_PORT` | Optional, 1 to 65535, defaults to `3306` |
+| `MARIADB_DATABASE` | Target database, e.g. `agent_insight` |
+| `MARIADB_RUNTIME_USER` | Database username |
+| `MARIADB_RUNTIME_PASSWORD` | Inject the raw password from the secret store without URL encoding. A literal `%40` stays three characters |
+
+Split settings verify the TLS certificate and hostname. Use a full URL for options such as `sslrootcert` or a custom connection timeout. Missing required fields stop startup or migration.
 
 Start with an empty database and support for 3072-byte InnoDB index keys. Grant the migration account permissions to read, write and manage tables, indexes and triggers. Grant `CREATE ROUTINE` and `EXECUTE` on the target database before migration 066. Use ROW or MIXED for binary logging. Certificate and hostname checks are enabled by default. Use `sslrootcert` for a private CA readable by both migration and API processes. Reserve `sslmode=disable` for isolated local tests.
 
@@ -61,7 +73,15 @@ Start with an empty database and support for 3072-byte InnoDB index keys. Grant 
 | --- | --- |
 | `PLATFORM_DATA_DIRECTORY`, `PLATFORM_ARTIFACT_DIRECTORY` | Source defaults to `./data` and its `artifacts/` subdirectory. Compose mounts `platform-data` at `/data` and stores artifacts under `/data/artifacts` |
 | `PLATFORM_INSTALL_ARTIFACT_DIRECTORY` | Optional prebuilt client installer directory for source. Fixed at `/app/client-installers` in images |
-| `AGENT_INSIGHT_API_IMAGE`, `AGENT_INSIGHT_WEB_IMAGE` | Defaults to `agent-insight-api:local` and `agent-insight-web:local`. Use the matching tags printed by the build script |
+| `AGENT_INSIGHT_API_IMAGE`, `AGENT_INSIGHT_WEB_IMAGE` | Defaults to `agent-insight-api:local` and `agent-insight-web:local` |
+| `EVALUATION_HARBOR_STORE` | Dataset snapshot directory. Source startup defaults to `harbor/` under `PLATFORM_DATA_DIRECTORY` and resolves relative paths from the deployment directory. Containers default to `/data/harbor` on the persistent volume |
+| `EVALUATION_BENCHMARK_SIGNING_KEY` | Task signing key. Deployment scripts generate and save it to `.env` when missing or empty. Custom values require at least 32 bytes. API replicas must share the key and dataset store |
+| `EVALUATION_HARBOR_IMPORTS` | Optional [dataset import list](../../how-to/platform/harbor-benchmark.md). Online deployments default to importing SWE-bench Verified in the background. Standalone offline bundles default to an empty list |
+| `EVALUATION_HARBOR_VERIFIER_IMAGE` | If unset or blank, the API reads `repository` from its bundled [verifier-image.json](../../../../extensions/evaluation/benchmarks/harbor/verifier-image.json) at startup (Huawei Cloud SWR). For a namespaced repository, the API adds the runtime version and API architecture as the tag. Explicit tags and digests are preserved. See [verifier setup](../../how-to/platform/deploy.md#prepare-the-verifier-image) |
+| `EVALUATION_HARBOR_VERIFIER_PULL_POLICY` | Default `missing` pulls the default or overridden registry image only if absent. Offline bundles enforce `never` for local images only |
+| `EVALUATION_HARBOR_PYTHON`, `EVALUATION_HARBOR_CLI` | Optional server Harbor interpreter and CLI paths for source deployments. Startup discovers or installs Harbor when unset. The API image includes both |
+| `EVALUATION_HARBOR_GRADING_CONCURRENCY` | Concurrent grading limit per API process, 1–64, default 4 |
+| `EVALUATION_HARBOR_TRACE_WAIT_MS` | Maximum wait for indexing when a device result requires trace evidence, 0–3600000 ms, default 120000. Additional Benchmark scoring has a separate 120-second limit |
 | `CLICKHOUSE_IMAGE` | Bundled image defaults to `clickhouse/clickhouse-server:26.8` |
 | `PLATFORM_LOG_DIRECTORY`, `LOG_LEVEL` | Source uses `./logs`. Containers log to stdout. Level defaults to `warn`. Options are `debug`, `info`, `warn` and `error` |
 | `LOG_MAX_FILE_BYTES`, `LOG_MAX_TOTAL_BYTES`, `LOG_RETENTION_DAYS` | File logging defaults to 8 MiB per file, 128 MiB total, 7 days of retention |

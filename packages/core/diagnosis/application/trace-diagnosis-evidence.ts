@@ -1,12 +1,11 @@
 import { createHash } from 'node:crypto';
 import type { TraceDiagnosisReport, DebugFinding, DebugSeverity, SkillsReview } from '../interfaces/execution-diagnosis-service';
 import type { ExecutionArchiveReliability } from '../../observation/interfaces/execution-archive-service';
-import type { ObservationSpan, ObservationTraceDetail, ObservationValue } from '../../observation/interfaces/trace-service';
+import { belongsToJiuwenAgent, isFailedJiuwenSkillLoad, isJiuwenSkillLoader, isJiuwenSkillTool, isJiuwenSpan, matchesJiuwenSkillLoad, type ObservationSpan, type ObservationTraceDetail, type ObservationValue } from '../../observation/interfaces/trace-service';
 import type { ObservationExecutionProjection } from '../../observation/interfaces/observation-browser-service';
 import type { ArchivedDebugEvidence, EvidenceStep } from '../interfaces/internal/debug-evidence';
-import type { RecordedDiagnosisSkill } from '../interfaces/internal/trace-diagnostics';
+import { identifySkill, executionSkillEvidence, jiuwenVersionLoads, type RecordedDiagnosisSkill } from '../interfaces/trace-skill-evidence';
 import { diagnosisError } from '../validation/diagnosis-input';
-import { collectDiagnosisSkills } from './analyze-trace';
 import { recordedWorkflowDelegations, skillFromParentDelegation } from './workflow-delegation';
 
 const maxSteps = 200;
@@ -19,7 +18,7 @@ export function debugDigest(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
-function orderedSpans(trace: ObservationTraceDetail, spanId?: string) {
+function orderedSpans(trace: ObservationTraceDetail, spanId?: string, excluded?: ReadonlySet<string>) {
   const children = new Map<string, ObservationSpan[]>();
   for (const span of trace.spans) {
     const parent = span.parentSpanId ?? '';
@@ -33,7 +32,7 @@ function orderedSpans(trace: ObservationTraceDetail, spanId?: string) {
     const queue = [...selected];
     for (const span of queue) {
       for (const child of children.get(span.spanId) ?? []) {
-        if (included.has(child.spanId)) continue;
+        if (included.has(child.spanId) || excluded?.has(child.spanId)) continue;
         included.set(child.spanId, child);
         queue.push(child);
       }
@@ -43,15 +42,12 @@ function orderedSpans(trace: ObservationTraceDetail, spanId?: string) {
     a.startTimeUnixNano.localeCompare(b.startTimeUnixNano) || a.spanId.localeCompare(b.spanId));
 }
 
-function identifySkill(spans: readonly ObservationSpan[]) {
-  const skills = collectDiagnosisSkills(spans);
-  const [first] = skills;
-  if (!first || !skills.every(skill => skill.name === first.name && skill.version === first.version)) return;
-  const digests = [...new Set(skills.flatMap(skill => skill.digest ? [skill.digest] : []))];
-  const contentHashes = [...new Set(skills.flatMap(skill => skill.contentSha256 === undefined ? [] : [skill.contentSha256]))];
-  if (contentHashes.length > 1 || (contentHashes.length && digests.length > 1)) return;
-  return { name: first.name, version: first.version, ...(digests.length === 1 && { digest: digests[0] }),
-    ...(contentHashes.length === 1 && { contentSha256: contentHashes[0] }) };
+function failedStep(span: ObservationSpan) {
+  const a = span.attributes;
+  const status = a['otel.status_code'] ?? a.status ?? a.executionStatus ?? a.execution_status;
+  if (status === 2 || (typeof status === 'string' &&
+    ['error', 'failed', 'timeout', 'timed_out', 'interrupted', 'status_code_error'].includes(status.toLowerCase()))) return true;
+  return isFailedJiuwenSkillLoad(span);
 }
 
 export function findDebugEvidence(trace: ObservationTraceDetail, executionId: string, faults: ArchivedDebugEvidence['faults'], projection: ObservationExecutionProjection,
@@ -63,39 +59,82 @@ export function findDebugEvidence(trace: ObservationTraceDetail, executionId: st
   }
   if (trace.indexing) throw diagnosisError('TRACE_DIAGNOSIS_TRACE_INDEXING', 'conflict', 'Wait for Trace indexing before running Diagnosis.');
   const spans = orderedSpans(trace, selector.spanId);
+  const root = spans.find(span => span.spanId === (selector.spanId ?? trace.rootSpanId));
+  const subagents = new Set(executions.flatMap(row => row.isSubagent && row.spanId ? [row.spanId] : []));
+  // Keep the whole timeline, but restrict version selection and finding anchors to this execution.
+  let owned = root && subagents.size ? orderedSpans(trace, root.spanId, subagents) : spans;
+  const jiuwen = root && (isJiuwenSpan(root) || owned.some(isJiuwenSkillLoader));
+  let loads: ObservationSpan[] = [];
+  if (root && jiuwen) {
+    const attached = subagents.size ? undefined : new Set(orderedSpans(trace, root.spanId).map(span => span.spanId));
+    const excluded = new Set(subagents);
+    const detached: string[] = [];
+    for (const span of owned) {
+      const loader = isJiuwenSkillLoader(span);
+      if (!belongsToJiuwenAgent(span, root, loader && !subagents.size, attached?.has(span.spanId))) excluded.add(span.spanId);
+      else if (loader && attached && !attached.has(span.spanId)) detached.push(span.spanId);
+    }
+    const linked = attached && !excluded.size ? attached
+      : new Set(orderedSpans(trace, root.spanId, excluded).map(span => span.spanId));
+    // Preserve accepted single-agent loads without a parent chain, including legacy reports.
+    for (const id of detached) linked.add(id);
+    loads = jiuwenVersionLoads(root, new Map(spans.map(span => [span.spanId, span])), subagents, linked);
+    owned = owned.filter(span => linked.has(span.spanId));
+  }
+  const ownedIds = new Set(owned.map(span => span.spanId));
   const available = spans.slice(0, maxSteps);
-  const steps = available.map((span, index): EvidenceStep => {
+  const toStep = (span: ObservationSpan, index: number): EvidenceStep => {
     const attributes = span.attributes;
     const kind = attributes.kind ?? attributes['gen_ai.operation.name'];
-    const module = kind === 'tool' || kind === 'execute_tool' ? 'action' : kind === 'llm' || kind === 'chat' ? 'reflection' : 'system';
+    const loader = isJiuwenSkillLoader(span);
+    const module = kind === 'tool' || kind === 'execute_tool' || loader ? 'action' : kind === 'llm' || kind === 'chat' ? 'reflection' : 'system';
     const rawStatus = attributes['otel.status_code'] ?? attributes.status ?? attributes.executionStatus ?? attributes.execution_status;
-    const status = typeof rawStatus === 'string' ? rawStatus.toLowerCase() : '';
-    const failed = ['error', 'failed', 'timeout', 'timed_out', 'interrupted', 'status_code_error'].includes(status)
-      || attributes['otel.status_code'] === 2;
+    const failed = failedStep(span);
     const output = brief(attributes.output ?? attributes['output.value'] ?? attributes.content ??
-      (includeWorkflow ? attributes['gen_ai.tool.call.result'] : undefined));
+      (includeWorkflow || loader ? attributes['gen_ai.tool.call.result'] : undefined) ??
+      (loader ? attributes['gen_ai.tool.output'] : undefined));
     const error = brief(attributes['exception.message'] ?? attributes.errorMessage ?? attributes.error ?? attributes['otel.status_message']);
     return {
       step: index + 1, spanId: span.spanId, title: span.name.slice(0, 240), module,
+      ...(!ownedIds.has(span.spanId) && { outsideExecution: true }),
       inputContext: brief(attributes.query ?? attributes.input ?? attributes['input.value'] ?? attributes.arguments ??
-        (includeWorkflow ? attributes['gen_ai.tool.call.arguments'] : undefined)),
+        (includeWorkflow || loader ? attributes['gen_ai.tool.call.arguments'] : undefined) ??
+        (loader ? attributes['gen_ai.tool.input'] : undefined)),
       agentOutput: module === 'action' ? '' : output,
       environmentResponse: module === 'action' ? error || output : error,
       ...(failed && { errorType: module === 'action' ? 'TOOL_EXECUTION_ERROR' : 'RECORDED_SPAN_ERROR',
         errorEvidence: error || output || 'Recorded status: ' + String(rawStatus ?? 2) }),
     };
-  });
-  const root = selector.spanId ? spans.find(span => span.spanId === selector.spanId) : spans.find(span => span.spanId === trace.rootSpanId);
+  };
+  const steps = available.map(toStep);
   let skill: RecordedDiagnosisSkill | undefined;
-  if (root?.attributes['agent_insight.skill.binding_unverified'] !== true) {
-    skill = includeWorkflow && selector.spanId && root
-      ? identifySkill([root]) ?? skillFromParentDelegation(trace.spans.find(span => span.spanId === root.parentSpanId))
-      : identifySkill(selector.spanId ? spans : spans.filter(span => span.spanId === trace.rootSpanId || !span.parentSpanId));
+  const pendingLoad = root?.parentSpanId && isJiuwenSkillLoader(root) && !trace.spans.some(span => span.spanId === root.parentSpanId);
+  if (!pendingLoad && root?.attributes['agent_insight.skill.binding_unverified'] !== true) {
+    if (root && loads.length) {
+      skill = executionSkillEvidence(root, loads)?.skill;
+    } else {
+      skill = includeWorkflow && selector.spanId && root
+        ? identifySkill([root]) ?? skillFromParentDelegation(trace.spans.find(span => span.spanId === root.parentSpanId))
+        : identifySkill(selector.spanId ? owned : spans.filter(span =>
+          (span.spanId === trace.rootSpanId || !span.parentSpanId) && !isJiuwenSkillLoader(span)));
+    }
+  }
+  // Failed attempts stay visible, but only a matching retry can support this Skill's findings.
+  let skillSample: ArchivedDebugEvidence['skillSample'];
+  if (skill) {
+    const matches = (span: ObservationSpan) => !isJiuwenSkillTool(span) || matchesJiuwenSkillLoad(span, skill);
+    for (const [index, span] of available.entries()) {
+      if (!matches(span)) steps[index].outsideSkill = true;
+    }
+    if (jiuwen && spans.length > maxSteps) {
+      // Freeze a bounded review sample independently of the diagnostic timeline.
+      skillSample = sampleTraceEvidence({ steps: owned.filter(matches).slice(0, maxSteps).map(toStep) });
+    }
   }
   const rootSpanId = root?.spanId ?? spans.find(span => !span.parentSpanId)?.spanId;
-  const delegations = includeWorkflow && rootSpanId ? recordedWorkflowDelegations(available,
-    new Set(executions.flatMap(row => row.isSubagent && row.spanId ? [row.spanId] : [])), rootSpanId) : undefined;
+  const delegations = includeWorkflow && rootSpanId ? recordedWorkflowDelegations(available, subagents, rootSpanId) : undefined;
   return { executionId, traceId: trace.traceId, revision: trace.revision, totalSteps: spans.length, steps, skill,
+    ...(skillSample && { skillSample }),
     ...(delegations && { delegations }),
     faults: faults.slice(0, 20).map(fault => ({ ...fault, summary: fault.summary?.slice(0, 1000) ?? null, timeline: fault.timeline.slice(0, 5) })) };
 }
@@ -175,7 +214,7 @@ export function makeTraceDiagnosisReport(
   };
 }
 
-export function sampleTraceEvidence(evidence: ArchivedDebugEvidence) {
+export function sampleTraceEvidence(evidence: Pick<ArchivedDebugEvidence, 'steps'>) {
   const list: ReturnType<typeof traceStepSample>[] = [];
   let size = 0;
   for (const step of evidence.steps) {
@@ -196,6 +235,14 @@ export function promptEvidence(evidence: ArchivedDebugEvidence) {
   return JSON.stringify(sampleTraceEvidence(evidence));
 }
 
+export function belongsToReviewedSkill(step: EvidenceStep) {
+  return !step.outsideExecution && !step.outsideSkill;
+}
+
+export function sampleSkillEvidence(evidence: ArchivedDebugEvidence) {
+  return evidence.skillSample ?? sampleTraceEvidence({ steps: evidence.steps.filter(belongsToReviewedSkill) });
+}
+
 export function parseSkillReview(raw: string, evidence: ArchivedDebugEvidence, at: string): SkillsReview {
   let decoded: unknown;
   try { decoded = JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch { throw errorResult(); }
@@ -203,7 +250,7 @@ export function parseSkillReview(raw: string, evidence: ArchivedDebugEvidence, a
   if (!isObject(report) || !Array.isArray(report.steps) || report.steps.length > 20 ||
       !Array.isArray(report.suggestions) || report.suggestions.length > 8 ||
       (report.summary !== undefined && !readText(report.summary, 1200))) throw errorResult();
-  const observed = new Map(evidence.steps.map(step => [step.spanId, step]));
+  const observed = new Map(sampleSkillEvidence(evidence).map(step => [step.spanId, step]));
   const keyActionResults = report.steps.map((item, index): SkillsReview['keyActionResults'][number] => {
     if (!isObject(item) || !readText(item.actionContent, 500) || !readText(item.guidance, 750) ||
       !['covered', 'partial', 'missing', 'not_applicable'].includes(String(item.coverage))) throw errorResult();

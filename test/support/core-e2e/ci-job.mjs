@@ -102,7 +102,7 @@ async function execute() {
     console.error(error);
     data = { status: 'FAIL', errorCategory };
   }
-  const row = project(phase, { ...data, id: phase, elapsedMs: Date.now() - start });
+  const row = project(phase, { ...data, id: phase, elapsedMs: Date.now() - start }, env.CORE_E2E_GRADING ?? 'docker');
   return { ...context, phase, status: row.status, row };
 }
 
@@ -113,7 +113,7 @@ async function collect() {
       reports[id] = JSON.parse(await readFile(join(root, 'inputs', id, 'report.json'), 'utf8'));
     } catch { console.error('Missing or unreadable report for ' + id); }
   }
-  return aggregate(context, reports, JSON.parse(process.env.E2E_JOB_RESULTS_JSON));
+  return aggregate(context, reports, JSON.parse(process.env.E2E_JOB_RESULTS_JSON), env.CORE_E2E_GRADING);
 }
 
 await mkdir(root, { recursive: true });

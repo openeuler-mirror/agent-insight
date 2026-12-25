@@ -69,6 +69,8 @@ if [[ $load_only == false ]]; then
   fi
 fi
 
+verifier_version=$(python3 -IB "$repo/deploy/images/verifier_version.py")
+
 build_image() {
   local arch=$1 target=$2 image=$3 started=$SECONDS metadata platform bytes
   docker buildx build --platform "linux/$arch" --load \
@@ -85,11 +87,13 @@ build_image() {
 for arch in "${architectures[@]}"; do
   api="agent-insight-api:$version-$arch"
   web="agent-insight-web:$version-$arch"
+  verifier="agent-insight-verifier:$verifier_version-$arch"
   build_image "$arch" api "$api"
   build_image "$arch" web "$web"
+  build_image "$arch" harbor-verifier "$verifier"
   if [[ -n $output ]]; then
     file="agent-insight-$version-$arch.tar.gz"
-    docker save "$api" "$web" | gzip -n -6 > "$staging/$file"
+    docker save "$api" "$web" "$verifier" | gzip -n -6 > "$staging/$file"
     if command -v md5sum >/dev/null; then
       (cd "$staging" && md5sum "$file") >> "$staging/MD5SUMS"
     else
@@ -97,7 +101,7 @@ for arch in "${architectures[@]}"; do
       printf '%s  %s\n' "$digest" "$file" >> "$staging/MD5SUMS"
     fi
   fi
-  printf 'AGENT_INSIGHT_API_IMAGE=%s AGENT_INSIGHT_WEB_IMAGE=%s bash scripts/start-image.sh\n' "$api" "$web"
+  printf 'AGENT_INSIGHT_API_IMAGE=%s AGENT_INSIGHT_WEB_IMAGE=%s EVALUATION_HARBOR_VERIFIER_IMAGE=%s bash scripts/start-image.sh\n' "$api" "$web" "$verifier"
 done
 
 if [[ -n $output ]]; then

@@ -27,6 +27,6 @@ For a trajectory evaluator named `order-check`, try this prompt.
 
 > Compare {{input}}, {{reference_output}}, {{output}} and {{trajectory}}. Award 60 for a correct answer and 40 for evidence that the specified script ran with the right arguments. Cite the answer and tool output separately. Report missing evidence explicitly.
 
-Add scoring points if needed. Attach a judging Skill from the library or import a folder with `SKILL.md` at its root. This Skill helps the evaluator judge the trace. The business Skill belongs to the Agent under test. Script execution requires an isolated runner. See the [operator instructions in Chinese](../../../zh/how-to/platform/deploy.md#运行自定义评估器的-skill-脚本). Verify the tool evidence independently of the model’s claim.
+Add scoring points if needed. Attach a judging Skill from the library or import a folder with `SKILL.md` at its root. This Skill helps the evaluator judge the trace. The business Skill belongs to the Agent under test. Custom evaluators run attached scripts with [OpenCode in the grading sandbox](../platform/deploy.md#run-custom-evaluator-skill-scripts). No separate script runner is required. Verify the tool evidence independently of the model’s claim.
 
 Publish the evaluator. Calibrate it with a passing and a failing sample, then confirm the name, version and reasoning in the [experiment](experiments.md).

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ObservationSpan } from '../../../../../apps/web/src/lib/api/observation';
-import { indexTraceSpans, traceDisplayDurationMs } from '../../../../../apps/web/src/lib/observation/trace-detail';
-import { traceAgentProfile, traceAgentTimelineTree } from '../../../../../apps/web/src/lib/observation/trace-agent-detail';
+import type { ObservationSpan } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
+import { indexTraceSpans, traceDisplayDurationMs } from '../../../../../apps/web/src/lib/modules/observation/trace-detail';
+import { traceAgentProfile, traceAgentTimelineTree } from '../../../../../apps/web/src/lib/modules/observation/trace-agent-detail';
 
 function span(spanId: string, parentSpanId: string | undefined, kind: string, index: number,
   attributes: ObservationSpan['attributes'] = {}): ObservationSpan {

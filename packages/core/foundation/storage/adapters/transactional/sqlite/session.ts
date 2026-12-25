@@ -44,7 +44,7 @@ function bind(value: unknown): SqliteValue {
   return JSON.stringify(value);
 }
 
-const timestamps = new Set(['created_at', 'password_updated_at', 'sealed_at', 'ended_at']);
+const timestamps = new Set(['created_at', 'password_updated_at', 'sealed_at', 'ended_at', 'expires_at', 'checked_at']);
 
 function rowResult(row: SqliteRow, operation: string) {
   return Object.fromEntries(Object.entries(row).map(([key, value]) => {

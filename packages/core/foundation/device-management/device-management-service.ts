@@ -5,6 +5,7 @@ export type RasPlatform = 'opencode' | 'openjiuwen' | 'xiaoo';
 export type RasValue = string | number | boolean | null;
 
 export interface DeviceCommandCapability {
+  readonly inventory?: unknown;
   readonly type: string;
   readonly version: string;
 }

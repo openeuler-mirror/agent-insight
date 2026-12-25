@@ -1,4 +1,4 @@
-import { SessionLogin } from '@/components/platform/SessionLogin';
+import { SessionLogin } from '@/components/modules/platform/SessionLogin';
 
 export const dynamic = 'force-dynamic';
 

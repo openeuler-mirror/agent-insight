@@ -24,6 +24,10 @@ on:
         description: ClickHouse（取消后需在安装时配置外部 ClickHouse）
         type: boolean
         default: true
+      verifier:
+        description: Harbor 评测沙箱（取消后不支持服务端沙箱评分）
+        type: boolean
+        default: true
       plan_only:
         description: 仅校验选项和触发权限，不构建
         type: boolean
@@ -49,6 +53,7 @@ env:
   WITH_MARIADB: ${{ inputs.mariadb }}
   WITH_OPENGAUSS: ${{ inputs.opengauss }}
   WITH_CLICKHOUSE: ${{ inputs.clickhouse }}
+  WITH_VERIFIER: ${{ inputs.verifier }}
 
 jobs:
   amd64:
@@ -61,13 +66,13 @@ jobs:
         with:
           ref: master
           fetch-depth: 1
-      - name: 确认源码版本和数据库组合
+      - name: 确认源码版本、平台镜像和数据库组合
         shell: bash
         run: |
           set -eu
           git rev-parse HEAD
           bash scripts/package-offline.sh amd64 --plan
-      - name: 编译并生成离线包
+      - name: 构建所选镜像并生成离线包
         if: ${{ inputs.plan_only != 'true' && inputs.plan_only != true }}
         shell: bash
         run: bash scripts/package-offline.sh amd64 out
@@ -90,13 +95,13 @@ jobs:
         with:
           ref: master
           fetch-depth: 1
-      - name: 确认源码版本和数据库组合
+      - name: 确认源码版本、平台镜像和数据库组合
         shell: bash
         run: |
           set -eu
           git rev-parse HEAD
           bash scripts/package-offline.sh arm64 --plan
-      - name: 编译并生成离线包
+      - name: 构建所选镜像并生成离线包
         if: ${{ inputs.plan_only != 'true' && inputs.plan_only != true }}
         shell: bash
         run: bash scripts/package-offline.sh arm64 out

@@ -3,6 +3,8 @@
 import asyncio
 from http.client import HTTPException
 import json
+import benchmark_skill
+from device_operations import probe_device, run_device
 import os
 from pathlib import Path
 from secrets import token_hex
@@ -13,11 +15,12 @@ from uuid import UUID
 from urllib.error import HTTPError
 
 from harbor.agents.base import BaseAgent
+from harbor.agents.capabilities import AgentCapabilities
 from harbor.agents.options import AgentOptions
 from pydantic import Field
 
 from enterprise_rail.bridge import FAILURE, RELAY_VERSION, RELIABILITY_VERSION, TOOLS, post, workspace_directory
-from enterprise_rail.client_config import configuration
+from enterprise_rail.client_config import configuration, trace_registration
 from reliability import DEFAULT_FEEDBACK_LIMIT
 from reliability.hook.runtime import HookRuntime
 
@@ -152,8 +155,14 @@ async def sandbox_tool(environment, request):
                                       "created": result.stdout == "create", "bytes_written": len(content.encode())}}
 
 
+class EnterpriseDeviceOptions(AgentOptions):
+    benchmark_skill: dict | None = None
+    device_agent: str | None = None
+
+
 class JiuwenEnterprise(BaseAgent):
-    options_model = AgentOptions
+    capabilities = AgentCapabilities(skills=True)
+    options_model = EnterpriseDeviceOptions
 
     @staticmethod
     def name():
@@ -163,7 +172,10 @@ class JiuwenEnterprise(BaseAgent):
         return "1"
 
     async def setup(self, environment):
-        if self.mcp_servers or self.skills_dir:
+        if getattr(self.options, "device_agent", None):
+            await probe_device(environment, [])
+            return
+        if self.mcp_servers or (self.skills_dir and not getattr(self.options, "benchmark_skill", None)):
             raise ValueError("This Harbor adapter supports the authorized enterprise Agent tools only")
         self.config = configuration(os.environ.get("INSIGHT_HARBOR_ENTERPRISE_AGENT"))
         ready = await self.request("ready", {})
@@ -186,6 +198,9 @@ class JiuwenEnterprise(BaseAgent):
                 await asyncio.sleep(0.2)
 
     async def run(self, instruction, environment, context):
+        if getattr(getattr(self, "options", None), "device_agent", None):
+            args = [self.options.device_agent, self.model_name or ""]
+            return await run_device(environment, args, instruction, self.logs_dir, skills_dir=self.skills_dir)
         if not self.model_name or not self.context_id:
             raise ValueError("Harbor requires a model and Trial ID for the enterprise Agent")
         directory = await environment.exec("pwd -P", timeout_sec=8)
@@ -195,6 +210,10 @@ class JiuwenEnterprise(BaseAgent):
         trial = str(self.context_id)
         self.logs_dir.mkdir(parents=True, exist_ok=True)
         options = getattr(self, "options", None)
+        pinned = getattr(options, "benchmark_skill", None)
+        loaded = False
+        if pinned:
+            instruction, entry, markdown = await benchmark_skill.prepare(self, environment, instruction, "read_file")
         hooks = None
         if isinstance(options, ReliableJiuwenEnterpriseOptions):
             def record(event):
@@ -227,8 +246,14 @@ class JiuwenEnterprise(BaseAgent):
 
         async def execute_operation(operation):
             """Dispatch a Rail hook or a real sandbox tool exactly once through the Trial journal."""
+            nonlocal loaded
             if "event" not in operation:
-                return await sandbox_tool(environment, operation)
+                result = await sandbox_tool(environment, operation)
+                if pinned and result["success"] and operation["tool"] == "read_file":
+                    args = operation["args"]
+                    loaded |= benchmark_skill.check_read(operation["tool"], args.get("file_path") or args.get("path"),
+                                                         entry, result["data"].get("content"), markdown)
+                return result
             if hooks is None:
                 raise RuntimeError("Unexpected reliability event on an ordinary Benchmark Trial")
             return hooks.dispatch(operation["event"])
@@ -278,6 +303,8 @@ class JiuwenEnterprise(BaseAgent):
                     raise RuntimeError(final_text.strip())
                 if output.get("failed") or not final_text:
                     raise RuntimeError("Enterprise Agent round failed")
+                if pinned:
+                    benchmark_skill.attest(self, loaded)
                 return final_text, output.get("requestId")
             finally:
                 final.cancel()
@@ -295,10 +322,14 @@ class JiuwenEnterprise(BaseAgent):
                     "rail_unavailable": "Enterprise Benchmark Rail is not enabled",
                 }
                 raise RuntimeError(reasons.get(hello.get("reason"), "Unable to create an authorized enterprise Agent session"))
-            lease = (await self.request("bind", {
+            route = trace_registration(session)
+            receipt = await self.request("bind", {
                 "session": session, "trial": trial, "probe": probe_path, "cwd": cwd, "reliability": hooks is not None,
-            }))["lease"]
-            binding = {"session": session, "lease": lease}
+                **route,
+            })
+            binding = {"session": session, "lease": receipt["lease"]}
+            if route and receipt.get("traceRoute") != route["traceRoute"]:
+                raise RuntimeError("Enterprise relay did not confirm the Trace route")
             probe = await environment.exec(f'umask 077 && printf %s {challenge} > {probe_path}', timeout_sec=8)
             if probe.return_code:
                 raise RuntimeError("Could not prepare Harbor binding verification")

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { messageFacts, messageLog } from '../../support/core-e2e/messages-fixture.mjs';
 
@@ -44,6 +44,9 @@ export async function scenario002(ctx) {
   await stage('client-install', async () => {
     await ctx.login();
     capture = await ctx.installOpenCode();
+    const privateNode = join(capture.env.AGENT_INSIGHT_HOME, 'private-node');
+    await symlink(process.execPath, privateNode);
+    capture.env = { ...capture.env, AGENT_INSIGHT_NODE_BIN: privateNode };
     return { personalCapture: true, fixtureSha256: hash(data) };
   });
 
@@ -77,7 +80,11 @@ export async function scenario002(ctx) {
     assert.ok(all.includes(firstLine) && all.includes(marker), 'Trace must include actual tool output and request input');
     assert.ok(detail.spans.some(span => /bash|shell/.test(span.name) && JSON.stringify(span).includes(firstLine)),
       'Trace lacks the actual terminal tool Span');
-    return { traceId: trace.traceId, sessionId, traceUser: trace.traceUser };
+    const log = await readFile(join(capture.env.AGENT_INSIGHT_HOME, 'logs', 'opencode_plugin.log'), 'utf8');
+    const privateRuntime = log.split('\n').some(line =>
+      line.includes('kickUploader.spawned') && line.includes('runtime=' + capture.env.AGENT_INSIGHT_NODE_BIN));
+    assert.ok(privateRuntime, 'The uploader must start with the configured private Node executable');
+    return { traceId: trace.traceId, sessionId, traceUser: trace.traceUser, privateRuntime };
   });
 
   await stage('continued-session', async () => {

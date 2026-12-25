@@ -8,6 +8,8 @@ export type WorkflowDelegation = { anchorSpanId: string; spanIds: string[]; agen
 export interface EvidenceStep {
   step: number;
   spanId: string;
+  outsideExecution?: true;
+  outsideSkill?: true;
   title: string;
   module: string;
   inputContext: string;
@@ -23,6 +25,7 @@ export interface ArchivedDebugEvidence {
   revision: string;
   totalSteps: number;
   steps: EvidenceStep[];
+  skillSample?: { spanId: string; title: string; status?: string; input: string; output: string }[];
   faults: ExecutionArchiveReliability['faults'];
   skill?: RecordedDiagnosisSkill;
   delegations?: WorkflowDelegation[];

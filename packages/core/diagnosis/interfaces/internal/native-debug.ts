@@ -17,7 +17,7 @@ export interface NativeDebugReporter {
 }
 
 export interface ReadDebugSkill {
-  (context: WorkspaceContext, name: string, version?: number): Promise<{ content: string }>;
+  (context: WorkspaceContext, name: string, version?: number): Promise<{ content: string; skill?: { digest: string } }>;
 }
 
 export type ExecuteNativeDebugJob = (context: WorkspaceContext, job: StoredNativeDebugJob) => Promise<unknown>;

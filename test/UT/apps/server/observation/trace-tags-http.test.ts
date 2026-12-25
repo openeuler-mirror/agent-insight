@@ -2,15 +2,15 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
-import { createTraceTagController } from '../../../../../apps/server/src/controllers/trace-tags';
-import { createProjectAccess, json } from '../../../../../apps/server/src/http/project-request';
+import { createTraceTagController } from '../../../../../apps/server/src/controllers/observation/trace-tags';
+import { createProjectAccess, json } from '../../../../../apps/server/src/http/shared/project-request';
 import { createErrorReporter, httpStatusForError } from '../../../../../packages/core/foundation/common/errors/runtime';
 import { createTraceTagMock } from '../../../../../packages/core/observation/adapters/trace-tags-mock';
 import { traceTagExecutionLookup } from '../../../../../packages/core/observation/application/trace-tags';
 import { observationError } from '../../../../../packages/core/observation/validation/observation-errors';
 import { createAccessService } from '../../../../../packages/core/project-auth/application/project-access';
-import { createTraceOperations } from '../../../../../apps/web/src/lib/api/trace-operations';
-import { createVersionManagementApi } from '../../../../../apps/web/src/lib/api/version-management';
+import { createTraceOperations } from '../../../../../apps/web/src/lib/api/modules/observation/trace-operations';
+import { createVersionManagementApi } from '../../../../../apps/web/src/lib/api/modules/observation/version-management';
 
 test('tag catalog, exact Trace lookup and execution bindings work through existing page clients', async () => {
   const traceId = 'da'.repeat(16);

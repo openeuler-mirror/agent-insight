@@ -70,6 +70,7 @@
   --color-error-foreground: var(--error-foreground);
   --color-error-subtle: var(--error-subtle);
   --color-error-border: var(--error-subtle-border);
+  --color-destructive: var(--error);
 
   --color-group-a: var(--group-a);
   --color-group-a-foreground: var(--group-a-foreground);

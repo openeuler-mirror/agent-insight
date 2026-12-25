@@ -5,8 +5,8 @@ import {
   autoGenPackageCommands, collectorReportingTargets, createClientInstallApi, enrollmentTokenExpired, installAssets,
   integrationInstallCommands, installerVariants, langChainTraceConfig, otlpExporterConfig, supportedFrameworks,
   toggleInstallFramework,
-} from '../../../../../apps/web/src/lib/api/client-install';
-import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
+} from '../../../../../apps/web/src/lib/api/modules/foundation/device-management/client-install';
+import { ApiRequestError } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
 import { openCodeExportSettings } from '../../../../../extensions/observation/agent-runtimes/opencode/export-settings';
 
 test('downloads the selected installer without credentials in its URL', async () => {
@@ -256,6 +256,19 @@ test('supports both installers, terminal selection, quoted overrides and platfor
   assert.equal(macOnly.linuxAvailable, false);
   assert.equal(macOnly.macosAvailable, true);
   assert.equal(macOnly.linux, initial.linux);
+});
+
+test('the OpenCode major version selection reaches both installation commands', () => {
+  const origin = 'https://platform.example';
+  const key = 'sample-key';
+  const windows = integrationInstallCommands(origin, ['opencode'], key, { opencodeMajor: '1' }).windows!;
+  assert.match(windows, /opencode-major=1/);
+  assert.match(integrationInstallCommands(origin, ['opencode'], key, { opencodeMajor: '1' }).linux!, /--opencode-major '1'$/);
+  assert.match(integrationInstallCommands(origin, [], key, { opencodeMajor: '2' }).windows!, /opencode-major=2/);
+  const withoutOpenCode = integrationInstallCommands(origin, ['claude'], key, { opencodeMajor: '1' });
+  assert.doesNotMatch(withoutOpenCode.windows!, /opencode-major/);
+  assert.doesNotMatch(withoutOpenCode.linux!, /opencode-major/);
+  assert.doesNotMatch(integrationInstallCommands(origin, ['opencode'], key).windows!, /opencode-major/);
 });
 
 test('the short command passes Dify and MCTS values as literal shell arguments', { skip: process.platform === 'win32' }, () => {

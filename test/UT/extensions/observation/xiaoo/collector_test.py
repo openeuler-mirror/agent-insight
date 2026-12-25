@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import json
 import os
@@ -38,13 +39,19 @@ class TraceCollectionTest(unittest.TestCase):
             event('tool_post', 'child', {'metadata': {'trace_id': 'native-child', 'span_id': 'post-' + call_id,
                 'parent_span_id': 'unrelated'}, 'call': {'tool_name': 'file_read', 'call_id': call_id},
                 'outcome': {'type': 'success', 'output': 'verified'}}, end)
+        skill_body = 'Get status.' * 500
+        event('tool_post', 'root', {'metadata': {'trace_id': 'native-root', 'span_id': 'post-skill'},
+            'call': {'tool_name': 'skill', 'input': {'skill': 'order-status'}},
+            'outcome': {'type': 'success', 'output': skill_body}}, 290)
         payload = event('session_state', '', {'session_id': 'session', 'state': 'idle', 'outcome': 'complete'}, 300)
         spans = payload['resourceSpans'][0]['scopeSpans'][0]['spans']
         by_name = {item['name']: item for item in spans}
         self.assertEqual([(s['name'], s['startTimeUnixNano'], s['endTimeUnixNano']) for s in spans[2:]], [
             ('chat fixture', '110', '200'), ('spawn_subagent', '210', '220'),
-            ('file_read', '250', '260'), ('file_read', '240', '280'),
+            ('file_read', '250', '260'), ('file_read', '240', '280'), ('skill', '290', '290'),
         ])
+        self.assertIn({'key': 'agent_insight.skill.output_sha256', 'value': {
+            'stringValue': hashlib.sha256(skill_body.encode()).hexdigest()}}, by_name['skill']['attributes'])
         self.assertEqual(len({item['traceId'] for item in spans}), 1)
         self.assertEqual(by_name['Verifier']['parentSpanId'], by_name['spawn_subagent']['spanId'])
         self.assertEqual(by_name['file_read']['parentSpanId'], by_name['Verifier']['spanId'])

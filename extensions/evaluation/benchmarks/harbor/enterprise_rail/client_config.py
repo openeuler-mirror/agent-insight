@@ -1,10 +1,13 @@
 """Client-side relay configuration."""
 
+from hashlib import sha256
+import hmac
 import os
+import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .bridge import private_json
+from .bridge import identifier, post, private_json
 
 
 def config_path():
@@ -32,3 +35,22 @@ def configuration(selected_agent=None):
     if len(config["clientToken"]) < 32 or not config["agentId"].startswith("jiuwen-ee-"):
         raise ValueError("Enterprise Harbor relay token or Agent ID is invalid")
     return config
+
+
+def trace_registration(session):
+    token = os.environ.get("INSIGHT_HARBOR_TRACE_TOKEN")
+    if token is None:
+        return {}
+    proof = hmac.new(token.encode(), identifier(session).encode(), sha256).hexdigest()
+    return {"traceRoute": sha256(token.encode()).hexdigest(), "traceProof": proof}
+
+
+if __name__ == "__main__":
+    # Ordinary evaluations use the same authenticated relay, without binding any Harbor tools.
+    session, agent = sys.argv[1:]
+    cfg = configuration(agent)
+    payload = {"session": session, **trace_registration(session)}
+    receipt = post(cfg["url"], cfg["clientToken"], "trace", payload, 5)
+    if receipt.get("traceRoute") != payload["traceRoute"]:
+        raise ValueError("Enterprise Trace registration failed")
+    print("registered")

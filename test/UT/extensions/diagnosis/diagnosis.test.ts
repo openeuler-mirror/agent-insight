@@ -3,6 +3,10 @@ import { test } from 'node:test';
 import { createTraceDiagnosisAnalyzer, validDiagnosisCommand } from '../../../../extensions/diagnosis/analyzers/diagnosis';
 import { spanBundle as coreBundle } from '../../../../packages/core/diagnosis/application/trace-diagnosis-source';
 import { spanBundle } from '../../../../extensions/diagnosis/analyzers/diagnosis/span-bundle';
+import { adaptTraceDiagnosisAnalyzer } from '../../../../extensions/diagnosis/analyzers/diagnosis/plugin';
+import { collectDiagnosisSkills, resolveDiagnosisSkill } from '../../../../packages/core/diagnosis/application/analyze-trace';
+import { diagnosisRunCapabilities } from '../../../../packages/core/diagnosis/application/diagnosis-optimization-evidence';
+import type { ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
 import { createToolAgentRuntime } from '../../../../packages/core/foundation/agent-runtime/adapters/tool-agent';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import { createLogRedactor } from '../../../../packages/core/foundation/common/logging/safe-log-details';
@@ -109,6 +113,248 @@ test('imported nested tool calls survive normalization and native projected tool
   const projected={...spans[3],parentSpanId:'child',attributes:{kind:'tool','gen_ai.tool.call.id':'call','gen_ai.tool.name':'lookup','gen_ai.tool.call.result':'original failure','otel.status_code':'ERROR'}};
   const native=spanBundle(traceId,[root,child,raw,projected]);
   assert.equal(native.executions[1].session.interactions.flatMap(i=>i.tool_calls??[]).length,1);
+});
+
+test('Jiuwen skill_tool stays a named call on its owning agent in both diagnosis bundles', () => {
+  const root = { ...spans[0], attributes: { kind: 'agent' } };
+  const member = { ...spans[1], attributes: { kind: 'agent' } };
+  const model = { ...spans[2], parentSpanId: member.spanId, attributes: { kind: 'llm', output: 'answer' } };
+  const loader = { ...spans[3], parentSpanId: model.spanId, name: 'execute_tool skill_tool', attributes: {
+    kind: 'skill', 'service.name': 'jiuwenswarm-agent', 'gen_ai.tool.name': 'skill_tool', 'gen_ai.tool.call.id': 'load-1',
+    'gen_ai.tool.input': '[[{"skill_name":"xlsx"}],{}]', 'gen_ai.tool.output': 'Workbook instructions',
+    'skill.name': 'xlsx', 'skill.version': 2,
+  } };
+  const ordinary = { ...loader, spanId: 'read', name: 'read_file', attributes: { kind: 'tool', 'gen_ai.tool.name': 'read_file' } };
+  const independent = { ...loader, spanId: 'standalone', name: 'other', attributes: { kind: 'skill' } };
+  for (const project of [coreBundle, spanBundle]) {
+    const foreign = { ...loader, parentSpanId: root.spanId, attributes: {
+      ...loader.attributes, 'service.name': 'other-runtime', executionId: 'separate-skill',
+    } };
+    const independentSkill = project(traceId, [root, foreign]);
+    assert.deepEqual(independentSkill.executions.map(e => e.execution.taskId), [root.spanId, foreign.spanId]);
+    assert.equal(independentSkill.executions[0].session.interactions.some(i => i.tool_calls), false);
+    for (const agents of [[member], [root, member]]) {
+      const bundle = project(traceId, [...agents, model, loader, ordinary, independent]);
+      assert.deepEqual(bundle.executions.map(e => e.execution.taskId), [...agents.map(a => a.spanId), independent.spanId]);
+      const owner = bundle.executions.find(e => e.execution.taskId === member.spanId)!;
+      assert.equal(owner.execution.llmCallCount, 1);
+      const row = owner.session.interactions.find(i => i.spanId === loader.spanId)!;
+      assert.equal(row.trace_kind, 'tool');
+      assert.deepEqual(row.tool_calls, [{ id: 'load-1', type: 'function', state: 'success',
+        function: { name: 'skill_tool', arguments: loader.attributes['gen_ai.tool.input'] },
+        output: 'Workbook instructions', skill: { name: 'xlsx', version: 2 } }]);
+      assert.equal(owner.session.interactions.filter(i => i.tool_calls).length, 2);
+      assert.equal(bundle.executions.flatMap(e => e.session.interactions).filter(i => i.spanId === loader.spanId).length, 1);
+    }
+    const simple = project(traceId, [root, { ...loader, parentSpanId: root.spanId, attributes: {
+      kind: 'skill', 'service.name': 'jiuwenswarm-agent', 'gen_ai.tool.name': 'skill_tool', 'gen_ai.tool.call.arguments': '{"skill_name":"xlsx"}',
+      'gen_ai.tool.call.result': 'loaded', 'skill.name': 'xlsx',
+    } }]);
+    assert.equal(simple.executions.length, 1);
+    assert.equal(simple.executions[0].execution.llmCallCount, 0);
+    assert.deepEqual(simple.executions[0].session.interactions[0].tool_calls, [{ id: loader.spanId, type: 'function',
+      state: 'success', function: { name: 'skill_tool', arguments: '{"skill_name":"xlsx"}' }, output: 'loaded', skill: { name: 'xlsx' } }]);
+  }
+  assert.equal(loader.attributes.kind, 'skill');
+});
+
+const baseline = { name: 'xlsx', version: 2, digest: 'sha256:' + 'a'.repeat(64) };
+const root = { ...spans[0], attributes: { kind: 'agent', requestMessages: spans[0].attributes.requestMessages } };
+const load = (id: string, parentSpanId: string, name: string, success: boolean, pinned = true): ObservationSpan => ({
+  ...spans[1], spanId: id.repeat(16), parentSpanId, name: 'execute_tool skill_tool',
+  startTimeUnixNano: id === '2' ? spans[1].startTimeUnixNano : '1700000003600000000', endTimeUnixNano: '1700000003700000000',
+  attributes: { kind: 'skill', 'service.name': 'jiuwenswarm-agent', 'gen_ai.tool.name': 'skill_tool',
+    'gen_ai.tool.call.arguments': JSON.stringify({ skill_name: name }),
+    'gen_ai.tool.call.result': JSON.stringify(success ? { success } : { success, error: 'not found' }),
+    'skill.name': name, ...(pinned && { 'skill.version': baseline.version, 'skill.digest': baseline.digest }) },
+});
+async function diagnoseRun(source: ObservationSpan[], quote = 'Use only the first page.', spanId?: string,
+  readDigest?: (modelCalls: number) => string) {
+  const model = protocolModel('finding');
+  const runtime = createToolAgentRuntime({ logger, instanceId: 'unit', async complete(ctx, prompt) {
+    const response = await model.complete(ctx, prompt);
+    return { text: response.text.replaceAll('Use only the first page.', quote) };
+  } });
+  const plugin = adaptTraceDiagnosisAnalyzer(createTraceDiagnosisAnalyzer({ logger, instanceId: 'unit', runtime }),
+    () => ({ traceId, spanId }), async (ctx, selected) => (await Promise.all(collectDiagnosisSkills(selected)
+      .map(skill => resolveDiagnosisSkill(ctx, skill, readDigest
+        ? async (_ctx, _name, _version, hash) => hash === undefined || hash === 'c'.repeat(64) ? readDigest(model.calls) : undefined
+        : undefined)))).filter(skill => skill !== undefined));
+  const result = await plugin.analyze(context, { protocolVersion: 1, executionId: spanId ? traceId + ':' + spanId : traceId, options: {},
+    evidence: [{ traceId, artifact: { id: 'trace', revision: '1', digest: baseline.digest } }] }, {
+    async readEvidence() { return { format: 'agent-insight.trace-bundle', version: 2, traceId, spans: source }; },
+    async publish() {},
+  });
+  assert.equal(result.findings.length, 1);
+  return result;
+}
+async function diagnose(...args: Parameters<typeof diagnoseRun>) {
+  return (await diagnoseRun(...args)).findings[0].skill;
+}
+
+test('default diagnosis keeps the root cause and all quoted evidence with the selected Agent', async () => {
+  const child = { ...spans[1], spanId: '5'.repeat(16), name: 'member', attributes: { kind: 'agent' },
+    startTimeUnixNano: '1700000000500000000', endTimeUnixNano: '1700000003900000000' };
+  const childLoad = load('6', child.spanId, 'xlsx', true);
+  const rootLoad = load('7', root.spanId, 'xlsx', true);
+  const independent = { ...child, spanId: '7'.repeat(16), name: 'execute_skill xlsx', startTimeUnixNano: '1700000000100000000',
+    attributes: { kind: 'skill', 'gen_ai.operation.name': 'execute_skill', requestMessages: root.attributes.requestMessages,
+      'skill.name': baseline.name, 'skill.version': baseline.version, 'skill.digest': baseline.digest } };
+  const host = { ...root, attributes: { kind: 'agent' } };
+  const members = [host, independent, child];
+  const own = spans.slice(1).map(span => ({ ...span, parentSpanId: independent.spanId }));
+  const unbound = { ...childLoad, attributes: { 'service.name': 'jiuwenswarm-agent', 'gen_ai.operation.name': 'execute_tool',
+    'gen_ai.tool.name': 'skill_tool', 'gen_ai.tool.call.arguments': '{}', 'gen_ai.tool.call.result': '{"success":false,"error":"not found"}' } };
+  assert.deepEqual(await diagnose([...members, ...own]), baseline);
+  assert.deepEqual(await diagnose([...members, ...own, unbound]), baseline);
+  const { 'skill.digest': _digest, ...versionOnly } = independent.attributes;
+  const snapshot = await diagnose([host, { ...independent, attributes: versionOnly }, child, ...own, unbound],
+    undefined, undefined, calls => calls ? 'sha256:' + 'b'.repeat(64) : baseline.digest);
+  assert.deepEqual(snapshot, baseline, 'resolve the standalone Skill before model calls');
+  const nested = (name: string, version: number, selected?: string) => {
+    const inner = load('6', independent.spanId, name, true);
+    return diagnose([host, independent, ...own, { ...inner, attributes: { ...inner.attributes, 'skill.version': version } }],
+      undefined, selected);
+  };
+  for (const selected of [undefined, independent.spanId]) {
+    assert.equal(await nested('xlsx', 1, selected), undefined, selected ?? 'whole trace');
+    assert.equal(await nested('pdf', 1, selected), undefined, selected ?? 'whole trace');
+    assert.deepEqual(await nested('xlsx', 2, selected), baseline, selected ?? 'whole trace');
+  }
+  const split = [own[0], ...own.slice(1).map(s => ({ ...s, parentSpanId: child.spanId }))];
+  assert.equal(await diagnose([...members, ...split, unbound]), undefined);
+  const secondSkill = { ...child, attributes: { ...independent.attributes, requestMessages: [] } };
+  assert.equal(await diagnose([host, independent, secondSkill, ...split, unbound]), undefined);
+  assert.equal(await diagnose([...members, { ...own[0], attributes: unbound.attributes }, ...own.slice(1)], 'not found'), undefined);
+  const subject = 'openjiuwen.execution.subject.id';
+  const main = { ...root, attributes: { ...root.attributes, [subject]: 'main' } };
+  const modelCall = (owner: string) => ({ ...spans[1], attributes: { ...spans[1].attributes, [subject]: owner } });
+  assert.equal(await diagnose([main, modelCall('other'), ...spans.slice(2), rootLoad]), undefined);
+  assert.deepEqual(await diagnose([main, modelCall('main'), ...spans.slice(2), rootLoad]), baseline);
+  const wrapper = { ...child, spanId: '8'.repeat(16), name: 'wrapper', attributes: { kind: 'chain', [subject]: 'B' } };
+  const retry = { ...childLoad, parentSpanId: wrapper.spanId, attributes: { ...childLoad.attributes, [subject]: 'main' } };
+  const conflict = { ...retry, attributes: { ...retry.attributes, 'skill.version': 3 } };
+  const unrelated = { ...child, attributes: { ...child.attributes, [subject]: 'C' } };
+  for (const members of [[], [unrelated]]) {
+    const source = [main, ...spans.slice(1), wrapper, ...members];
+    assert.equal(await diagnose([...source, rootLoad, conflict]), undefined);
+    assert.deepEqual(await diagnose([...source, rootLoad, retry]), baseline);
+    assert.deepEqual(await diagnose([...source, retry]), baseline);
+    assert.equal(await diagnose([main, { ...spans[1], parentSpanId: wrapper.spanId }, ...spans.slice(2),
+      wrapper, retry, ...members]), undefined);
+  }
+  const other = { ...rootLoad, attributes: { ...rootLoad.attributes, [subject]: 'other' } };
+  assert.equal(await diagnose([main, ...spans.slice(1), other]), undefined);
+  assert.equal(await diagnose([main, ...spans.slice(1), child, other]), undefined);
+  assert.deepEqual(await diagnose([main, ...spans.slice(1), child, rootLoad]), baseline);
+  assert.equal(await diagnose([main, ...spans.slice(1), { ...rootLoad, parentSpanId: '9'.repeat(16) }]), undefined);
+  assert.equal(await diagnose([root, ...spans.slice(1), child, childLoad]), undefined);
+  for (const operation of ['create_agent', 'invoke_agent', 'execute_agent']) {
+    const agent = { ...child, attributes: { 'service.name': 'jiuwenswarm-agent', 'gen_ai.operation.name': operation,
+      ...(operation === 'invoke_agent' && { kind: 'chain' }) } };
+    const team = [root, ...spans.slice(1), agent, childLoad];
+    for (const project of [coreBundle, spanBundle]) {
+      const member = project(traceId, team).executions.find(row => row.execution.taskId === child.spanId);
+      assert.ok(member?.session.interactions.some(row => row.spanId === childLoad.spanId), operation);
+    }
+    assert.equal(await diagnose(team), undefined, operation);
+  }
+  const internal = { ...child, attributes: { 'service.name': 'jiuwenswarm-agent', 'gen_ai.operation.name': 'invoke_agent',
+    'openjiuwen.execution.subject.kind': 'main_agent' } };
+  assert.deepEqual(await diagnose([root, ...spans.slice(1), internal, childLoad]), baseline);
+  assert.equal(await diagnose([root, ...spans.slice(1), childLoad]), undefined);
+  assert.equal(await diagnose([root, spans[1], { ...spans[2], parentSpanId: child.spanId }, spans[3], child, rootLoad]), undefined);
+  assert.deepEqual(await diagnose([root, ...spans.slice(1), child, rootLoad, load('6', child.spanId, 'pptx', true)]), baseline);
+  const parent = { ...root, spanId: '9'.repeat(16), attributes: { kind: 'agent' } };
+  assert.deepEqual(await diagnose([parent, { ...root, parentSpanId: parent.spanId }, ...spans.slice(1), rootLoad],
+    undefined, root.spanId), baseline);
+  assert.deepEqual(await diagnose(spans), { name: 'exporter', version: 2, digest: spans[0].attributes['skill.digest'] });
+});
+
+test('default diagnosis checks Jiuwen version ownership independently of finding anchors', async t => {
+  const subject = 'openjiuwen.execution.subject.id';
+  const main = { ...root, attributes: { ...root.attributes, [subject]: 'main' } };
+  const wrapper = { ...spans[1], spanId: '8'.repeat(16), attributes: { kind: 'chain', [subject]: 'B' } };
+  const first = load('7', main.spanId, 'xlsx', true);
+  const nested = load('6', wrapper.spanId, 'xlsx', true);
+  const retry = { ...nested, attributes: { ...nested.attributes, [subject]: 'main' } };
+  const conflict = { ...retry, attributes: { ...retry.attributes, 'skill.version': 3, 'skill.digest': 'sha256:' + 'b'.repeat(64) } };
+  async function check(allowed: boolean, ...extra: ObservationSpan[]) {
+    const result = await diagnoseRun([main, ...spans.slice(1), ...extra]);
+    assert.deepEqual(result.skills, allowed ? [baseline] : []);
+    assert.deepEqual(result.findings[0].skill, allowed ? baseline : undefined);
+    const run = { id: 'run', state: 'completed' as const, findings: result.findings, skills: result.skills };
+    assert.equal(diagnosisRunCapabilities(run).skillOptimization.available, allowed);
+  }
+  await t.test('an undeclared load cannot inherit ownership through a foreign wrapper', async () => {
+    await check(false, wrapper, nested);
+    await check(true, wrapper, retry);
+    await check(false, wrapper, { ...nested, attributes: { ...nested.attributes, [subject]: 'B' } });
+    await check(true, { ...wrapper, attributes: { ...wrapper.attributes, [subject]: 'main' } }, nested);
+  });
+  await t.test('a declared conflict blocks optimization before and after its parent arrives', async () => {
+    await check(false, first, conflict);
+    await check(false, first, conflict, { ...wrapper, attributes: { ...wrapper.attributes, [subject]: 'main' } });
+    await check(true, first, { ...conflict, attributes: { ...conflict.attributes, [subject]: 'B' } });
+    await check(true, first, retry);
+  });
+  await t.test('a foreign Skill cannot hide a nested conflict', async () => {
+    const foreign = load('8', main.spanId, 'pptx', true);
+    await check(false, first, { ...foreign, attributes: { ...foreign.attributes, [subject]: 'B' } }, conflict);
+    await check(true, first, { ...wrapper, attributes: { kind: 'agent', 'service.name': 'opencode' } }, conflict);
+  });
+});
+
+test('default diagnosis allows a matching retry but rejects another Skill or an unverified load', async () => {
+  const loaded = load('6', root.spanId, 'xlsx', true);
+  const failed = load('2', root.spanId, 'pptx', false, false);
+  const replay = (first: ObservationSpan, quote = 'not found') => diagnose([root, first, ...spans.slice(2), loaded], quote);
+  const unresolved = { ...failed, attributes: { 'service.name': 'jiuwenswarm-agent', 'gen_ai.operation.name': 'execute_tool',
+    'gen_ai.tool.name': 'skill_tool', 'gen_ai.tool.call.arguments': '{}',
+    'gen_ai.tool.call.result': '{"success":false,"error":"pptx not found"}' } };
+  assert.equal(await replay(unresolved), undefined);
+  assert.equal(await diagnose([spans[0], unresolved, ...spans.slice(2)], 'not found'), undefined);
+  assert.equal(await replay({ ...unresolved, attributes: { ...unresolved.attributes,
+    'gen_ai.tool.call.arguments': '{"skill_name":"pptx"}', 'skill.name': 'xlsx' } }), undefined);
+  assert.deepEqual(await replay({ ...unresolved, attributes: { ...unresolved.attributes, 'gen_ai.tool.name': 'read_file' } }), baseline);
+  assert.deepEqual(await replay({ ...unresolved, attributes: { ...unresolved.attributes, 'service.name': 'other-runtime' } }), baseline);
+  assert.equal(await replay(failed), undefined);
+  assert.equal(await replay(load('2', root.spanId, 'pptx', true, false), 'pptx'), undefined);
+  assert.equal(await replay(load('2', root.spanId, 'pptx', true), 'pptx'), undefined);
+  assert.equal(await replay(load('2', root.spanId, 'xlsx', true, false), 'xlsx'), undefined);
+  const same = load('2', root.spanId, 'xlsx', true);
+  assert.deepEqual(await replay(same, 'xlsx'), baseline);
+  assert.equal(await replay({ ...same, attributes: { ...same.attributes,
+    'agent_insight.skill.content_sha256': 'b'.repeat(64) } }, 'xlsx'), undefined);
+  const explicit = (call: ObservationSpan, hash?: string, version: string | number = baseline.version) => {
+    const { 'skill.digest': _digest, ...attributes } = call.attributes;
+    return { ...call, attributes: { ...attributes, 'skill.version': version, ...(hash && { 'agent_insight.skill.content_sha256': hash }) } };
+  };
+  const full = explicit(same, 'c'.repeat(64), '1');
+  const automatic = { ...loaded, attributes: { ...loaded.attributes, 'skill.version': 1 } };
+  const mixed = (first: ObservationSpan, second: ObservationSpan) =>
+    diagnose([root, first, ...spans.slice(2), second], 'xlsx', undefined, () => baseline.digest);
+  for (const second of [explicit(loaded, undefined, 'v1'), automatic]) {
+    assert.deepEqual(await mixed(full, second), { ...baseline, version: 1 });
+    assert.equal(await mixed(explicit(same, 'd'.repeat(64), '1'), second), undefined);
+  }
+  const conflict = { ...automatic, attributes: { ...automatic.attributes, 'skill.digest': 'sha256:' + 'b'.repeat(64) } };
+  assert.equal(await mixed(full, conflict), undefined);
+  const truncated = explicit({ ...same, attributes: { ...same.attributes,
+    'gen_ai.tool.call.result': '{"success":true,"truncated":true}' } }, undefined, '1');
+  assert.deepEqual(await mixed(truncated, automatic), { ...baseline, version: 1 });
+  assert.deepEqual(await mixed({ ...same, attributes: automatic.attributes }, { ...loaded, attributes: truncated.attributes }),
+    { ...baseline, version: 1 });
+  assert.equal(await mixed(truncated, conflict), undefined);
+  for (const valid of [true, false]) {
+    const first = explicit(same, (valid ? 'c' : 'd').repeat(64));
+    const finding = await mixed(first, explicit(loaded));
+    assert.deepEqual(finding, valid ? baseline : undefined);
+  }
+  const retry = load('2', root.spanId, 'xlsx', false, false);
+  assert.deepEqual(await replay(retry), baseline);
+  assert.equal(await replay({ ...retry, attributes: { ...retry.attributes, 'skill.version': 1 } }), undefined);
+  assert.equal(await replay({ ...retry, attributes: { ...retry.attributes, 'agent_insight.skill.binding_unverified': true } }), undefined);
 });
 
 test('diagnosis commands reject CLI abbreviations, inline output paths and alternate library roots',()=>{

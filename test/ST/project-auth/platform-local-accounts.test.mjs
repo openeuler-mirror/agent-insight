@@ -165,6 +165,14 @@ test('local accounts and evaluation configuration persist across platform instan
   assert.deepEqual(admins.map(res => res.status), [200, 200]);
   assert.match(admins[0].cookies.find(value => value.startsWith('ai_account_session=')), /Secure; HttpOnly; SameSite=Strict/);
   const admin = getCookie(admins[0], 'ai_account_session');
+  assert.match(admins[0].cookies.find(value => value.startsWith('ai_account_session=')), /Max-Age=604800;/);
+  const status = await request(0, '/v1/auth/session', { cookie: admin });
+  const renewed = await request(1, '/v1/auth/session', { method: 'POST', cookie: admin });
+  assert.equal(status.status, 200);
+  assert.equal(renewed.status, 200);
+  assert.equal(renewed.body.idleSeconds, 28_800);
+  assert.ok(renewed.body.remainingMs > 28_790_000 && renewed.body.remainingMs <= 28_800_000);
+  assert.deepEqual(renewed.cookies, []);
   const token = parseCookie(admin);
   const identity = project => '/v1/projects/' + project + '/access/identity';
   const established = await request(1, identity(projectId), { cookie: admin });

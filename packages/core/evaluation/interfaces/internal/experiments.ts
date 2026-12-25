@@ -24,6 +24,8 @@ export type CaseProgressUpdate = (change: {
   phase?: OrdinaryCaseExecution['phase'];
   traceId?: string;
   actualOutput?: string;
+  sourceTrial?: ArtifactRef;
+  traceUnavailable?: boolean;
   result?: CaseResult;
   evaluator?: EvaluatorRef;
   state?: 'running' | 'scored' | 'unscored' | 'failed';

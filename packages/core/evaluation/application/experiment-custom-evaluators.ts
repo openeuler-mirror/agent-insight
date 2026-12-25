@@ -6,7 +6,7 @@ import type { EvaluationEvidenceKind, Evaluator, EvaluatorDescriptor } from '../
 import type { CustomExperimentEvaluators, PinnedTrajectoryEvaluator } from '../interfaces/internal/trajectory-custom-evaluators';
 import { summarizeTrajectoryEvidence } from './trajectory-native';
 import { normalizeEvaluatorOutput } from '../validation/evaluator-output-normalization';
-import { judgeCustomTrajectory, normalizedSkillJudgement, readJudgeObject, requestEvaluatorJudgement, skillToolInstruction } from './trajectory-custom-evaluators';
+import { judgeCustomTrajectory, normalizedSkillJudgement, readJudgeObject, requestEvaluatorJudgement } from './trajectory-custom-evaluators';
 
 function required(category: 'res' | 'traj' | undefined, systemPrompt: string, userPrompt = '') {
   const variables = new Set([...(`${systemPrompt}\n${userPrompt}`).matchAll(/\{\{\s*([a-z_]+)\s*\}\}/g)].map(match => match[1]));
@@ -98,6 +98,7 @@ export function pinnedCustomEvaluator(definition: PinnedTrajectoryEvaluator, run
     ...evaluator, name: definition.name, ...(!requiresTrace && { source: 'custom' as const, ...(definition.skills?.length && { readsOptionalTrajectory: true }) }),
     required: requiresTrace ? ['trajectory'] : required(definition.category, definition.systemPrompt, definition.userPrompt),
     async evaluate(context, input, reader) {
+      if (!runtime.judge) throw new Error('Custom grading requires the verifier');
       const page = input.trajectory ? await reader.read(context, input.trajectory) : undefined;
       const spans = [...(page?.items ?? [])] as unknown as ObservationSpan[];
       if (!requiresTrace && input.trajectory) {
@@ -140,17 +141,17 @@ export function pinnedCustomEvaluator(definition: PinnedTrajectoryEvaluator, run
           : 'Identify 2–6 relevant scoring points when appropriate.',
           'Return one JSON object with ' + fieldsInstruction + '. Include points [{label, score, evidence:{md}}] and overall evidence {md} or {json} when available.',
           ...(definition.skills ?? []).map(skill => skill.name + ': ' + skill.rubric),
-          definition.skills?.length && JSON.stringify({ caseInput: fields.input, output: fields.output }),
-          definition.skills?.some(skill => skill.bundle) && skillToolInstruction].filter(Boolean).join('\n\n');
+          definition.skills?.length && JSON.stringify({ caseInput: fields.input, output: fields.output })].filter(Boolean).join('\n\n');
         const skillInput = definition.skills?.length ? JSON.stringify({ caseInput: fields.input, output: fields.output,
           ...('dataset_input' in used && { datasetInput: fields.dataset_input }),
           ...('reference_output' in used && { expectedOutput: fields.reference_output }),
           trajectory: fields.trajectory, steps: trace?.steps ?? [], omittedSteps: trace?.omittedSteps ?? 0 }) : '';
-        const { answer, steps } = await requestEvaluatorJudgement(workspace, definition, runtime.judge, prompt, skillInput, runtime.skillTool, system);
+        const startedAt = Date.now();
+        const { answer } = await requestEvaluatorJudgement(workspace, definition, runtime.judge, prompt, skillInput, runtime.skillTool, system);
         const { score, points, evidence, summary, verdict } = ordinaryJudgeOutput(answer, criteria, hasSkills);
         const evaluationTraceId = await runtime.recordTrace?.(workspace, {
-          evaluator: definition, agentName: definition.skills?.length ? definition.name : 'experiment-judge',
-          input: fields.input, output: summary || answer, steps,
+          evaluator: definition, caseId: input.caseId, agentName: definition.skills?.length ? definition.name : 'experiment-judge',
+          input: fields.input, output: summary || answer, steps: [], timing: { startedAt, endedAt: Date.now() },
         });
         const resultBase = { ...base, ...(evaluationTraceId && { evaluationTraceId }) };
         const detail = { ...metadata, ...evidence, ...(summary && { summary, reason: summary }), ...(verdict && { verdict }),

@@ -14,7 +14,7 @@ import { modelConfigError, modelOutputLimit, parseModelForwardRequest } from '..
 import type {
   BoundModelForwarder, ModelConfigurationService, ModelGenerationService, RuntimeModel, RuntimeModelSource,
 } from '../../../../packages/core/foundation/model-config/model-configuration-service';
-import { json, readJsonBody } from '../http/project-request';
+import { json, readJsonBody } from '../http/shared/project-request';
 
 type RegisteredModels = Pick<ModelConfigurationService, 'readSettings'> & Pick<ModelGenerationService, 'bindModel'> &
   BoundModelForwarder & RuntimeModelSource;

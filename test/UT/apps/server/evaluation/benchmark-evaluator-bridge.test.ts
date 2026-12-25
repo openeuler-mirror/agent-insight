@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
-import { createBenchmarkEvaluatorBridge } from '../../../../../apps/server/src/controllers/benchmark-evaluator';
+import { createBenchmarkEvaluatorBridge } from '../../../../../apps/server/src/controllers/evaluation/benchmark-evaluator';
 import { createBenchmarkEvaluatorCommand } from '../../../../../packages/core/evaluation/adapters/benchmark-evaluator-command';
 import { createErrorReporter } from '../../../../../packages/core/foundation/common/errors/runtime';
 import { benchmarkSha256, createBenchmarkEvaluatorDispatch } from '../../../../../packages/core/evaluation/adapters/benchmark-evaluator-http';

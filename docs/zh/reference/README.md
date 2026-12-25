@@ -19,7 +19,7 @@
 - 保留原始 `traceId`、`spanId`、`parentSpanId` 和时间戳。重复发送同一条记录时不要重新生成身份。会话合并条件见[会话实现](../../../packages/core/observation/application/session-turns.ts)。
 - 九问企业版用 `gen_ai.agent.id` 上报设备目录的稳定 ID，`gen_ai.agent.name` 保留业务名称。一个进程服务多个 Agent 时，把身份放在各自执行的主 Span 上。
 - Claude Code 上下文使用 `agent_insight.claude.context`。MCTS 会话绑定和协作事件分别使用 `agent_insight.collaboration.session`、`agent_insight.collaboration.event`，用相同账号上报，重试沿用原业务 ID。
-- 对接前核对[请求和响应格式](../../../apps/server/rest-interfaces/observation-ingestion.openapi.json)。接收成功后还要等待索引。开发采集器可以参考[转换测试](../../../test/UT/core/observation/collector-integration-mock.test.ts)及 [HTTP 测试](../../../test/UT/apps/server/observation/observation-otlp-http.test.ts)。
+- 对接前核对[请求和响应格式](../../../apps/server/rest-interfaces/observation/observation-ingestion.openapi.json)。接收成功后还要等待索引。开发采集器可以参考[转换测试](../../../test/UT/core/observation/collector-integration-mock.test.ts)及 [HTTP 测试](../../../test/UT/apps/server/observation/observation-otlp-http.test.ts)。
 
 ## 设备与业务接口
 
@@ -27,11 +27,11 @@
 
 | 业务 | 契约 |
 | --- | --- |
-| 登录与配置 | [登录](../../../apps/server/rest-interfaces/login.openapi.json) · [模型](../../../apps/server/rest-interfaces/model-config.openapi.json) · [安装](../../../apps/server/rest-interfaces/client-install.openapi.json) |
-| 设备 | [注册](../../../apps/server/rest-interfaces/device-lifecycle.openapi.json) · [WebSocket 消息](../../../apps/server/rest-interfaces/device-execution.openapi.json) · [产物上传](../../../apps/server/rest-interfaces/artifact-upload.openapi.json) |
-| 观测 | [列表、详情和导入](../../../apps/server/rest-interfaces/observation.openapi.json) · [标签](../../../apps/server/rest-interfaces/trace-tags.openapi.json) |
-| 评测 | [评测](../../../apps/server/rest-interfaces/evaluation.openapi.json) · [自定义评估器](../../../apps/server/rest-interfaces/custom-evaluators.openapi.json) · [实验管理](../../../apps/server/rest-interfaces/experiment-management.openapi.json) |
-| 诊断 | [Trace 诊断](../../../apps/server/rest-interfaces/diagnosis.openapi.json) · [用例诊断](../../../apps/server/rest-interfaces/experiment-case-diagnosis.openapi.json) |
-| Skill | [工作台](../../../apps/server/rest-interfaces/skill-workbench.openapi.json) · [候选](../../../apps/server/rest-interfaces/skill-candidates.openapi.json) · [静态评估](../../../apps/server/rest-interfaces/workbench-evaluation.openapi.json) |
+| 登录与配置 | [登录](../../../apps/server/rest-interfaces/project-auth/login.openapi.json) · [模型](../../../apps/server/rest-interfaces/foundation/model-config/model-config.openapi.json) · [安装](../../../apps/server/rest-interfaces/foundation/device-management/client-install.openapi.json) |
+| 设备 | [注册](../../../apps/server/rest-interfaces/foundation/device-management/device-lifecycle.openapi.json) · [WebSocket 消息](../../../apps/server/rest-interfaces/foundation/device-protocol/device-execution.openapi.json) · [产物上传](../../../apps/server/rest-interfaces/foundation/storage/artifact-upload.openapi.json) |
+| 观测 | [列表、详情和导入](../../../apps/server/rest-interfaces/observation/observation.openapi.json) · [标签](../../../apps/server/rest-interfaces/observation/trace-tags.openapi.json) |
+| 评测 | [评测](../../../apps/server/rest-interfaces/evaluation/evaluation.openapi.json) · [自定义评估器](../../../apps/server/rest-interfaces/evaluation/custom-evaluators.openapi.json) · [实验管理](../../../apps/server/rest-interfaces/evaluation/experiment-management.openapi.json) |
+| 诊断 | [Trace 诊断](../../../apps/server/rest-interfaces/diagnosis/diagnosis.openapi.json) · [用例诊断](../../../apps/server/rest-interfaces/diagnosis/experiment-case-diagnosis.openapi.json) |
+| Skill | [工作台](../../../apps/server/rest-interfaces/optimization/skill-workbench.openapi.json) · [候选](../../../apps/server/rest-interfaces/optimization/skill-candidates.openapi.json) · [静态评估](../../../apps/server/rest-interfaces/evaluation/workbench-evaluation.openapi.json) |
 
 逐操作查看认证、参数和实现状态。只定义契约的操作不能作为已开放接口使用。

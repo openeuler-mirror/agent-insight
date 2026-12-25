@@ -68,3 +68,35 @@ test('the execution readback keeps recorded anchors and links only results for t
     [undefined, [], []],
   ]);
 });
+
+import { executionReliabilityMarkers } from '../../../../packages/core/observation/application/execution-reliability-markers';
+
+test('terminal actions correlate by anomaly even when delivery is inverted on a reused part', () => {
+  const row = (id: string, type: string, ms: number, anomaly?: string) => ({
+    row: { id, type, taskId: 's', ts: new Date(ms).toISOString() } as any,
+    payload: { anomaly_id: anomaly, message: 'm', part: '0', channel: 'llm_output', level: 'L1',
+      phase: type === 'anomaly' ? 'anomaly' : 'notified', action: id, ok: true },
+  });
+  const markers = executionReliabilityMarkers([row('a','anomaly',100,'x'), row('b','anomaly',200,'y'),
+    row('late','action_result',300,'x'), row('early','action_result',10,'y')]);
+  assert.deepEqual(markers.map(m => m.results.map(r => r.action)), [['late'], ['early']]);
+  const [legacy] = executionReliabilityMarkers([row('a','anomaly',100), row('early','action_result',30)]);
+  assert.equal(legacy.anchor?.partId, 'm:text:0');
+  assert.equal(legacy.results.length, 1);
+});
+
+test('notification failures remain visible without deciding terminal recovery', async () => {
+  const context = { projectId: 'project', workspaceId: 'project', principalId: 'owner', requestId: 'summary' };
+  const app = createObservationRasMock();
+  const record = (phase: string, action: string, ok: boolean) => app.recordEvents(context, [{
+    taskId: 'terminal', deliveryId: phase, type: 'action_result', actionTypes: action, payload: { phase, action, ok },
+  }]);
+  const summary = async () => (await app.summarizeTasks(context, ['terminal'])).terminal;
+  await record('notify_failed', 'notify_user', false);
+  await record('interrupted', 'abort_stream', true);
+  await record('recovery_sent', 'push_steering', true);
+  assert.equal((await summary()).count, 3);
+  assert.equal((await summary()).recoveryOutcome, 'unknown');
+  await record('recovery_failed', 'push_steering', false);
+  assert.equal((await summary()).recoveryOutcome, 'failed');
+});

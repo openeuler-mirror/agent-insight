@@ -3,6 +3,8 @@ import json
 import os
 import re
 import shlex
+import benchmark_skill
+from device_operations import probe_device, run_device
 from typing import Literal
 
 import semver
@@ -11,30 +13,77 @@ from harbor.agents.installed.base import NonZeroAgentExitCodeError, with_prompt_
 from harbor.agents.installed.opencode import OpenCode, OpenCodeOptions
 from harbor.models.model_api_format import ModelApiFormat
 
-from harness_cache import OPENCODE_V2_AGENT, OPENCODE_V2_VERSION
 from opencode_profile import PROFILE_MOUNT, resolve_command_prompt
 
 # OpenCode's own log, copied out of the per-session data directory after each run.
 SERVER_LOG_FILENAME = "opencode-server.log"
 
 
-class OpenCodeV2(OpenCode):
-    executable = "opencode"
+def configure_mounted_web_tools(config, *, disabled, version):
+    if not disabled:
+        config.setdefault("websearch", False)
+        return
+
+    if semver.Version.parse(version) < semver.Version(2, 0, 29):
+        raise ValueError(f"Harbor 禁用联网工具需要 OpenCode v2.0.29 或更高版本，当前为 {version}")
+    config["websearch"] = False
+    policies = config.setdefault("policies", [])
+    if not isinstance(policies, list):
+        raise ValueError("OpenCode policies 必须是有序列表")
+    policies.extend({"action": "tool.use", "resource": f"{tool}:*", "effect": "deny"}
+                    for tool in ("websearch", "webfetch"))
+
+
+class OpenCodeMountedOptions(OpenCodeOptions):
+    benchmark_skill: dict | None = None
+    native_agent: str
+    device_session: str | None = None
+    # Harbor validates the Job before the plugin selects the binary for each sandbox.
+    binary_source: Literal["client-installation", "linux-release"] | None = None
+
+
+class OpenCodeMounted(OpenCode):
+    executable = "/usr/local/bin/opencode"
+    options_model = OpenCodeMountedOptions
 
     @staticmethod
     def name():
-        return OPENCODE_V2_AGENT
+        return "opencode-mounted"
+
+    async def setup(self, environment):
+        if self.options.device_session is None:
+            return await super().setup(environment)
+        # BaseInstalledAgent.setup creates /installed-agent as root in a container.
+        if not re.fullmatch(r"ses_[a-f0-9]{26}", self.options.device_session):
+            raise ValueError("Invalid device session")
+        version = self.parse_version(await probe_device(environment, ["--version"]))
+        if not re.fullmatch(r"2\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?", version):
+            raise RuntimeError("OpenCode v2 is required on the device")
+        self._version = version
+
+    def _cli_args(self, model, agent):
+        args = ["run", "--standalone", "--format", "json"]
+        if self.options.device_session:
+            args.extend(["--session", self.options.device_session, "--title", "Evaluation case"])
+        else:
+            args.append("--auto")
+        if model:
+            args.extend(["--model", model])
+        return [*args, "--agent", agent]
+
+    async def install(self, environment):
+        if self.options.binary_source is None:
+            raise RuntimeError("挂载的 OpenCode 缺少可执行文件来源")
+        expected = self.options.version
+        if not expected or await self._detect_version(environment) != expected:
+            raise RuntimeError(f"挂载的 OpenCode 无法在题目沙箱运行或版本与 {expected} 不一致")
+        self._version = expected
 
     def get_version_command(self):
         return f"{self.executable} --version"
 
     def parse_version(self, stdout):
         return stdout.strip().removeprefix("opencode ").removeprefix("v")
-
-    async def install(self, environment):
-        if await self._detect_version(environment) != OPENCODE_V2_VERSION:
-            raise RuntimeError(f"OpenCode v2 requires {OPENCODE_V2_VERSION} in the task sandbox")
-        self._version = OPENCODE_V2_VERSION
 
     def _convert_events_to_trajectory(self, events):
         """Keep every reply in the trajectory, since Harbor's OpenCode converter only keeps parts
@@ -120,38 +169,14 @@ class OpenCodeV2(OpenCode):
         env["OPENCODE_CONFIG_CONTENT"] = json.dumps({"providers": {provider: provider_config}})
         return env
 
-    @with_prompt_template
-    async def run(self, instruction, environment, context):
-        self._instruction = instruction
-        model = self._execution_model_name()
-        provider, _, model_id = model.partition("/")
-        if not provider or not model_id:
-            raise ValueError("OpenCode v2 requires a provider/model selector")
-        env = self._sandbox_model_env(model, provider, model_id)
-        env["OPENCODE_DISABLE_MODELS_FETCH"] = "true"
-        skills = self._build_register_skills_command()
-        if skills:
-            await self.exec_as_agent(environment, command=skills, env=env)
-        agent = os.environ.get("DEVICE_HARBOR_OPENCODE_AGENT")
-        if agent:
-            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,113}", agent):
-                raise ValueError("Invalid OpenCode Agent selector")
-            config = json.loads(env["OPENCODE_CONFIG_CONTENT"])
-            config["agents"] = {agent: json.loads(os.environ["DEVICE_HARBOR_OPENCODE_AGENT_DEFINITION"])}
-            env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
-        await self._run_cli(environment, instruction, model, env, agent=agent)
-
     def _cli_completion_command(self, output):
         """Optional command that reads the per-session data before sandbox cleanup."""
         return ""
 
-    async def _run_cli(self, environment, instruction, model, env, agent=None, prefix=""):
+    async def _run_cli(self, environment, instruction, model, env, *, agent, prefix):
         output = self.environment_logs_dir / self._OUTPUT_FILENAME
         server_log = self.environment_logs_dir / SERVER_LOG_FILENAME
-        argv = [self.executable, "run", "--standalone", "--format", "json", "--auto", "--model", model]
-        if agent:
-            argv.extend(["--agent", agent])
-        argv.extend(["--", instruction])
+        argv = [self.executable, *self._cli_args(model, agent), "--", instruction]
         # OpenCode writes its own log under the session's data directory, which is discarded with the
         # sandbox; keep a copy beside the output so a non-zero exit can be explained, then keep the exit code.
         completion_command = self._cli_completion_command(output)
@@ -166,7 +191,7 @@ class OpenCodeV2(OpenCode):
                 command=(f"set -o pipefail; {prefix}{shlex.join(argv)} </dev/null 2>&1 | tee {shlex.quote(str(output))}; "
                          f"{keep_log}"),
                 env=env,
-                cwd=environment.task_env_config.workdir if agent else None,
+                cwd=environment.task_env_config.workdir,
             )
         except NonZeroAgentExitCodeError as error:
             # Keep Harbor's classification; put OpenCode's own reason first so it survives truncation.
@@ -181,46 +206,8 @@ class OpenCodeV2(OpenCode):
                 continue
             if isinstance(event, dict) and event.get("type") == "error":
                 raise NonZeroAgentExitCodeError("OpenCode v2 emitted an error: " + str(event.get("error")))
-        if agent and result.return_code:
+        if result.return_code:
             raise NonZeroAgentExitCodeError(f"OpenCode exited with code {result.return_code}")
-
-
-def configure_mounted_web_tools(config, *, disabled, version):
-    if not disabled:
-        config.setdefault("websearch", False)
-        return
-
-    if semver.Version.parse(version) < semver.Version(2, 0, 29):
-        raise ValueError(f"Harbor 禁用联网工具需要 OpenCode v2.0.29 或更高版本，当前为 {version}")
-    config["websearch"] = False
-    policies = config.setdefault("policies", [])
-    if not isinstance(policies, list):
-        raise ValueError("OpenCode policies 必须是有序列表")
-    policies.extend({"action": "tool.use", "resource": f"{tool}:*", "effect": "deny"}
-                    for tool in ("websearch", "webfetch"))
-
-
-class OpenCodeMountedOptions(OpenCodeOptions):
-    native_agent: str
-    # Harbor validates the Job before the plugin selects the binary for each sandbox.
-    binary_source: Literal["client-installation", "linux-release"] | None = None
-
-
-class OpenCodeMounted(OpenCodeV2):
-    executable = "/usr/local/bin/opencode"
-    options_model = OpenCodeMountedOptions
-
-    @staticmethod
-    def name():
-        return "opencode-mounted"
-
-    async def install(self, environment):
-        if self.options.binary_source is None:
-            raise RuntimeError("挂载的 OpenCode 缺少可执行文件来源")
-        expected = self.options.version
-        if not expected or await self._detect_version(environment) != expected:
-            raise RuntimeError(f"挂载的 OpenCode 无法在题目沙箱运行或版本与 {expected} 不一致")
-        self._version = expected
 
     def sandbox_plugins(self):
         """Plugin directories inside the sandbox loaded after the user's own and checked like them."""
@@ -228,6 +215,11 @@ class OpenCodeMounted(OpenCodeV2):
 
     @with_prompt_template
     async def run(self, instruction, environment, context):
+        if self.options.device_session:
+            self._instruction = instruction
+            args = self._cli_args(self.model_name, self.options.native_agent)
+            # The client owns the executable and the single native Trace collector.
+            return await run_device(environment, args, instruction, self.logs_dir, skills_dir=self.skills_dir)
         local = json.loads(os.environ["INSIGHT_HARBOR_OPENCODE"])
         model = self._execution_model_name()
         if local["agent"] != self.options.native_agent or local["version"] != self._version:
@@ -239,6 +231,8 @@ class OpenCodeMounted(OpenCodeV2):
         if profile.return_code:
             raise RuntimeError("无法在沙箱读取 OpenCode 用户配置")
         user = json.loads(profile.stdout)
+        if self.skills_dir:
+            user["skills"] = [*user.get("skills", []), self.skills_dir]
         if not local.get("command"):
             from opencode_profile import COMMAND_PROMPT, COMMAND_DIRECTORIES
             match = COMMAND_PROMPT.match(instruction.lstrip())
@@ -257,6 +251,10 @@ class OpenCodeMounted(OpenCodeV2):
                             local["command"] = {"name": name, "markdown": found.stdout}
                             break
         instruction, agent, definition = resolve_command_prompt(local, instruction, model)
+        pinned = getattr(self.options, "benchmark_skill", None)
+        if pinned:
+            instruction, entry, markdown = await benchmark_skill.prepare(self, environment, instruction, "opencode")
+            user["skills"] = [self.skills_dir] if entry else []
         self._instruction = instruction
         user["providers"] = settings["providers"]
         agents = user.setdefault("agents", {})
@@ -301,6 +299,9 @@ class OpenCodeMounted(OpenCodeV2):
             await self._check_inventory(environment, env, required=False)
             raise
         await self._check_inventory(environment, env)
+        if pinned:
+            events = await benchmark_skill.read_file(environment, self.environment_logs_dir / self._OUTPUT_FILENAME)
+            benchmark_skill.attest(self, benchmark_skill.opencode_loaded(events, entry, markdown))
 
     async def _check_inventory(self, environment, env, required=True):
         inventory = await self.exec_as_agent(

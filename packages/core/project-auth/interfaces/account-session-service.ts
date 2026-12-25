@@ -1,6 +1,17 @@
 import type { ProjectIdentity } from './access-service';
 
-export type AccountLogin = { state: 'authenticated' | 'password_setup'; session: string };
+export type AccountLogin = { state: 'authenticated' | 'password_setup'; session: string; maxAgeSeconds: number };
+export interface AccountSessionPolicy {
+  readonly idleSeconds: number;
+  readonly maxSeconds: number;
+}
+export const defaultAccountSessionPolicy: AccountSessionPolicy = { idleSeconds: 28_800, maxSeconds: 604_800 };
+
+export interface AccountSessionLifetime {
+  readonly sessionPolicy: AccountSessionPolicy;
+  /** Only explicit human activity may extend the idle deadline of a live account session. */
+  sessionRemainingMs(session: string, renew: boolean): AccountResult<number>;
+}
 export interface AccountSummary {
   username: string;
   isAdmin: boolean;
@@ -20,7 +31,7 @@ export type AccountCaptureKeys = AccountScopedKeys;
 
 type AccountResult<T> = T | Promise<T>;
 
-export interface AccountSessionService {
+export interface AccountSessionService extends AccountSessionLifetime {
   authenticate(session: string, projectId: string): AccountResult<ProjectIdentity>;
   login(username: string, password: string): Promise<AccountLogin>;
   passwordMode(session: string): AccountResult<'change' | 'setup'>;

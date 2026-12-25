@@ -9,7 +9,7 @@
 | 选择项 | 操作和验收 |
 | --- | --- |
 | OpenCode | 在运行 CLI 的用户下安装，重启已运行的服务。在同一会话连续问两次，检查同一 Trace 中两次输入与各自的工具调用 |
-| JiuwenSwarm 个人版、企业版 | Linux、macOS、Windows 均有安装脚本。重启 AgentServer。多 Agent 部署按[稳定 ID](../../reference/README.md)匹配企业目录 |
+| JiuwenSwarm 个人版、企业版 | Linux、macOS、Windows 均有安装脚本。加载新版扩展后，重新执行安装命令即可更新新会话的上报地址和 Key，无需重启。多 Agent 部署按[稳定 ID](../../reference/README.md)匹配企业目录 |
 | Claude Code、CodeAgent、DeepSeek Harness | 核对 OTLP Logs，平台可据会话事件生成 Trace。在 Linux / macOS 上为 CodeAgent 安装包装器后重开终端。Claude Code 还需检查补充上下文 |
 | OpenClaw、Hermes | 核对实际 Gateway 或 Agent 服务使用的插件配置，按安装输出启用插件并重启服务 |
 | xiaoO、Qwen Code、QwenPaw | 在 Linux / macOS 的 Agent 环境配置 Hook 或插件。QwenPaw 构建脚本需要 Python 3.11+。重开进程观察工具调用 |

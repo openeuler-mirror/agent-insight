@@ -1,14 +1,27 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ObservationSpan } from '../../../../../apps/web/src/lib/api/observation';
-import { indexTraceSpans, traceChildAgent, traceSpanFailed, traceSpanName, traceTaskIteration, traceTimelinePercent, traceSpanUsage, traceUsage } from '../../../../../apps/web/src/lib/observation/trace-detail';
-import { formatDurationMs } from '../../../../../apps/web/src/lib/trace-duration';
-import { traceEventDetail, traceEventTitle, traceSpawnedChild } from '../../../../../apps/web/src/lib/observation/trace-event-detail';
+import type { ObservationSpan } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
+import { indexTraceSpans, traceChildAgent, traceSpanFailed, traceSpanName, traceTaskIteration, traceTimelinePercent, traceSpanUsage, traceUsage } from '../../../../../apps/web/src/lib/modules/observation/trace-detail';
+import { formatDurationMs } from '../../../../../apps/web/src/lib/shared/trace-duration';
+import { traceEventDetail, traceEventTitle, traceSpawnedChild } from '../../../../../apps/web/src/lib/modules/observation/trace-event-detail';
 
 const traceId = 'a'.repeat(32);
 function span(spanId: string, attributes: ObservationSpan['attributes'], parentSpanId?: string): ObservationSpan {
   return { traceId, spanId, parentSpanId, name: spanId, startTimeUnixNano: '0', endTimeUnixNano: '20000000', attributes };
 }
+
+test('a normalized Jiuwen Skill keeps its tool evidence and counts once in the Trace tree', () => {
+  const root = span('main', { kind: 'agent' });
+  const load = span('load', { kind: 'skill', 'skill.name': 'xlsx', 'gen_ai.operation.name': 'execute_tool',
+    'gen_ai.tool.name': 'skill_tool', 'gen_ai.tool.call.arguments': '{"skill_name":"xlsx"}',
+    'gen_ai.tool.call.result': '{"success":true}' }, root.spanId);
+  const tree = indexTraceSpans([root, load], root.spanId);
+  assert.equal(tree.items.filter(item => item.kind === 'skill').length, 1);
+  assert.equal(tree.items.filter(item => item.kind === 'tool').length, 0);
+  assert.equal(traceSpanName(load), 'xlsx');
+  assert.deepEqual(traceEventDetail(load).input, { skill_name: 'xlsx' });
+  assert.equal(traceEventDetail(load).output, '{"success":true}');
+});
 
 test('shows the original instruction in the Harbor ATIF root details', () => {
   const root = span('opencode', { 'service.name': 'harbor', 'atif.schema_version': 'ATIF-v1.7',
@@ -78,6 +91,13 @@ test('follows captured task-to-child Agent edges and rejects ambiguous session l
   assert.equal(summary?.status, 'error');
   const otherTask = span('other-task', { kind: 'task', 'agent.insight.tool.child.session.id': 'same-session' });
   assert.equal(traceSpawnedChild(index, otherTask), undefined);
+});
+
+test('shows the resolved Leader on a Jiuwen Team root without a separate Agent row', () => {
+  const fields = { 'agent_insight.framework': 'jiuwen', 'openjiuwen.agent.mode': 'team', 'agent.name': '发布助手' };
+  assert.equal(traceSpanName(span('team.demo', fields)), '发布助手');
+  assert.equal(traceSpanName(span('step', fields, 'parent')), 'step');
+  assert.equal(traceSpanName(span('other', { ...fields, 'agent_insight.framework': 'other' })), 'other');
 });
 
 test('keeps Jiuwen task iterations within their reporting Agent and resolves actual delegated subjects', () => {

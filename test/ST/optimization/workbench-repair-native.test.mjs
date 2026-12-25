@@ -314,7 +314,7 @@ test('native workbench repairs a blocked Skill with a configured model and retes
   assert.equal(progress.calls[0].reasoningTokens, 4000);
   assert.equal(progress.calls[0].result, 'truncated');
   assert.equal(progress.calls[1].outputTokens, undefined);
-  const contract = JSON.parse(await readFile(join(root, 'apps/server/rest-interfaces/skill-workbench.openapi.json'), 'utf8'));
+  const contract = JSON.parse(await readFile(join(root, 'apps/server/rest-interfaces/optimization/skill-workbench.openapi.json'), 'utf8'));
   const callSchema = contract.components.schemas.WorkbenchTask.properties.repairProgress.properties.calls.items;
   assert.ok(!callSchema.required.includes('maxOutputTokens'));
   assert.ok(progress.calls.every(item => !Object.hasOwn(item, 'maxOutputTokens')));

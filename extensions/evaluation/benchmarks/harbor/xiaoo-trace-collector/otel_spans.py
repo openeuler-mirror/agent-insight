@@ -216,7 +216,7 @@ class SessionSpanBuffer:
                 snapshot_prefer=True,
             )
 
-    def on_llm_completion(self, text: str, usage: dict[str, int]) -> None:
+    def on_llm_completion(self, text: str, usage: dict[str, int], *, has_tools: bool = False) -> None:
         turn = self._current_turn()
         if turn.get("llm_completed"):
             self._close_turn(turn)
@@ -224,6 +224,7 @@ class SessionSpanBuffer:
         if text:
             turn["assistant_text"] = text
         turn["llm_completed"] = True
+        turn["final_answer"] = bool(text.strip()) and not has_tools
         turn["usage"] = usage
 
     def on_tool(
@@ -296,6 +297,11 @@ class SessionSpanBuffer:
             "gen_ai.span.kind": "agent",
             "agent.insight.trace.completed": True,
         }
+        # Result evaluators read the agent output. Never promote reasoning,
+        # intermediate tool calls or tool results to the final answer.
+        last = self.turns[-1] if self.turns else {}
+        if last.get("final_answer") and not last.get("tools"):
+            root_attrs["output.value"] = truncate(last["assistant_text"])
         spans.append(
             self._span(
                 name=f"agent {self.agent_name}",
@@ -392,6 +398,8 @@ class SessionSpanBuffer:
                         "agent.insight.client_id": skill_origin.get("client_id"),
                     })
                 if out_text:
+                    if tool["name"] == "skill":
+                        tool_attrs["agent_insight.skill.output_sha256"] = hashlib.sha256(out_text.strip().encode()).hexdigest()
                     tool_attrs["output.value"] = truncate(out_text)
                     tool_attrs["tool.result"] = truncate(out_text)
                     tool_attrs["witty.tool.result"] = truncate(out_text)

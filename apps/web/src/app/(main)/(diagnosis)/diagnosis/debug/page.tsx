@@ -1,11 +1,11 @@
-import { getDeploymentProjectId } from '@/lib/server/deployment-project';
+import { getDeploymentProjectId } from '@/lib/shared/server/deployment-project';
 import Link from 'next/link';
 import { getServerI18n } from '@/i18n/server';
-import { DebugWorkbench } from '@/components/diagnosis/DebugWorkbench';
-import { PageContainer } from '@/components/shell/PageContainer';
-import { WorkspaceTopBar } from '@/components/shell/WorkspaceShell';
-import { Button } from '@/components/ui/button';
-import { diagnosisSearchValue, safeDiagnosisReturnTo } from '@/lib/diagnosis-navigation';
+import { DebugWorkbench } from '@/components/modules/diagnosis/DebugWorkbench';
+import { PageContainer } from '@/components/shared/layout/PageContainer';
+import { WorkspaceTopBar } from '@/components/shared/layout/WorkspaceShell';
+import { Button } from '@/components/shared/ui/button';
+import { diagnosisSearchValue, safeDiagnosisReturnTo } from '@/lib/modules/diagnosis/diagnosis-navigation';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata() {

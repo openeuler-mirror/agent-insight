@@ -7,7 +7,7 @@
 | 要回答的问题 | 应查的入口 | 能证明什么 |
 | --- | --- | --- |
 | 平台认识哪些故障模式 | [评测内置目录](../../../../packages/core/evaluation/adapters/fault-modes/builtin-catalog.json) | 名称、适用平台、子模式和说明 |
-| 本次部署提供哪些故障资源 | [故障试验接口](../../../../apps/server/rest-interfaces/fault-injection.openapi.json) 的 `GET /v1/platform/fault-injection/faults` | 平台当前提供的场景 |
+| 本次部署提供哪些故障资源 | [故障试验接口](../../../../apps/server/rest-interfaces/foundation/fault-injection/fault-injection.openapi.json) 的 `GET /v1/platform/fault-injection/faults` | 平台当前提供的场景 |
 | 哪台设备能执行 | [设备调度逻辑](../../../../packages/core/foundation/fault-injection/application/fault-lifecycle.ts)与运行器 | 设备在线状态、框架就绪、Agent、模型和场景是否匹配 |
 | 如何比较一批任务受故障影响的程度 | [Harbor 可靠性实验](../platform/harbor-benchmark.md#可靠性实验) | 题集、注入组合、基线和 Trial 结果 |
 

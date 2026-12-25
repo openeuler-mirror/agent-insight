@@ -34,6 +34,8 @@ test('translates interpolated copy while retaining zero and empty parameters', (
   assert.equal(t('evaluation.experimentDataset.evaluatorName', { name: 'SWE-bench Verified' }), 'SWE-bench Verified Evaluator');
   assert.equal(zh('evaluation.experimentDataset.caseCount', { count: 0 }), '0 道题');
   assert.equal(t('evaluation.experimentDataset.caseCount', { count: 0 }), '0 cases');
+  assert.equal(zh('evaluation.datasetParity.emptyType', { type: zh('evaluation.datasetWorkspace.trajectory') }), '暂无「轨迹」类型的评测集。');
+  assert.equal(t('evaluation.datasetParity.emptyType', { type: t('evaluation.datasetWorkspace.reliability') }), 'No datasets of type Reliability yet.');
 });
 
 test('interpolates review counts in both diagnosis languages', () => {

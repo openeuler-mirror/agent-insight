@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createExecutionDiagnosisApi } from '../../../../../apps/web/src/lib/api/execution-diagnosis';
-import { createAnalysisMatchApi } from '../../../../../apps/web/src/lib/api/analysis-match';
-import { ApiRequestError } from '../../../../../apps/web/src/lib/api/observation';
+import { createExecutionDiagnosisApi } from '../../../../../apps/web/src/lib/api/modules/diagnosis/execution-diagnosis';
+import { createAnalysisMatchApi } from '../../../../../apps/web/src/lib/api/modules/diagnosis/analysis-match';
+import { ApiRequestError } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
 
 test('scopes debug, rerun and deletion to the exact execution without spoofing user identity', async () => {
   const calls: unknown[] = [];
