@@ -10,6 +10,7 @@ export interface RuntimeEnvironment {
 }
 
 export interface RuntimeWorkspace {
+  readonly purpose?: WorkspaceInput['purpose'];
   readonly paths: readonly string[];
   readonly writable: readonly string[];
   readonly onTool: WorkspaceInput['onTool'];

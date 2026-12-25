@@ -31,7 +31,11 @@
 
 默认使用内置可执行文件。运行时读取任务所属账号在「模型注册」激活的模型、协议、地址及已配置的鉴权信息，自动生成仅本次执行可读的临时配置，结束后清理。无需在环境文件中填写模型密钥。备份和多实例部署须保留相同的 `PLATFORM_SETTINGS_ENCRYPTION_KEY`。
 
-平台启动 OpenCode 子进程时，只在 API 进程的 `NODE_TLS_REJECT_UNAUTHORIZED` 为 `0` 或 `1` 时传递该值，未设置或其他值均不传递。默认校验证书，`1` 保持校验。`0` 会关闭 API 进程及其 OpenCode 子进程的 TLS 证书校验，影响所有账号的任务，包括 Skill 优化。仅限隔离环境临时排查，排查后请移除该变量并重启 API。
+默认校验 TLS 证书链和主机名。模型网关使用企业 CA 时，在启动 API 前设置 `NODE_EXTRA_CA_CERTS`，指向 PEM 格式的 CA 证书文件。源码部署可在启动环境中设置，容器部署需将文件只读挂载到每个 API 容器并使用容器内可读的绝对路径，如 `/etc/agent-insight/enterprise-ca.pem`。更新证书或配置后重启所有 API 实例。
+
+API 为每次 OpenCode 执行单独构造环境。它将相对路径按 API 进程的工作目录解析为绝对路径，再传给子进程。只要定义了 `NODE_EXTRA_CA_CERTS`，子进程就不会继承 `NODE_TLS_REJECT_UNAUTHORIZED=0`。空白值使用默认信任库，文件不可用或证书校验失败时不会改为跳过校验。
+
+仅为兼容隔离测试环境，未定义 `NODE_EXTRA_CA_CERTS` 且 API 显式设置 `NODE_TLS_REJECT_UNAUTHORIZED=0` 时，只有从已确认的诊断优化计划生成 Skill 候选版本的 OpenCode 子进程继承 `0`。普通执行、诊断工具会话、评估器及其他工作区均不继承。**`0` 仍会关闭 API 主进程对所有账号的默认 TLS 证书校验，即使同时配置了企业 CA。** 迁移到企业 CA 时应移除该开关并重启 API。
 
 API 启动时读取 `AGENT_RUNTIME_MAX_CONCURRENCY`，默认值为 `2`。如设置该变量，必须填写正整数，留空、零、负数或小数会导致 API 启动失败。每个 API 进程单独计数，所有账号的普通执行、工具会话和 Skill 工作区执行共享名额。内置和手动指定的 OpenCode 均受此限制。子 Agent 不单独计数，该配置不限制 CPU 或内存。
 

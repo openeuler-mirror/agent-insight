@@ -342,6 +342,16 @@ interface OpenCodeInstance {
   readonly config: ReturnType<typeof isolatedConfig>;
 }
 
+function tlsEnvironment(workspace?: RuntimeWorkspace): NodeJS.ProcessEnv {
+  const ca = process.env.NODE_EXTRA_CA_CERTS;
+  // Even an empty or unusable CA setting must not select the legacy bypass.
+  if (ca !== undefined) return ca.trim() ? { NODE_EXTRA_CA_CERTS: resolve(ca) } : {};
+  if (workspace?.purpose === 'skill-optimization' && process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') {
+    return { NODE_TLS_REJECT_UNAUTHORIZED: '0' };
+  }
+  return {};
+}
+
 async function executeCli(instance: OpenCodeInstance, context: CallContext, input: AgentRuntimeInput,
   workspace?: RuntimeWorkspace, bridge?: NativeToolBridge) {
   const { config, options, environment: { root, cwd, deadline } } = instance;
@@ -359,7 +369,6 @@ async function executeCli(instance: OpenCodeInstance, context: CallContext, inpu
   const temporary = join(root, 'tmp');
   const configPath = join(configDirectory, 'opencode.json');
   await writeFile(configPath, JSON.stringify(executionConfig), { mode: 0o600 });
-  const tlsRejectUnauthorized = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
   const environment: ExecutionEnvironment = {
     binary: options.binary, cwd, deadline, signal: context.signal,
     ...(bridge && {maximumOutputBytes:8 * 1024 * 1024}),
@@ -369,8 +378,7 @@ async function executeCli(instance: OpenCodeInstance, context: CallContext, inpu
       USERPROFILE: root,
       PWD: cwd,
       TMPDIR: temporary,
-      ...((tlsRejectUnauthorized === '0' || tlsRejectUnauthorized === '1') &&
-        { NODE_TLS_REJECT_UNAUTHORIZED: tlsRejectUnauthorized }),
+      ...tlsEnvironment(workspace),
       XDG_CONFIG_HOME: configDirectory,
       XDG_DATA_HOME: join(root, 'data'),
       XDG_STATE_HOME: join(root, 'state'),

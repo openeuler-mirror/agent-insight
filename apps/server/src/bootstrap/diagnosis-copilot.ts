@@ -141,7 +141,8 @@ export function composeDiagnosisCopilot(options: {
         const owner = { ...context, principalId: task.ownerId };
         const row = await sessions.read(owner, task.scopeKey);
         if (row.diagnosisRunId !== task.id || !row.diagnosisSource) throw missing();
-        if (!options.runtime) throw skillWorkspaceError('OPTIMIZATION_RUNTIME_REQUIRED', 'unsupported-operation', 'The platform Agent runtime is unavailable.');
+        const { runtime } = options;
+        if (!runtime) throw skillWorkspaceError('OPTIMIZATION_RUNTIME_REQUIRED', 'unsupported-operation', 'The platform Agent runtime is unavailable.');
         const { files } = await options.resolveVersion(owner, row.base);
         async function append(event: DiagnosisRunEvent | { kind: 'restart' }) {
           if (!await tasks.appendView(context, task, event, 2048)) throw missing();
@@ -149,7 +150,8 @@ export function composeDiagnosisCopilot(options: {
         if (Array.isArray(task.view) && task.view.length) await append({ kind: 'restart' });
         const draft = await runDiagnosisPlan({
           context: owner, row, input: task.input as DiagnosisRunInput, original: files, inspect: scanWorkbenchStatic,
-          run: options.runtime.runWorkspace, instructions: options.instructions, append,
+          run: (scope, input) => runtime.runWorkspace(scope, { ...input, purpose: 'skill-optimization' }),
+          instructions: options.instructions, append,
         });
         const candidate = diagnosisCandidate({ sessionId: row.id, base: row.base, name: row.skillName, version: row.baseVersion,
           original: files, draft, source: row.diagnosisSource });

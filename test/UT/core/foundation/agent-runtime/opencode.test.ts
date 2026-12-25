@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { createTraceDiagnosisAnalyzer } from '../../../../../extensions/diagnosis/analyzers/diagnosis';
 import { spans, traceId } from '../../../../support/diagnosis/pr711-model';
@@ -113,7 +113,7 @@ test('runs a standalone process with isolated config and preserves the assistant
   await assert.rejects(readdir(cwd), { code: 'ENOENT' });
 });
 
-test('Skill optimization passes only explicit TLS verification settings to isolated OpenCode processes', async t => {
+test('OpenCode prefers the configured CA and scopes legacy TLS settings to Skill candidate generation', async t => {
   const options = await fixture(t);
   const binary = join(options.root, 'opencode');
   await writeFile(binary, `#!${process.execPath}
@@ -122,9 +122,9 @@ assert.equal(process.env.INSIGHT_RUNTIME_PLATFORM_SECRET, undefined);
 if (process.argv[2] === 'api') {
   console.log(JSON.stringify([{ type: 'document', path: process.env.OPENCODE_CONFIG }]));
 } else {
-  assert.equal(process.argv.at(-1), 'Skill optimization');
   console.log(JSON.stringify({ type: 'text', sessionID: 'session', part: {
-    messageID: 'msg', type: 'text', text: process.env.NODE_TLS_REJECT_UNAUTHORIZED ?? 'unset', time: { end: 1 },
+    messageID: 'msg', type: 'text', time: { end: 1 },
+    text: JSON.stringify({ ca: process.env.NODE_EXTRA_CA_CERTS, tls: process.env.NODE_TLS_REJECT_UNAUTHORIZED }),
   } }));
 }
 `, { mode: 0o700 });
@@ -132,13 +132,33 @@ if (process.argv[2] === 'api') {
   const original = process.env;
   process.env = { ...original, INSIGHT_RUNTIME_PLATFORM_SECRET: 'platform-credential' };
   t.after(() => { process.env = original; });
-  for (const [value, expected] of [['0', '0'], ['1', '1'], [undefined, 'unset'], ['invalid', 'unset']] as const) {
-    if (value === undefined) delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
-    else process.env.NODE_TLS_REJECT_UNAUTHORIZED = value;
-    const result = await runtime.runWorkspace(context, {
-      prompt: 'Optimize', files: { 'SKILL.md': 'original' }, writable: ['SKILL.md'], async onTool() {},
-    });
-    assert.equal(result.text, expected);
+  delete process.env.NODE_EXTRA_CA_CERTS;
+  delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+  const workspace = { prompt: 'Optimize', files: { 'SKILL.md': 'original' }, writable: ['SKILL.md'], async onTool() {} };
+  const optimize = () => runtime.runWorkspace(context, { ...workspace, purpose: 'skill-optimization' });
+  const ordinary = () => runtime.run(context, { agentKey: 'opencode', prompt: 'Optimize' });
+  const settings = async (result: Promise<{ text: string }>) => JSON.parse((await result).text);
+  assert.deepEqual(await settings(optimize()), {});
+  process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+  assert.deepEqual(await settings(optimize()), { tls: '0' });
+  assert.deepEqual(await settings(ordinary()), {});
+  assert.deepEqual(await settings(runtime.runWorkspace(context, workspace)), {});
+  assert.deepEqual(await settings(runtime.runWorkspace(context, { ...workspace, writable: [] })), {});
+
+  const ca = 'certs/enterprise.pem';
+  process.env.NODE_EXTRA_CA_CERTS = ca;
+  assert.deepEqual(await settings(optimize()), { ca: resolve(ca) });
+  assert.deepEqual(await settings(ordinary()), { ca: resolve(ca) });
+  assert.equal(process.env.NODE_TLS_REJECT_UNAUTHORIZED, '0');
+  process.env.NODE_EXTRA_CA_CERTS = '';
+  assert.deepEqual(await settings(optimize()), {});
+  delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+  process.env.NODE_EXTRA_CA_CERTS = join(options.root, 'ca.pem');
+  assert.deepEqual(await settings(optimize()), { ca: process.env.NODE_EXTRA_CA_CERTS });
+  delete process.env.NODE_EXTRA_CA_CERTS;
+  for (const value of ['1', 'invalid']) {
+    process.env.NODE_TLS_REJECT_UNAUTHORIZED = value;
+    assert.deepEqual(await settings(optimize()), {});
   }
 });
 
@@ -299,9 +319,14 @@ test('configured model bindings are opaque and rejected when the provider snapsh
 
 test('diagnosis tool sessions reach the CLI at one hour and reject larger budgets', async t => {
   const options = await fixture(t);
+  const original = process.env;
+  process.env = { ...original, NODE_TLS_REJECT_UNAUTHORIZED: '0' };
+  delete process.env.NODE_EXTRA_CA_CERTS;
+  t.after(() => { process.env = original; });
   const marker = join(options.root, 'started');
   const binary = join(options.root, 'opencode');
   await writeFile(binary, `#!${process.execPath}
+require('node:assert/strict').equal(process.env.NODE_TLS_REJECT_UNAUTHORIZED, undefined);
 require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'started');
 process.exit(1);`, { mode: 0o700 });
   const runtime = configured({ ...options, binary });

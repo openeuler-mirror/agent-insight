@@ -33,6 +33,8 @@ export interface AgentRuntimeOutput {
 }
 
 export interface WorkspaceInput {
+  /** Set by the server at dispatch, never derived from prompts or workspace files. */
+  readonly purpose?: 'skill-optimization';
   timeoutMs?: number;
   prompt: string;
   files: Readonly<Record<string, string>>;
