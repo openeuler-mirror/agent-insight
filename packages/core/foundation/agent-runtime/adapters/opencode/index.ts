@@ -342,14 +342,11 @@ interface OpenCodeInstance {
   readonly config: ReturnType<typeof isolatedConfig>;
 }
 
-function tlsEnvironment(workspace?: RuntimeWorkspace): NodeJS.ProcessEnv {
+function tlsEnvironment(): NodeJS.ProcessEnv {
   const ca = process.env.NODE_EXTRA_CA_CERTS;
   // Even an empty or unusable CA setting must not select the legacy bypass.
   if (ca !== undefined) return ca.trim() ? { NODE_EXTRA_CA_CERTS: resolve(ca) } : {};
-  if (workspace?.purpose === 'skill-optimization' && process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') {
-    return { NODE_TLS_REJECT_UNAUTHORIZED: '0' };
-  }
-  return {};
+  return process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0' ? { NODE_TLS_REJECT_UNAUTHORIZED: '0' } : {};
 }
 
 async function executeCli(instance: OpenCodeInstance, context: CallContext, input: AgentRuntimeInput,
@@ -378,7 +375,7 @@ async function executeCli(instance: OpenCodeInstance, context: CallContext, inpu
       USERPROFILE: root,
       PWD: cwd,
       TMPDIR: temporary,
-      ...tlsEnvironment(workspace),
+      ...tlsEnvironment(),
       XDG_CONFIG_HOME: configDirectory,
       XDG_DATA_HOME: join(root, 'data'),
       XDG_STATE_HOME: join(root, 'state'),

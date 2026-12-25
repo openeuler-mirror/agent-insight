@@ -35,7 +35,7 @@
 
 API 为每次 OpenCode 执行单独构造环境。它将相对路径按 API 进程的工作目录解析为绝对路径，再传给子进程。只要定义了 `NODE_EXTRA_CA_CERTS`，子进程就不会继承 `NODE_TLS_REJECT_UNAUTHORIZED=0`。空白值使用默认信任库，文件不可用或证书校验失败时不会改为跳过校验。
 
-仅为兼容隔离测试环境，未定义 `NODE_EXTRA_CA_CERTS` 且 API 显式设置 `NODE_TLS_REJECT_UNAUTHORIZED=0` 时，只有从已确认的诊断优化计划生成 Skill 候选版本的 OpenCode 子进程继承 `0`。普通执行、诊断工具会话、评估器及其他工作区均不继承。**`0` 仍会关闭 API 主进程对所有账号的默认 TLS 证书校验，即使同时配置了企业 CA。** 迁移到企业 CA 时应移除该开关并重启 API。
+未定义 `NODE_EXTRA_CA_CERTS` 且 API 显式设置 `NODE_TLS_REJECT_UNAUTHORIZED=0` 时，所有 OpenCode 子进程都会继承 `0` 并关闭默认 TLS 证书校验，涉及普通执行、诊断工具会话、评估器和 Skill 优化。该兼容设置仅限隔离环境临时排查。**即使同时配置了企业 CA，`0` 仍会关闭 API 主进程对所有账号的默认 TLS 证书校验。** 迁移到企业 CA 时应移除该开关并重启所有 API 实例。
 
 API 启动时读取 `AGENT_RUNTIME_MAX_CONCURRENCY`，默认值为 `2`。如设置该变量，必须填写正整数，留空、零、负数或小数会导致 API 启动失败。每个 API 进程单独计数，所有账号的普通执行、工具会话和 Skill 工作区执行共享名额。内置和手动指定的 OpenCode 均受此限制。子 Agent 不单独计数，该配置不限制 CPU 或内存。
 

@@ -54,7 +54,7 @@ export async function withWorkspace<T>(input: WorkspaceInput | undefined,
         await writeFile(target, content, { mode: 0o600 });
       }
     }
-    const result = await execute(root, cwd, input && { purpose: input.purpose, paths, writable: input.writable, onTool: input.onTool });
+    const result = await execute(root, cwd, input && { paths, writable: input.writable, onTool: input.onTool });
     return { result, files: await collectFiles(cwd, paths) };
   } finally {
     await rm(temp, { recursive: true, force: true });

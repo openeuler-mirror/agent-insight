@@ -113,7 +113,7 @@ test('runs a standalone process with isolated config and preserves the assistant
   await assert.rejects(readdir(cwd), { code: 'ENOENT' });
 });
 
-test('OpenCode prefers the configured CA and scopes legacy TLS settings to Skill candidate generation', async t => {
+test('OpenCode prefers the configured CA and honors an explicit TLS override only when the CA is unset', async t => {
   const options = await fixture(t);
   const binary = join(options.root, 'opencode');
   await writeFile(binary, `#!${process.execPath}
@@ -135,15 +135,14 @@ if (process.argv[2] === 'api') {
   delete process.env.NODE_EXTRA_CA_CERTS;
   delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
   const workspace = { prompt: 'Optimize', files: { 'SKILL.md': 'original' }, writable: ['SKILL.md'], async onTool() {} };
-  const optimize = () => runtime.runWorkspace(context, { ...workspace, purpose: 'skill-optimization' });
+  const optimize = () => runtime.runWorkspace(context, workspace);
   const ordinary = () => runtime.run(context, { agentKey: 'opencode', prompt: 'Optimize' });
   const settings = async (result: Promise<{ text: string }>) => JSON.parse((await result).text);
   assert.deepEqual(await settings(optimize()), {});
   process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
   assert.deepEqual(await settings(optimize()), { tls: '0' });
-  assert.deepEqual(await settings(ordinary()), {});
-  assert.deepEqual(await settings(runtime.runWorkspace(context, workspace)), {});
-  assert.deepEqual(await settings(runtime.runWorkspace(context, { ...workspace, writable: [] })), {});
+  assert.deepEqual(await settings(ordinary()), { tls: '0' });
+  assert.deepEqual(await settings(runtime.runWorkspace(context, { ...workspace, writable: [] })), { tls: '0' });
 
   const ca = 'certs/enterprise.pem';
   process.env.NODE_EXTRA_CA_CERTS = ca;
@@ -326,7 +325,7 @@ test('diagnosis tool sessions reach the CLI at one hour and reject larger budget
   const marker = join(options.root, 'started');
   const binary = join(options.root, 'opencode');
   await writeFile(binary, `#!${process.execPath}
-require('node:assert/strict').equal(process.env.NODE_TLS_REJECT_UNAUTHORIZED, undefined);
+require('node:assert/strict').equal(process.env.NODE_TLS_REJECT_UNAUTHORIZED, '0');
 require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'started');
 process.exit(1);`, { mode: 0o700 });
   const runtime = configured({ ...options, binary });
