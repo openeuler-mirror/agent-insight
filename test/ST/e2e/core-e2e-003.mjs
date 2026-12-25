@@ -152,8 +152,8 @@ async function importDataset(ctx, name, input, expectedOutput) {
   await page.getByRole('menuitem', { name: '导入文件', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.locator('input[type=file]').setInputFiles(file);
-  assert.equal(await dialog.locator('#map-input').inputValue(), 'input');
-  assert.equal(await dialog.locator('#map-expectedOutput').inputValue(), 'expected_output');
+  assert.equal(await dialog.getByRole('combobox', { name: '用户输入', exact: true }).innerText(), 'input');
+  assert.equal(await dialog.getByRole('combobox', { name: '预期输出', exact: true }).innerText(), 'expected_output');
   const posted = expectResponse(page, '/evaluation/datasets');
   await dialog.getByRole('button', { name: '保存', exact: true }).click();
   const response = await posted;

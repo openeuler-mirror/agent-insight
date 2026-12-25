@@ -434,6 +434,7 @@ export async function scenario004(ctx) {
   let optimization;
   const skillPath = '/skill-opt/' + encodeURIComponent(name) + '/1';
   async function openOptimizationFromReport() {
+    await page.getByRole('tab', {name: '根因报告', exact: true}).click();
     const link = page.getByRole('link', {name: /前往 Skill 优化/});
     await link.waitFor();
     assert.equal(await page.getByRole('region', {name: 'Skills 步骤核验', exact: true}).count(), 0);
@@ -519,7 +520,6 @@ export async function scenario004(ctx) {
     }
     const stopServingMonaco = await serveMonaco(page);
     await page.goto(origin + '/diagnosis/runs/' + diagnosis.archivedRunId);
-    await page.getByRole('tab', {name: '根因报告', exact: true}).click();
     await openOptimizationFromReport();
     await page.getByRole('button', {name: '优化记录 · 1', exact: true}).click();
     await page.getByRole('dialog').getByRole('button', {name: /追加同源四字段摘要/}).click();
