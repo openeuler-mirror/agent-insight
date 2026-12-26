@@ -149,6 +149,10 @@ test('team points open the exact event on the result trace and distinguish unkno
   equal(pending.teamState, 'unknown');
   equal(skipped.teamState, 'not_applicable');
   for (const language of ['zh', 'en'] as const) {
+    const detail = scoringPointEvidence({ evidence: { json: { resolution: 'ambiguous_execution', matchedExecutions: 2 } } },
+      ' · ', { id: 'preset-team-checks', t: createTranslator(language) });
+    equal(detail.prose.includes(language === 'zh' ? '2 次独立执行' : '2 executions'), true);
+    equal(detail.formatted.includes('ambiguous_execution'), true);
     const message = createTranslator(language)('team.snapshotConfirm', { revision: 'abc123' });
     equal(message.includes('abc123'), true);
     equal(message.includes('{'), false);

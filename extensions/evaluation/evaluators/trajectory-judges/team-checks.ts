@@ -1,14 +1,11 @@
 import { teamCheckList } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
 import type { Evaluator } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
 import { asEvaluatorResult } from '../judge';
-import { asRecord, firstText, isToolSpan, readPinnedSpans, structuredValue, toolIdentity, toolStatus } from '../trace-evidence';
+import { asRecord, readPinnedSpans, structuredValue, toolStatus } from '../trace-evidence';
+import { indexTeamExecutions } from './team-executions';
 import { statusOf, toScore } from '../result-metric';
 
 const ref = { key: 'preset-team-checks', version: '1.0.0' };
-const subject = 'openjiuwen.execution.subject.id';
-const role = 'openjiuwen.execution.subject.kind';
-const displayName = 'openjiuwen.execution.subject.display_name';
-
 // The reference is an explicit rubric. Missing instrumentation is not a failed business check.
 function validIds(value: unknown): string[] | undefined {
   const ids = asRecord(structuredValue(value)).validIds;
@@ -29,36 +26,7 @@ export const teamChecks: Evaluator = {
     const spans = team?.members.length ? [...root, ...team.members.flatMap(m => m.spans)].sort((a, b) =>
       a.startTimeUnixNano.length - b.startTimeUnixNano.length || a.startTimeUnixNano.localeCompare(b.startTimeUnixNano) ||
       a.traceId.localeCompare(b.traceId) || a.spanId.localeCompare(b.spanId)) : root;
-    const keyOf = (s: typeof root[number], id = s.spanId) => s.traceId + ':' + id;
-    const agents = new Map<string, Set<string>>();
-    const owners = new Map<string, string>();
-    const leaders = new Set<string>();
-    for (const span of spans) {
-      const a = span.attributes;
-      const id = firstText(a[subject]);
-      if (!id || isToolSpan(span) || a.kind === 'skill' || !['team_leader', 'team_member', 'subagent'].includes(String(a[role]))) continue;
-      if (a[role] === 'team_leader') leaders.add(id);
-      for (const key of [id, firstText(a[displayName], a['gen_ai.agent.name'], a['agent.name'])]) {
-        if (key) agents.set(key, (agents.get(key) ?? new Set<string>()).add(id));
-      }
-      owners.set(keyOf(span), id);
-    }
-    const parents = new Map(spans.map(span => [keyOf(span), span.parentSpanId && keyOf(span, span.parentSpanId)]));
-    const calls = spans.flatMap(span => {
-      const a = span.attributes;
-      if (a['agent_insight.skill.owner_unresolved'] || !span.endTimeUnixNano ||
-          !(isToolSpan(span) || a.kind === 'skill' || a['skill.name'] || a['gen_ai.operation.name'] === 'execute_skill')) return [];
-      let current: string | undefined = keyOf(span);
-      const visited = new Set<string>();
-      while (current && !owners.has(current) && !visited.has(current)) {
-        visited.add(current);
-        current = parents.get(current);
-      }
-      const owner = current && owners.get(current);
-      if (!owner || a[subject] && a[subject] !== owner) return [];
-      const identity = toolIdentity(span);
-      return [{ span, owner, identity }];
-    });
+    const { leader, resolve } = indexTeamExecutions(spans, input.trajectory?.traceId, !!team?.incomplete);
     const handoffs = new Map<number, string[]>();
     const outcomes: (number | null | 'skipped')[] = [];
     let weight = 0;
@@ -75,27 +43,31 @@ export const teamChecks: Evaluator = {
         }
       }
       weight += check.weight ?? 1;
-      const ids = agents.get(check.member);
-      const matched = calls.filter(({ owner, identity }) => ids?.size === 1 && ids.has(owner) &&
-        (check.skill ? identity.skillName === check.skill : identity.name === check.tool));
+      const { execution, matchedExecutions, resolution } = resolve(check);
+      const matched = execution?.calls.filter(({ identity }) =>
+        check.skill ? identity.skillName === check.skill : identity.name === check.tool) ?? [];
+      const traceId = execution?.span.traceId;
+      const proof = { check, resolution, matchedExecutions, matchedCalls: matched.length, matched: matched.length,
+        ...(execution && { subjectId: execution.id, executionSpanId: execution.span.spanId, taskId: execution.taskId, traceId }),
+        ...(team && { rootTraceId: input.trajectory?.traceId, teamRevision: team.revision,
+          ...(traceId && { traceRevision: revisions.get(traceId) ?? team.traceRevision }) }) };
+      // A call cannot select its execution. A conflicting task on the call also rules out treating it as a retry.
+      const tasks = new Set([execution?.taskId, ...matched.map(({ span }) => span.attributes['agentteam.task.id'])].filter(Boolean));
+      const taskConflict = tasks.size > 1;
       if (check.validIds) {
         const spec = check.validIds;
         const delivery = 'mergeFrom' in spec;
-        const leader = root.find(span => span.attributes[role] === 'team_leader' &&
-          span.attributes['gen_ai.operation.name'] === 'invoke_agent' && !span.parentSpanId);
-        const call = matched.length === 1 ? matched[0] : undefined;
-        const span = delivery ? leader : call?.span;
-        const owner = span && firstText(span.attributes[subject]);
+        const call = matched.length === 1 && !taskConflict ? matched[0] : undefined;
+        const span = delivery ? execution === leader ? leader?.span : undefined : call?.span;
         const a = span?.attributes ?? {};
         const args = asRecord(structuredValue(a['gen_ai.tool.call.arguments']));
         const result = asRecord(structuredValue(a['gen_ai.tool.call.result']));
-        const toLeader = args.to === 'team-leader' || args.to === 'leader' || args.to === leader?.attributes[subject] && !!args.to;
+        const toLeader = args.to === 'team-leader' || args.to === 'leader' || args.to === leader?.id && !!args.to;
         const expected = delivery ? spec.mergeFrom.every(i => handoffs.has(i))
           ? [...new Set(spec.mergeFrom.flatMap(i => handoffs.get(i)!))].filter(id => !spec.exclude.includes(id))
           : undefined : spec.expected;
-        const actual = !team?.incomplete && leaders.size === 1 && span?.endTimeUnixNano && ids?.size === 1 &&
-          owner && ids.has(owner) && !a['error.type'] && a['otel.status_code'] !== 'ERROR'
-          ? delivery ? validIds(input.output) : toLeader && !leaders.has(owner) && result.success === true
+        const actual = span?.endTimeUnixNano && execution && !a['error.type'] && a['otel.status_code'] !== 'ERROR'
+          ? delivery ? validIds(input.output) : toLeader && execution !== leader && result.success === true
             ? validIds(args.content) : undefined : undefined;
         if (actual && !delivery) handoffs.set(outcomes.length + 1, actual);
         const score = !expected || !actual ? null : expected.length === actual.length &&
@@ -103,28 +75,23 @@ export const teamChecks: Evaluator = {
         outcomes.push(score);
         if (score === 100) earned += check.weight ?? 1;
         return { label, score, status: score === null ? 'unknown' : statusOf(score),
-          evidence: { json: { check, actual, expected, subjectId: owner, spanId: span?.spanId, traceId: span?.traceId,
-            ...(span && team && { rootTraceId: input.trajectory?.traceId, teamRevision: team.revision,
-              traceRevision: revisions.get(span.traceId) ?? team.traceRevision }) } } };
+          evidence: { json: { ...proof, actual, expected, spanId: span?.spanId } } };
       }
-      const call = matched.at(-1);
+      const call = !taskConflict ? matched.at(-1) : undefined;
       const fields = call?.span.attributes ?? {};
       const raw = fields['gen_ai.tool.call.result'] ?? fields['gen_ai.tool.output'] ?? fields.output;
       const result = asRecord(structuredValue(raw));
       const status = call && toolStatus(call.span)?.toLowerCase();
       const failed = result.success === false || !!result.error || !!fields['error.type'] ||
         ['error', 'failed', 'timed_out', 'status_code_error', 'interrupted', 'timeout'].includes(status ?? '');
-      const known = leaders.size === 1 && call && (failed || (check.field ? Object.keys(result).length > 0 :
+      const known = call && (failed || (check.field ? Object.keys(result).length > 0 :
         (status ? ['completed', 'success', 'ok'].includes(status) : raw != null && raw !== '')));
       const score = !known ? null : failed || (check.field && (!Object.hasOwn(result, check.field) ||
         result[check.field] !== check.equals)) ? 0 : 100;
       outcomes.push(score);
       if (score === 100) earned += check.weight ?? 1;
       return { label, score, status: score === null ? 'unknown' : statusOf(score),
-        evidence: { json: { check, subjectId: call?.owner, traceId: call?.span.traceId ?? input.trajectory?.traceId,
-          ...(call && revisions.has(call.span.traceId) && { rootTraceId: input.trajectory?.traceId,
-            teamRevision: team?.revision, traceRevision: revisions.get(call.span.traceId) }),
-          spanId: call?.span.spanId, matched: matched.length, actual: check.field ? result[check.field] : undefined } } };
+        evidence: { json: { ...proof, spanId: call?.span.spanId, actual: check.field ? result[check.field] : undefined } } };
     });
     const pending = outcomes.filter(value => value === null).length;
     const skipped = outcomes.filter(value => value === 'skipped').length;

@@ -173,6 +173,11 @@ export async function freezeTeamProjection(source: TeamEvidenceSource, context: 
   if (run.detail.indexing || run.detail.revision !== expected) {
     throw observationError('TRACE_REVISION_CHANGED', 'conflict', 'Trace 已更新，请刷新后再保存快照。');
   }
+  return projectMembers(run, bytesLeft);
+}
+
+function projectMembers(run: Awaited<ReturnType<typeof resolveTeamRun>>, bytesLeft: number): TeamTraceProjection {
+  const { traceId, revision: expected } = run.detail;
   let incomplete = run.incomplete || run.conflicts > 0;
   const members: TeamTraceProjection['members'][number][] = [];
   for (const item of run.details) {
@@ -274,7 +279,7 @@ function matchHistory(history: ObservationTraceDetail, native: ObservationTraceD
       continue;
     }
     const target = op === 'invoke_agent' ? owner : calls.get(callId(s) ?? '');
-    if (!target || matched.has(target.spanId) || (op === 'execute_tool' &&
+    if (!target || matched.has(target.spanId) || (task(s) && task(target) && task(s) !== task(target)) || (op === 'execute_tool' &&
         (target.parentSpanId !== owner.spanId || subject(target) !== subject(owner) ||
          field(target, 'gen_ai.tool.name') !== field(s, 'gen_ai.tool.name') ||
          (field(s, 'skill.name') && field(s, 'skill.name') !== field(target, 'skill.name'))))) return;
@@ -287,7 +292,8 @@ function matchHistory(history: ObservationTraceDetail, native: ObservationTraceD
     const historyEnd = op === 'invoke_agent' && target.endTimeUnixNano &&
       BigInt(target.endTimeUnixNano) >= BigInt(s.startTimeUnixNano) ? target.endTimeUnixNano : undefined;
     matched.set(target.spanId, { ...target, startTimeUnixNano: s.startTimeUnixNano, endTimeUnixNano: s.endTimeUnixNano ?? historyEnd,
-      attributes: { ...target.attributes, ...payload, ...origin, 'gen_ai.agent.name': name! } });
+      attributes: { ...target.attributes, ...payload, ...origin, 'gen_ai.agent.name': name!,
+        ...(task(s) && { 'agentteam.task.id': task(s)! }) } });
   }
   if (matched.size !== calls.size + agents.size || modelOwners.size !== agents.size) return;
   return { matched, models };
@@ -420,8 +426,8 @@ function historyOnly(detail: ObservationTraceDetail) {
 }
 
 export async function freezeHistoryEvidence(source: TeamEvidenceSource, context: WorkspaceContext,
-  traceId: string, expected: string, wait = false, history?: ObservationTraceDetail) {
-  const deadline = Date.now() + (wait ? 30_000 : 0);
+  traceId: string, expected: string, includeTeam = false, history?: ObservationTraceDetail) {
+  const deadline = Date.now() + (includeTeam ? 30_000 : 0);
   let previous: string | undefined;
   for (;;) {
     context.signal?.throwIfAborted();
@@ -447,16 +453,21 @@ export async function freezeHistoryEvidence(source: TeamEvidenceSource, context:
     const candidate = run.native.length === 1 && !run.incomplete && !run.conflicts ? run.native[0] : undefined;
     const spans = candidate && joinHistory(run.detail, candidate);
     const revision = createHash('sha256').update(JSON.stringify([run.revision, candidate?.traceId, candidate?.revision])).digest('hex');
-    const stable = !wait || previous === revision;
-    const fits = spans && Buffer.byteLength(JSON.stringify(spans)) <= 32 * 1024 ** 2 - 1024;
+    const stable = !includeTeam || previous === revision;
+    const remaining = 32 * 1024 ** 2 - 1024 - (spans ? Buffer.byteLength(JSON.stringify(spans)) : 0);
     const conflict = run.native.length > 1 || run.conflicts > 0;
     if (conflict || (spans && stable) || Date.now() >= deadline) {
-      const complete = !!fits && stable;
+      const complete = !!spans && remaining >= 0 && stable;
       const state = complete ? 'native' : conflict ? 'conflict' : 'history';
       const rows = complete ? spans! : run.detail.spans;
-      return { spans: rows.map(s => operation(s) === 'invoke_agent' ? { ...s,
-        attributes: { ...s.attributes, 'agent_insight.team.coverage': state } } : s),
-        projection: { traceRevision: expected, revision, incomplete: !complete, members: [] } };
+      const frozen = rows.map(s => operation(s) === 'invoke_agent' ? { ...s,
+        attributes: { ...s.attributes, 'agent_insight.team.coverage': state } } : s);
+      // A verified history/native pair describes the root trace only. Independently linked
+      // executions must still compete for the same member checks, even with reused IDs.
+      const members = includeTeam && complete && run.details.length > 1
+        ? projectMembers(run, 32 * 1024 ** 2 - 1024 - Buffer.byteLength(JSON.stringify(frozen))) : undefined;
+      return { spans: frozen, projection: { traceRevision: expected, revision,
+        incomplete: !complete || !!members?.incomplete, members: members?.members ?? [] } };
     }
     previous = spans ? revision : undefined;
     await delay(Math.min(2000, Math.max(0, deadline - Date.now())), undefined, { signal: context.signal });

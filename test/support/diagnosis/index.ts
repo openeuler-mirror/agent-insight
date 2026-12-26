@@ -24,8 +24,15 @@ export function createCaseEvidenceAnalyzer(): DiagnosisPlugin {
         if (result.evaluator !== 'preset-team-checks' || !Array.isArray(result.evidence?.points)) continue;
         for (const point of result.evidence.points) {
           const proof = point?.evidence?.json;
-          if (!proof?.rootTraceId) continue;
+          if (!proof?.rootTraceId || !proof.spanId) continue;
           const team = bundle.team;
+          if (proof.traceId === snapshot.traceId) {
+            if (proof.traceRevision !== snapshot.traceRevision || proof.teamRevision !== team?.revision ||
+                !trace.spans.some(s => s.spanId === proof.spanId && s.attributes['openjiuwen.execution.subject.id'] === proof.subjectId)) {
+              throw new Error('Local member check does not resolve in its frozen evidence');
+            }
+            continue;
+          }
           const member = team?.members.find(m => m.traceId === proof.traceId && m.revision === proof.traceRevision);
           const event = member?.spans.find(s => s.spanId === proof.spanId);
           if (!event || team?.traceRevision !== snapshot.traceRevision || team?.revision !== proof.teamRevision ||

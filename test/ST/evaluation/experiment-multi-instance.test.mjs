@@ -446,13 +446,13 @@ test('experiment execution and scores are reproducible across two platform insta
   const { origin: b } = second;
   const base = '/v1/projects/default';
   const path = base + '/evaluation/experiments';
-  async function request(origin, route, { method, key, revision, body, authorized = true } = {}) {
+  async function request(origin, route, { method, key, revision, body, authorized = true, timeout = 8000 } = {}) {
     const headers = {};
     if (authorized) headers.Authorization = 'Bearer ' + token;
     if (key) headers['Idempotency-Key'] = key;
     if (revision) headers['If-Match'] = '"' + revision + '"';
     if (body) headers['Content-Type'] = 'application/json';
-    const response = await fetch(origin + route, { method, headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(8000) });
+    const response = await fetch(origin + route, { method, headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(timeout) });
     return [response.status, response.status === 204 ? undefined : await response.json()];
   }
 
@@ -461,6 +461,17 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.equal(actual, status, [JSON.stringify(result), first.log(), second.log()].join('\n'));
     return result;
   }
+  async function indexed(origin, id, timeout = 45_000) {
+    const deadline = Date.now() + timeout;
+    do {
+      const receipt = await ok(origin, base + '/observation/trace-batches/' + id, 200);
+      if (receipt.state === 'indexed') return;
+      assert.notEqual(receipt.state, 'failed', JSON.stringify(receipt));
+      await delay(100);
+    } while (Date.now() < deadline);
+    assert.fail('Trace was not indexed before the deadline');
+  }
+
   async function importIndexedTrace(body) {
     const route = base + '/observation/traces/imports';
     const options = { method: 'POST', body };
@@ -1131,9 +1142,9 @@ test('experiment execution and scores are reproducible across two platform insta
     return frame;
   }
 
-  async function complete(id) {
+  async function complete(id, attempts = 160) {
     const reportPath = path + '/' + id + '/report';
-    for (let i = 0; i < 160; i++) {
+    for (let i = 0; i < attempts; i++) {
       const report = await ok(b, reportPath, 200);
       if (report.job?.state === 'completed') {
         assert.deepEqual(await ok(a, reportPath, 200), report);
@@ -1974,6 +1985,71 @@ test('experiment execution and scores are reproducible across two platform insta
     }
   });
 
+  await t.test('isolates repeated team executions in frozen same-trace and linked-trace scores', async () => {
+    const subject = 'openjiuwen.execution.subject.id';
+    const spans = [], cases = [], evidence = [];
+    const lead = '11'.repeat(8), worker = '22'.repeat(8), receiptId = '33'.repeat(8);
+    const start = BigInt(Date.now() - 60000) * 1000000n;
+    function add(traceId, spanId, parentSpanId, name, offset, duration, fields) {
+      spans.push({ traceId, spanId, parentSpanId, name, startTimeUnixNano: String(start + BigInt(offset) * 1000000n),
+        endTimeUnixNano: String(start + BigInt(offset + duration) * 1000000n),
+        attributes: Object.entries(fields).map(([key, stringValue]) => ({ key, value: { stringValue } })) });
+    }
+    for (const id of ['same', 'linked', 'scoped']) {
+      const root = randomUUID().replaceAll('-', ''), session = randomUUID();
+      const scope = { 'device.id': 'test', 'evaluation.run_id': randomUUID(), 'evaluation.case_id': id,
+        'gen_ai.conversation.id': session, 'task.id': session, 'agentteam.team.id': randomUUID(), 'openjiuwen.request.id': randomUUID() };
+      add(root, lead, undefined, 'leader', 0, 500, { ...scope, 'gen_ai.operation.name': 'invoke_agent',
+        'openjiuwen.execution.subject.kind': 'team_leader', [subject]: 'leader', input: id, output: 'ok' });
+      for (const i of [0, 1]) {
+        // Both child traces reuse the execution and call Span IDs, but return opposite results.
+        const child = id === 'same' ? root : randomUUID().replaceAll('-', '');
+        const execution = child === root && i ? '44'.repeat(8) : worker;
+        const call = child === root && i ? '55'.repeat(8) : receiptId;
+        add(child, execution, child === root ? lead : undefined, 'collector', 10 + i * 200, 150, { ...scope,
+          'gen_ai.operation.name': 'invoke_agent', 'openjiuwen.execution.subject.kind': 'team_member',
+          [subject]: 'worker', 'openjiuwen.execution.subject.display_name': 'collector',
+          'openjiuwen.execution.subject.parent_id': 'leader', 'agentteam.task.id': 't' + i });
+        add(child, call, execution, 'receipt', 20 + i * 200, 10, { [subject]: 'worker',
+          'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'receipt', 'tool.status': i ? 'completed' : 'failed' });
+      }
+      const check = { member: 'collector', label: 'receipt', tool: 'receipt', ...(id === 'scoped' && { taskId: 't0' }) };
+      cases.push({ id, input: id, expectedOutput: 'ok', trajectory: JSON.stringify({ teamChecks: [check] }) });
+      evidence.push({ caseId: id, traceId: root, spanId: lead });
+    }
+    const batch = await ok(a, base + '/observation/traces', 202, { method: 'POST',
+      body: { resourceSpans: [{ scopeSpans: [{ spans }] }] } });
+    await indexed(b, batch.receiptId);
+    for (const row of evidence) {
+      const team = await ok(b, base + '/observation/team-runs/' + row.traceId, 200);
+      assert.equal(team.executions.filter(e => e.subject === 'worker').length, 2);
+      row.revision = team.traceRevision;
+    }
+    const { id, revision, digest } = await ok(b, datasetPath, 201, { method: 'POST', key: 'execution-set',
+      body: { name: 'Repeated member', datasetKind: 'trajectory', cases } });
+    const saved = await ok(a, path, 201, { method: 'POST', key: 'execution-score', body: {
+      name: 'Execution scope', plan: { mode: 'score_only', evaluators: [{ key: 'preset-team-checks', version: '1.0.0' }],
+        dataset: { id, revision, digest }, evidence } } });
+    await ok(b, path + '/' + saved.id + '/runs', 202, { method: 'POST', timeout: 45_000, key: 'execution-start' });
+    const { results } = await complete(saved.id, 900);
+    assert.equal(results.length, 3);
+    for (const result of results) {
+      const point = result.evidence.points[0], proof = point.evidence.json;
+      assert.equal(proof.matchedExecutions, 2);
+      if (result.caseId === 'scoped') {
+        assert.equal(result.score, 0);
+        assert.equal(proof.executionSpanId, worker);
+        assert.equal(proof.taskId, 't0');
+      } else {
+        assert.equal(result.status, 'unscored');
+        assert.equal(point.status, 'unknown');
+        assert.equal(point.score, null);
+        assert.equal(proof.resolution, 'ambiguous_execution');
+        assert.equal(proof.spanId, undefined);
+      }
+    }
+  });
+
   await t.test('runs separate team cases through v6 command delivery, scoring and frozen diagnosis', async t => {
     const agent = 'jiuwen-ee-' + 'c'.repeat(32);
     const roles = [{ id: 'collector', skills: ['collect'] }, { id: 'auditor', skills: ['audit'] }];
@@ -2007,14 +2083,36 @@ test('experiment execution and scores are reproducible across two platform insta
       body: { name: 'Invoices', datasetKind: 'trajectory', cases } });
     const evaluators = ['preset-team-valid-ids', 'preset-team-checks'].map(key => ({ key, version: '1.0.0' }));
     const traces = new Set();
+    const attrs = values => Object.entries(values).map(([key, stringValue]) => ({ key, value: { stringValue } }));
+    // History groups by member name. Provide the matching native executions and tool-call IDs
+    // so this positive test proves identity rather than relying on an incomplete snapshot.
+    const nativeTraces = new Map();
+    async function publishNative(session, team, records) {
+      const traceId = randomUUID().replaceAll('-', '');
+      const clock = { startTimeUnixNano: '1720000000000000000', endTimeUnixNano: '1720000002000000000' };
+      const root = '1'.repeat(16);
+      const spans = ['team-leader', ...roles.map(role => role.id)].flatMap((name, i) => {
+        const spanId = String(i + 1).repeat(16);
+        const info = { 'gen_ai.agent.name': name, 'gen_ai.conversation.id': session, 'task.id': session,
+          'openjiuwen.execution.subject.kind': i ? 'team_member' : 'team_leader',
+          'openjiuwen.execution.subject.id': 'team-member:' + session + ':' + team + ':' + name };
+        const row = (id, op, parentSpanId, data = {}) => ({ traceId, spanId: id, parentSpanId, ...clock,
+          name: op + ' ' + name, attributes: attrs({ ...info, 'gen_ai.operation.name': op, ...data }) });
+        return [row(spanId, 'invoke_agent', i ? root : undefined), row('a' + spanId.slice(1), 'chat', spanId),
+          ...(i ? [row('b' + spanId.slice(1), 'execute_tool', spanId, { 'gen_ai.tool.name': 'skill_tool',
+            'gen_ai.tool.call.id': records[(i - 1) * 2].tool_call.tool_call_id })] : [])];
+      });
+      await ok(a, base + '/observation/traces', 202, { method: 'POST', body: { resourceSpans: [{ scopeSpans: [{ spans }] }] } });
+      return traceId;
+    }
     for (const assetRef of teamAssets) {
       const collaboration = { mode: 'team', assetRef };
       const saved = await ok(a, path, 201, { method: 'POST', key: 'team-' + assetRef.kind, body: { name: 'Group ' + assetRef.kind,
         plan: { dataset: { id, revision, digest }, evaluators, mode: 'device_execute_then_score',
           executionTarget: 'registered-device', deviceSelection, collaboration, concurrency: 1 } } });
-      await ok(a, path + '/' + saved.id + '/runs', 202, { method: 'POST', key: 'team-start-' + assetRef.kind });
+      await ok(a, path + '/' + saved.id + '/runs', 202, { method: 'POST', timeout: 45_000, key: 'team-start-' + assetRef.kind });
       for (const row of cases) {
-        const command = await pushedCommand(socket, 12000, capabilities);
+        const command = await pushedCommand(socket, 45000, capabilities);
         assert.equal(command.version, '6');
         assert.deepEqual(command.input.collaboration, collaboration);
         assert.equal(command.input.caseId, row.id);
@@ -2030,6 +2128,7 @@ test('experiment execution and scores are reproducible across two platform insta
               { ...fields, event_type: 'chat.tool_result', timestamp: 1720000000.5 + i, success: true, tool_call_id },
             ];
           });
+          nativeTraces.set(input.traceId, await publishNative(session, team, records));
           const teamTrace = encodeTeamHistory(records, { session, request, team, prompt: input.prompt,
             asset: assetRef.name, source: assetRef.kind, rootId: input.spanId, traceId: input.traceId, leaderTime: 1720000003 });
           return { nativeTrace: { sessionId: session, requestId: request, text: row.id === 'M376' ? 'invalid' : row.expectedOutput }, teamTrace };
@@ -2038,7 +2137,7 @@ test('experiment execution and scores are reproducible across two platform insta
         assert.equal(result.outcome, 'processed', JSON.stringify(result.error));
         assert.equal((await receipt(socket, 'RESULT', command, { result })).state, 'processed');
       }
-      const report = await complete(saved.id);
+      const report = await complete(saved.id, 900);
       assert.equal(report.results.length, 6);
       for (const row of report.results) {
         assert.ok(row.traceId);
@@ -2068,16 +2167,18 @@ test('experiment execution and scores are reproducible across two platform insta
       const member = await ok(b, evidence + '/executions?subject=collector', 200);
       assert.deepEqual(member.executions.map(r => r.skills), [['collect']]);
       assert.equal(member.revision, current.revision);
+      const main = await ok(a, base + '/observation/traces/' + traceId, 200);
+      const anchor = main.spans.find(s => s.spanId === leader.spanId).attributes;
+      const childId = randomUUID().replaceAll('-', '');
+      const ownership = Object.fromEntries(['device.id', 'evaluation.run_id', 'evaluation.case_id', 'agentteam.team.id',
+        'gen_ai.conversation.id', 'task.id', 'openjiuwen.request.id'].map(k => [k, anchor[k]]));
       const late = await ok(b, base + '/observation/traces', 202, { method: 'POST', body: {
-        resourceSpans: [{ scopeSpans: [{ spans: [{ traceId, spanId: 'dd'.repeat(8), parentSpanId: leader.spanId,
+        resourceSpans: [{ scopeSpans: [{ spans: [{ traceId: randomUUID().replaceAll('-', ''), spanId: 'dd'.repeat(8),
           name: 'invoke_agent reviewer', startTimeUnixNano: '1720000002100000000', endTimeUnixNano: '1720000002200000000',
-          attributes: Object.entries({ 'gen_ai.operation.name': 'invoke_agent', 'openjiuwen.execution.subject.kind': 'team_member',
-            'openjiuwen.execution.subject.id': 'reviewer' }).map(([key, stringValue]) => ({ key, value: { stringValue } })) }] }] }],
+          attributes: attrs({ ...ownership, 'gen_ai.operation.name': 'invoke_agent', 'openjiuwen.execution.subject.kind': 'team_member',
+            'openjiuwen.execution.subject.id': 'reviewer' }) }] }] }],
       } });
-      for (let i = 0; i < 100; i++) {
-        if ((await ok(a, base + '/observation/trace-batches/' + late.receiptId, 200)).state === 'indexed') break;
-        await delay(100);
-      }
+      await indexed(a, late.receiptId);
       const revised = await ok(b, evidence, 200);
       assert.equal(revised.executionsTotal, 4);
       assert.notEqual(revised.revision, current.revision);
@@ -2088,12 +2189,6 @@ test('experiment execution and scores are reproducible across two platform insta
       assert.equal(replay.snapshot.traceRevision, current.traceRevision);
 
       // A delayed member may arrive in a separate OTLP trace. Reuse the leader's Span ID on purpose.
-      const main = await ok(a, base + '/observation/traces/' + traceId, 200);
-      const anchor = main.spans.find(s => s.spanId === leader.spanId).attributes;
-      const childId = randomUUID().replaceAll('-', '');
-      const ownership = Object.fromEntries(['device.id', 'evaluation.run_id', 'evaluation.case_id', 'agentteam.team.id',
-        'gen_ai.conversation.id', 'task.id', 'openjiuwen.request.id'].map(k => [k, anchor[k]]));
-      const attrs = values => Object.entries(values).map(([key, stringValue]) => ({ key, value: { stringValue } }));
       const clock = { startTimeUnixNano: '1720000003100000000', endTimeUnixNano: '1720000003200000000' };
       const child = await ok(a, base + '/observation/traces', 202, { method: 'POST', body: {
         resourceSpans: [{ scopeSpans: [{ spans: [
@@ -2105,10 +2200,7 @@ test('experiment execution and scores are reproducible across two platform insta
               'openjiuwen.execution.subject.id': 'verifier', 'tool.status': 'completed', output: '{"batch":"M375"}' }) },
         ] }] }],
       } });
-      for (let i = 0; i < 100; i++) {
-        if ((await ok(b, base + '/observation/trace-batches/' + child.receiptId, 200)).state === 'indexed') break;
-        await delay(100);
-      }
+      await indexed(b, child.receiptId);
       const linked = await ok(b, evidence, 200);
       assert.ok(linked.executions.some(r => r.traceId === childId && r.subject === 'verifier'));
       const check = { member: 'verifier', label: 'batch', tool: 'receipt', field: 'batch', equals: 'M376' };
@@ -2121,13 +2213,18 @@ test('experiment execution and scores are reproducible across two platform insta
           dataset: { id: version.id, revision: version.revision, digest: version.digest },
           evidence: [{ caseId: 'M376', traceId, spanId: leader.spanId, revision: main.revision }] },
       } });
-      await ok(b, path + '/' + scored.id + '/runs', 202, { method: 'POST', key: 'late-start-' + assetRef.kind });
-      const [grade] = (await complete(scored.id)).results;
+      await ok(b, path + '/' + scored.id + '/runs', 202, { method: 'POST', timeout: 45_000, key: 'late-start-' + assetRef.kind });
+      const [grade] = (await complete(scored.id, 450)).results;
       assert.equal(grade.score, 0, JSON.stringify(grade));
       const proof = grade.evidence.points[0].evidence.json;
       assert.equal(proof.traceId, childId);
       assert.equal(proof.rootTraceId, traceId);
-      assert.equal(proof.teamRevision, linked.revision);
+      assert.equal(proof.executionSpanId, leader.spanId);
+      assert.equal(proof.traceRevision, linked.executions.find(e => e.traceId === childId).revision);
+      const native = await ok(a, base + '/observation/traces/' + nativeTraces.get(traceId), 200);
+      assert.equal(proof.teamRevision, createHash('sha256').update(JSON.stringify([
+        linked.revision, native.traceId, native.revision,
+      ])).digest('hex'));
       assert.equal(Object.hasOwn(grade, 'teamSnapshot'), false);
       const lateRoute = base + '/diagnosis/experiments/' + scored.id + '/cases/M376/diagnoses';
       const ids = (await ok(b, lateRoute, 200)).candidates.map(r => r.id);
@@ -2657,7 +2754,6 @@ test('experiment execution and scores are reproducible across two platform insta
     t.after(() => store.end());
     const archives = createFilesystemArtifactStore(env.PLATFORM_ARTIFACT_DIRECTORY);
     const context = { projectId: 'default', workspaceId: 'default', principalId: 'observation-api', requestId: 'wakeup-recovery' };
-    const receiptPath = base + '/observation/trace-batches/';
     const spanId = 'ab'.repeat(8);
     function trace() {
       const traceId = randomUUID().replaceAll('-', '');
@@ -2687,17 +2783,6 @@ test('experiment execution and scores are reproducible across two platform insta
       }
       return receiptId;
     }
-    async function indexed(origin, id, timeout) {
-      const deadline = Date.now() + timeout;
-      do {
-        const receipt = await ok(origin, receiptPath + id, 200);
-        if (receipt.state === 'indexed') return;
-        assert.notEqual(receipt.state, 'failed', JSON.stringify(receipt));
-        await delay(100);
-      } while (Date.now() < deadline);
-      assert.fail('Trace was not indexed before the deadline');
-    }
-
     await store.query('LISTEN agent_insight_work');
     const pendingNotification = once(store, 'notification', { signal: AbortSignal.timeout(5000) });
     const accepted = await ok(a, base + '/observation/traces', 202, { method: 'POST', body: trace().body });

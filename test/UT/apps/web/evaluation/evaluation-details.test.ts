@@ -116,6 +116,11 @@ test('team report comparison pairs cases by ID, rejects unrelated runs and prese
   assert.equal(teamCheckList('invalid'), undefined);
   const check = { member: 'auditor', skill: 'audit', label: 'Review' };
   assert.deepEqual(teamCheckList(JSON.stringify({ teamChecks: [check] })), [check]);
+  const scoped = { ...check, taskId: 'dispatch-1' };
+  assert.deepEqual(teamCheckList({ teamChecks: [scoped] }), [scoped]);
+  for (const taskId of ['', ' ', ' padded', 'a'.repeat(161), null, 1, {}]) {
+    assert.equal(teamCheckList({ teamChecks: [{ ...check, taskId }] }), undefined);
+  }
   assert.equal(teamCheckList({ teamChecks: [{ ...check, tool: 'ambiguous' }] }), undefined);
   assert.deepEqual(teamComparisonIds('id-1，id-2 id-1', 'base'), ['id-1', 'id-2']);
   for (const value of ['', 'base', '../x', 'a,b,c,d,e,f,g', 'https://example.com']) {

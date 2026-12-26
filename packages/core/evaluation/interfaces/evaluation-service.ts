@@ -10,6 +10,8 @@ export interface TeamCheck {
   /** One-based reference to a preceding check in the same case. */
   when?: { check: number; passed: boolean };
   member: string;
+  /** Exact agentteam.task.id of the execution, never a call ID or a fallback hint. */
+  taskId?: string;
   label: string;
   skill?: string;
   tool?: string;
@@ -37,7 +39,8 @@ function isCheck(raw: unknown, index: number): raw is TeamCheck {
         !Array.isArray(spec.mergeFrom) || !spec.mergeFrom.length || new Set(spec.mergeFrom).size !== spec.mergeFrom.length ||
         !spec.mergeFrom.every(n => Number.isInteger(n) && n > 0 && n <= index)) return false;
   } else if (check.rule !== undefined) return false;
-  return Object.keys(check).every(k => ['member', 'label', 'skill', 'tool', 'field', 'equals', 'weight', 'when', 'validIds', 'rule'].includes(k)) &&
+  return Object.keys(check).every(k => ['member', 'taskId', 'label', 'skill', 'tool', 'field', 'equals', 'weight', 'when', 'validIds', 'rule'].includes(k)) &&
+    (check.taskId === undefined || typeof check.taskId === 'string' && text(check.taskId) && check.taskId === check.taskId.trim()) &&
     (check.weight === undefined || typeof check.weight === 'number' && Number.isFinite(check.weight) &&
       check.weight >= 0.001 && check.weight <= 10000) &&
     (condition === undefined || !!condition && typeof condition === 'object' && Object.keys(condition).length === 2 &&

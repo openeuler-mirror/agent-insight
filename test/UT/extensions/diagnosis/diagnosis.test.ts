@@ -557,9 +557,9 @@ test('team rule evidence requires the correct owner, a verified executed clause 
   const loader = { ...call, attributes: { ...call.attributes, ...a, 'evaluation.team.evidence': 'team.history.get',
     'agent_insight.native.span_id': call.spanId, 'agent_insight.native.trace_id': 'trace',
     'gen_ai.tool.call.result': JSON.stringify({ success: true, data: { skill_content: 'original rule' } }) } };
-  const check = async (rule: string, incomplete = false, holder = 'leader', same = true, asset?: string) => {
+  const check = async (rule: string, incomplete = false, holder = 'leader', same = true, asset?: string, executionSpanId = actor.spanId) => {
     const point = { score: 0, label: 'merge', evidence: { json: {
-      subjectId: holder, spanId: actor.spanId, traceId, rootTraceId: traceId, teamRevision: 'team', traceRevision: 'r',
+      subjectId: holder, executionSpanId, spanId: actor.spanId, traceId, rootTraceId: traceId, teamRevision: 'team', traceRevision: 'r',
       check: { tool: 'delivery', rule, validIds: { mergeFrom: [1], exclude: ['1'] } }, actual: ['1'], expected: [] } } };
     const findings = [];
     const root = asset ? { ...actor, attributes: { ...actor.attributes,
@@ -584,6 +584,7 @@ test('team rule evidence requires the correct owner, a verified executed clause 
   assert.deepEqual((await check('original rule', false, 'leader', true, 'other')).findings, []);
   assert.deepEqual((await check('original rule', false, 'leader', true, '')).findings, []);
   assert.deepEqual((await check('wrong rule')).findings, []);
+  assert.deepEqual((await check('original rule', false, 'leader', true, 'flow', 'other')).findings, []);
   assert.deepEqual((await check('original rule', true)).findings, []);
   assert.deepEqual((await check('original rule', false, 'member')).findings, []);
   assert.deepEqual((await check('original rule', false, 'leader', false)).findings, []);

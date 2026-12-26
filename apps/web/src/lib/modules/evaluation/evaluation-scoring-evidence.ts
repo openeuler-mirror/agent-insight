@@ -42,7 +42,13 @@ export function scoringPointEvidence(point: Pick<ScoringPoint, 'evidence' | 'jus
   const markdown = text(envelope?.md)?.trim() ?? (preset && object(value) ? presetEvidenceMarkdown(preset.id, value, preset.t) : undefined);
   const plainText = typeof value === 'string' ? value : Array.isArray(value) && value.every(item => typeof item === 'string')
     ? value.join('\n') : undefined;
-  const paragraphs = [point.justification?.trim(), markdown ?? plainText?.trim()]
+  const proof = preset?.id === 'preset-team-checks' ? object(value) : undefined;
+  const count = number(proof?.matchedExecutions);
+  const explanation = preset && proof?.resolution === 'ambiguous_execution' && count && count > 1
+    ? preset.t('team.ambiguousExecution', { count })
+    : preset && proof?.resolution === 'incomplete_evidence' ? preset.t('team.incompleteEvidence')
+    : preset && proof?.resolution === 'task_not_found' ? preset.t('team.taskNotFound') : undefined;
+  const paragraphs = [point.justification?.trim(), explanation, markdown ?? plainText?.trim()]
     .filter((item): item is string => Boolean(item));
   const suggestion = point.suggestion?.trim() || '';
   const suggestionOnly = Boolean(preset && suggestion && !paragraphs.length && value == null);

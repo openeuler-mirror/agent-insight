@@ -586,6 +586,17 @@ test('team evidence checks attempt, principal, delegation, direction, conflicts 
   assert.equal(revised.conflicts, 1);
   assert.ok(revised.handoffs.every(h => !h.peer));
   assert.equal((await service.read(ctx, 'a', { subject: 'auditor' })).executions.length, 1);
+  // A repeated subject is valid observed data, even when two traces reuse both Span IDs.
+  const local = { ...original.spans[0], traceId: 'a', parentSpanId: first.rootSpanId, spanId: 'local' };
+  const same = testTrace([...first.spans, local, { ...local, spanId: 'again' }]);
+  details.set('a', same);
+  trace('h', 'collector');
+  const repeated = await service.read(ctx, 'a', { subject: 'collector' });
+  assert.deepEqual(repeated.executions.map(e => [e.traceId, e.spanId]),
+    [['a', 'again'], ['a', 'local'], ['b', 'root'], ['h', 'root']]);
+  const snapshot = await freezeTeamProjection(source, ctx, 'a', same.revision, 8192);
+  assert.equal(snapshot.incomplete, false);
+  assert.deepEqual(snapshot.members.map(m => [m.traceId, m.spans[0].spanId]), [['b', 'root'], ['h', 'root']]);
 });
 
 test('team history joins a unique owner-scoped native run and rejects retries, ambiguous IDs and mixed subjects', async () => {
@@ -683,6 +694,22 @@ test('team history joins a unique owner-scoped native run and rejects retries, a
     assert.equal(fallback.projection.incomplete, true);
     assert.equal(fallback.spans[0].attributes['agent_insight.team.coverage'], 'history');
     const good = await run([n]);
+    if (mode === 'agent_group') {
+      // A separate trace can reuse both the collector subject and its local span ID.
+      const collector = n.spans.find(s => s.spanId === 'collector')!;
+      const linked = testTrace([{ ...collector, traceId: 'child', parentSpanId: undefined,
+        attributes: { ...collector.attributes, 'device.id': 'dev', 'evaluation.run_id': 'run',
+          'evaluation.case_id': 'S602', 'agentteam.team.id': 'team', 'openjiuwen.request.id': 'req' } }]);
+      const extra = await freezeHistoryEvidence(source([n, linked]), context, h.traceId, h.revision, true);
+      assert.equal(extra.projection.incomplete, false);
+      assert.deepEqual(extra.projection.members.map(m => m.traceId), ['child']);
+      assert.notEqual(extra.projection.revision, good.projection.revision);
+    }
+    const scoped = await run([{ ...n, spans: n.spans.map(s => s.spanId === 'collector' ?
+      { ...s, attributes: { ...s.attributes, 'agentteam.task.id': 'assigned' } } : s) }]);
+    assert.equal(scoped.spans.find(s => s.spanId === 'collector')?.attributes['agentteam.task.id'], 'assigned');
+    const repeated = { ...n.spans.find(s => s.spanId === 'collector')!, spanId: 'again' };
+    assert.equal((await run([{ ...n, spans: [...n.spans, repeated] }])).projection.incomplete, true);
     assert.equal(good.projection.incomplete, false);
     assert.equal(good.spans.find(s => s.spanId === 'leader')?.endTimeUnixNano, '200');
     assert.equal(good.spans.find(s => s.spanId === 'auditor')?.endTimeUnixNano, '200');

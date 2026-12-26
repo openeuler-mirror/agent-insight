@@ -17,7 +17,19 @@ function object(value: unknown): Record<string, unknown> {
 const subject = 'openjiuwen.execution.subject.id';
 const kind = 'openjiuwen.execution.subject.kind';
 const identity = (skill: DiagnosisSkillBaseline) => JSON.stringify([skill.name, skill.version, skill.digest]);
-const key = (s: ObservationSpan, id = s.spanId) => JSON.stringify([s.traceId, id]);
+export const teamSpanKey = (s: ObservationSpan, id = s.spanId) => JSON.stringify([s.traceId, id]);
+
+export function belongsToExecution(s: ObservationSpan, agent: ObservationSpan, byId: ReadonlyMap<string, ObservationSpan>) {
+  if (s.traceId !== agent.traceId || agent.attributes[subject] !== s.attributes[subject]) return false;
+  const seen = new Set<string>();
+  let cursor: ObservationSpan | undefined = s;
+  while (cursor && cursor !== agent && cursor.parentSpanId && !seen.has(cursor.spanId)) {
+    if (cursor.attributes['gen_ai.operation.name'] === 'invoke_agent' || cursor.attributes.kind === 'agent') return false;
+    seen.add(cursor.spanId);
+    cursor = byId.get(teamSpanKey(cursor, cursor.parentSpanId));
+  }
+  return cursor === agent;
+}
 
 // History-only records omit tool bodies. Recover a package only from a complete, correlated
 // native execution. A path read is part of that package, never another Skill invocation.
@@ -58,23 +70,13 @@ export async function reviewTeamSkills({ context, spans, team, snapshot, evidenc
   const leaders = agents.filter(s => s.attributes[kind] === 'team_leader');
   if (!leaders.length) return [];
   const [root] = leaders;
-  const byId = new Map(all.map(s => [key(s), s]));
+  const byId = new Map(all.map(s => [teamSpanKey(s), s]));
   const rows: TeamSkillObservation[] = [];
   const points = snapshot?.results.filter(r => r.evaluator === 'preset-team-checks' && r.version === '1.0.0' &&
     r.humanScore == null).flatMap(r => Array.isArray(r.evidence?.points) ? r.evidence.points : []) ?? [];
   const complete = leaders.length === 1 && !team?.incomplete && all.length === byId.size &&
     (!team || !snapshot || team.traceRevision === snapshot.traceRevision);
-  function belongs(s: ObservationSpan, agent: ObservationSpan) {
-    if (s.traceId !== agent.traceId || agent.attributes[subject] !== s.attributes[subject]) return false;
-    const seen = new Set<string>();
-    let cursor: ObservationSpan | undefined = s;
-    while (cursor && cursor !== agent && cursor.parentSpanId && !seen.has(cursor.spanId)) {
-      if (cursor.attributes['gen_ai.operation.name'] === 'invoke_agent') return false;
-      seen.add(cursor.spanId);
-      cursor = byId.get(key(cursor, cursor.parentSpanId));
-    }
-    return cursor === agent;
-  }
+  const belongs = (s: ObservationSpan, agent: ObservationSpan) => belongsToExecution(s, agent, byId);
   for (const agent of agents) {
     const a = agent.attributes;
     const owner = a[subject];
@@ -119,10 +121,11 @@ export async function reviewTeamSkills({ context, spans, team, snapshot, evidenc
         const check = object(proof.check);
         const delivery = check.tool === 'delivery';
         if (!check.validIds || proof.subjectId !== owner || proof.traceId !== agent.traceId ||
+            (proof.executionSpanId !== undefined && proof.executionSpanId !== agent.spanId) ||
             typeof proof.spanId !== 'string' || proof.teamRevision !== team?.revision ||
             proof.traceRevision !== (leader || agent.traceId === root.traceId ? team?.traceRevision :
               team?.members.find(m => m.traceId === agent.traceId)?.revision) || proof.rootTraceId !== root.traceId) continue;
-        const event = byId.get(key(agent, proof.spanId));
+        const event = byId.get(teamSpanKey(agent, proof.spanId));
         if (!event?.endTimeUnixNano || (delivery ? !leader || event !== root : leader || !belongs(event, agent) ||
             event.attributes['gen_ai.tool.name'] !== 'send_message')) continue;
         const label = String(point.label);

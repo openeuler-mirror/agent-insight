@@ -57,6 +57,10 @@ Web 从同一 Trace 的团队封装读取明确标记为用户输入的消息和
 - preset-team-valid-ids 比对最终单行 JSON 中唯一的 validIds 数组。结果格式错误或编号重复记零，参考答案无效则不评分。F1 按集合交集计算，双方都为空得满分。
 - preset-team-checks 读取参考轨迹中的 teamChecks 数组。每项指定 member、label 和 skill 或 tool，可用 field 和 equals 检查返回值。有明确失败证据时扣分，缺失证据单独标识。只检查技能加载的用例无法证明业务交接正确。
 
+成员检查先定位执行，再查找执行内的调用。执行键为 `(traceId, executionSpanId)`，主体 ID 和显示名只用于查找候选。可选的 `teamChecks[].taskId` 精确匹配执行上的 `agentteam.task.id`，未命中时不回退。未指定任务时，优先使用唯一可核实的队长派发记录，要求任务、受派主体与执行关系一致。没有派发依据时只接受唯一执行。同名多主体、多次执行无法区分、队长不唯一或关联快照不完整时，相应检查待补证，整个成员评估器不出数值分。其他成员的独立检查仍可展示各自的结果。
+
+工具和 Skill 归属同一 Trace 内最近的执行节点。只在选定的一次执行内沿用普通调用的重试规则。交接检查仍要求唯一回执，交付结果仅使用已核实的回执。证据中的 `spanId` 定位调用或最终交付，`executionSpanId` 定位执行。另记 `taskId`（如有）、`resolution`、候选执行数 `matchedExecutions` 和选定执行的匹配调用数 `matchedCalls`。歧义时不写入推测的调用或执行链接。证据补齐后可独立重评，历史报告保持原样。
+
 ```json
 {"teamChecks":[{"label":"加载采集技能","member":"collector","skill":"sample-collect"},{"label":"加载审核技能","member":"auditor","skill":"sample-audit"}]}
 ```

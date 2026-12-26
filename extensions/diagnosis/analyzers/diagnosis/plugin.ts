@@ -1,4 +1,4 @@
-import { reviewTeamSkills } from './team-skills';
+import { belongsToExecution, reviewTeamSkills, teamSpanKey } from './team-skills';
 import type { ResolveTeamSkill } from '../../../../packages/core/diagnosis/interfaces/case-diagnosis-context';
 import type { TeamTraceProjection } from '../../../../packages/core/observation/interfaces/observation-relationships-service';
 import { readCaseDiagnosisContext } from '../../../../packages/core/diagnosis/interfaces/case-diagnosis-context';
@@ -264,8 +264,10 @@ export function createTeamEvidencePlugin(options: {
     const skills = [...main.skills];
     const perTrace = new Map([[trace.traceId, main]]);
     const subjects = new Map<unknown, number>();
+    const teamSpans = new Map<string, ObservationSpan>();
     const countSubjects = (rows: readonly ObservationSpan[]) => {
       for (const row of rows) {
+        teamSpans.set(teamSpanKey(row), row);
         const who = row.attributes['openjiuwen.execution.subject.id'];
         if (who && (row.attributes['gen_ai.operation.name'] === 'invoke_agent' || row.attributes.kind === 'agent')) {
           subjects.set(who, (subjects.get(who) ?? 0) + 1);
@@ -332,7 +334,11 @@ export function createTeamEvidencePlugin(options: {
               JSON.stringify({ expected: proof.expected, actual: proof.actual })]);
             continue;
           }
-          const verified = event && event.endTimeUnixNano && typeof owner === 'string' && owner &&
+          const execution = event && typeof proof.executionSpanId === 'string' &&
+            teamSpans.get(teamSpanKey(event, proof.executionSpanId));
+          const verified = event && (proof.executionSpanId === undefined || execution &&
+            (execution.attributes['gen_ai.operation.name'] === 'invoke_agent' || execution.attributes.kind === 'agent') &&
+            belongsToExecution(event, execution, teamSpans)) && event.endTimeUnixNano && typeof owner === 'string' && owner &&
             (typeof check.skill === 'string' ? check.skill === event.attributes['skill.name'] :
               typeof check.tool === 'string' && check.tool === event.attributes['gen_ai.tool.name']) &&
             event.attributes['openjiuwen.execution.subject.id'] === owner && !event.attributes['agent_insight.skill.owner_unresolved'];
