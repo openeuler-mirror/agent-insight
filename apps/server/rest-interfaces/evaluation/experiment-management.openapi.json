@@ -190,7 +190,7 @@
             }
           }
         },
-        "x-native-scope": "普通实验和工作台实验支持重命名或停止持续评估。Harbor 实验支持重命名。"
+        "x-native-scope": "普通实验和工作台实验支持重命名或停止持续评估。Harbor 实验支持重命名。支持复测且存在未通过用例的 Skill 实验可以预览或保存优化点。"
       },
       "delete": {
         "operationId": "deleteManagedExperiment",

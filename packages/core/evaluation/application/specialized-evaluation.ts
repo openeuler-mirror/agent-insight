@@ -100,7 +100,7 @@ export function createSpecializedEvaluation({ readSkill, qualityRecords, runStat
   const service: SpecializedEvaluationService = {
     async readStatic(input, name, version) {
       await readSkill(input, name, version);
-      const rows = await qualityRecords.list(workspace(input), { kind: 'static', asset: { name, version }, sessionId: '', limit: 50 });
+      const rows = await qualityRecords.list(workspace(input), { kind: 'static', asset: { name, version }, limit: 50 });
       const history = rows.filter((item): item is StaticRecord => item.kind === 'static' && !!item.overview.evaluation).map(evaluationView);
       return { latest: history[0] ?? null, history };
     },
@@ -129,11 +129,11 @@ export function createSpecializedEvaluation({ readSkill, qualityRecords, runStat
       return store(context, skill.id, { source: 'user-upload', key: evaluationOperationKey(key), fingerprint: hash([items, note]),
         items: triggerItems(items), note });
     },
-    async draftTriggerSet(input, name, modelId, key) {
+    async draftTriggerSet(input, name, modelId, key, skillVersion) {
       const context = workspace(input);
-      const { skill, content } = await readSkill(context, name);
+      const { skill, content } = await readSkill(context, name, skillVersion);
       const operationKey = evaluationOperationKey(key);
-      const fingerprint = hash([modelId]);
+      const fingerprint = hash(skillVersion === undefined ? [modelId] : [modelId, skillVersion]);
       const previous = await triggerSets.previous(context, skill.id, 'llm-draft:' + operationKey, fingerprint);
       if (previous) return previous;
       const items = await generate(model, context, { name, content }, modelId);
@@ -181,12 +181,12 @@ export function createSpecializedEvaluation({ readSkill, qualityRecords, runStat
 
   return {
     service,
-    async generateWorkbenchTriggerDataset(input: CallContext, name: string, modelId: string | undefined, key: string) {
+    async generateWorkbenchTriggerDataset(input: CallContext, name: string, modelId: string | undefined, key: string, datasetName?: string, skillVersion?: number) {
       const context = workspace(input);
-      const set = await service.draftTriggerSet(input, name, modelId, key);
+      const set = await service.draftTriggerSet(input, name, modelId, key, skillVersion);
       const dataset = await datasets.create(context, {
-        name: (name + ' trigger cases').slice(0, 100), targetSkill: name, description: set.description,
-        tags: ['skill-trigger'], fields: [{ key: 'should_trigger', label: 'should_trigger', type: 'boolean' }],
+        name: datasetName ?? (name + ' trigger cases').slice(0, 100), targetSkill: name, description: set.description,
+        tags: skillVersion ? ['skill-trigger', 'skill-version:' + skillVersion] : ['skill-trigger'], fields: [{ key: 'should_trigger', label: 'should_trigger', type: 'boolean' }],
         cases: set.items.map(item => ({ id: item.id, input: item.query, expectedOutput: item.shouldTrigger ? 'trigger' : 'skip',
           evaluationFocus: item.rationale, values: { should_trigger: item.shouldTrigger } })),
       }, 'workbench-trigger:' + hash([set.id, key]));

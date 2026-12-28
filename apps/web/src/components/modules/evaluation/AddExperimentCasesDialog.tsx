@@ -1,5 +1,6 @@
 'use client';
 
+import { ChoiceSelect } from '@/components/shared/ui/choice-select';
 import Link from 'next/link';
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/shared/ui/button';
@@ -62,8 +63,9 @@ export function AddExperimentCasesDialog({ projectId, experiment, needsReference
   }, [projectId, datasetId, datasetRevision, datasetDigest, t]);
   const datasetState = useInsightRead(readDataset, Boolean(pinned));
   const dataset = datasetState?.data;
-  const bound = experiment.plan.mode === 'score_only' ? experiment.plan.sourceAgent ?? experiment.plan.watch : undefined;
-  const boundAgent = bound?.agentName ?? experiment.listSummary?.agentName;
+  const source = experiment.plan.mode === 'score_only' ? experiment.plan.sourceAgent ?? experiment.plan.watch : undefined;
+  const bound = source && 'agentName' in source ? source : undefined;
+  const boundAgent = source ? bound?.agentName : experiment.listSummary?.agentName;
   const readAgents = useCallback((signal: AbortSignal) => requests.wizardAgents(projectId, signal), [projectId]);
   const agentOptions = useInsightRead(readAgents, !pinned || !!dataset)?.data?.agents;
   const selected = agentOptions?.find(item => experimentAgentKey(experimentCandidateHarness(item), item.name) === agent);
@@ -168,21 +170,22 @@ export function AddExperimentCasesDialog({ projectId, experiment, needsReference
           {boundAgent && t(copy + 'appendAgent', { agent: boundOption?.label ?? boundAgent })}{boundAgent && total !== undefined && ' · '}
           {total !== undefined && t(copy + 'appendTraceTotal', { count: total })}
         </span>}
-        {experiment.plan.mode === 'score_only' && !experiment.plan.watch && <select className={field} value={scope} aria-label={t('traceFilter.scope')} disabled={operation.busy}
-          onChange={event => { setScope(event.target.value); setPage(1); }}>
+        {experiment.plan.mode === 'score_only' && !experiment.plan.watch && <ChoiceSelect className="h-8 w-36 text-xs" value={scope} label={t('traceFilter.scope')}
+          disabled={operation.busy}
+          onValueChange={nextValue => { setScope(nextValue); setPage(1); }}>
           <option value="main">{t('traceFilter.rootOnly')}</option>
           <option value="subagent">{t('traceFilter.childOnly')}</option>
-        </select>}
+        </ChoiceSelect>}
         {!boundAgent && !!agentOptions?.length && <label className="flex items-center gap-1.5 text-xs">
           {t(copy + 'appendFilterAgent')}
-          <select className={field} value={agent} disabled={operation.busy}
-            onChange={event => { setAgent(event.target.value); setPage(1); }}>
+          <ChoiceSelect label={t(copy + 'appendFilterAgent')} className="h-8 w-44 text-xs" value={agent} disabled={operation.busy}
+            onValueChange={nextValue => { setAgent(nextValue); setPage(1); }}>
             <option value="">{t('common.all')}</option>
             {agentOptions.map(item => {
               const key = experimentAgentKey(experimentCandidateHarness(item), item.name);
               return <option value={key} key={key}>{item.label || item.name}</option>;
             })}
-          </select>
+          </ChoiceSelect>
         </label>}
         <Button type="button" size="sm" variant="ghost" className="ml-auto" disabled={operation.busy}
           aria-label={t('common.close')} onClick={onClose}>×</Button>
@@ -239,21 +242,23 @@ export function AddExperimentCasesDialog({ projectId, experiment, needsReference
                     ? <p role="status">{t('common.loading')}</p> : <fieldset disabled={operation.busy} className="min-w-0 space-y-2">
                       {dataset && <label className="flex flex-wrap items-center gap-2">
                         {t(copy + 'casesInThePinnedDataset')}
-                        <select className={field + ' max-w-full'} value={pick.caseId} onChange={event => {
-                          const source = options.find(item => item.id === event.target.value);
-                          update(row.executionId, { caseId: source?.id ?? '', reference: source?.expectedOutput ?? '' });
-                        }}>
+                        <ChoiceSelect label={t(copy + 'casesInThePinnedDataset')} className="h-8 w-full text-xs" value={pick.caseId}
+                          onValueChange={nextValue => {
+                            const source = options.find(item => item.id === nextValue);
+                            update(row.executionId, { caseId: source?.id ?? '', reference: source?.expectedOutput ?? '' });
+                          }}>
                           <option value="">{t(copy + 'selectCases')}</option>
                           {options.map(item => <option value={item.id} key={item.id}>{item.input} · {item.id}</option>)}
-                        </select>
+                        </ChoiceSelect>
                       </label>}
                       <label className="flex flex-wrap items-center gap-2">
                         {t('evaluation.experimentForm.outputSpan')}
-                        <select className={field + ' max-w-full'} value={pick.spanId} disabled={!spans.length}
-                          onChange={event => update(row.executionId, { spanId: event.target.value })}>
+                        <ChoiceSelect label={t('evaluation.experimentForm.outputSpan')} className="h-8 w-full text-xs" value={pick.spanId}
+                          disabled={!spans.length}
+                          onValueChange={nextValue => update(row.executionId, { spanId: nextValue })}>
                           <option value="">{t(spans.length ? 'evaluation.experimentForm.selectAnOutput' : 'evaluation.experimentForm.thisTraceHasNoOutputSpans')}</option>
                           {spans.map(span => <option value={span.spanId} key={span.spanId}>{span.name} · {span.spanId}</option>)}
-                        </select>
+                        </ChoiceSelect>
                       </label>
                       {expanded === row.executionId ? <div>
                         <label className="block font-semibold">{t(copy + 'referenceAnswer')}

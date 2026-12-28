@@ -198,6 +198,12 @@
             }
           },
           {
+            "name": "traceHost",
+            "in": "query",
+            "description": "按轨迹上报的主机名称、地址或设备标识精确筛选。",
+            "schema": { "type": "string", "minLength": 1 }
+          },
+          {
             "name": "traceUser",
             "in": "query",
             "description": "Trace 记录中的上报用户，用于过滤调用者本就有权看到的数据。",
@@ -686,6 +692,7 @@
               "frameworks": { "type": "array", "maxItems": 200, "items": { "type": "string" } },
               "sources": { "type": "array", "maxItems": 200, "items": { "type": "string" } },
               "agents": { "type": "array", "maxItems": 200, "items": { "type": "string" } },
+              "hosts": { "type": "array", "maxItems": 200, "items": { "type": "string" } },
               "users": { "type": "array", "maxItems": 200, "items": { "type": "string" } }
             }
           }
@@ -717,6 +724,7 @@
           "status"
         ],
         "properties": {
+          "traceHost": {"type": "string", "description": "从轨迹中提取的主机标识。无主机信息时省略。"},
           "executionId": {
             "type": "string",
             "minLength": 1

@@ -203,13 +203,15 @@ test('the default SQLite plan preserves existing information and separates child
   }
 });
 
-test('SQLite upgrades the released session schema and both pre-release Harbor histories without replaying DDL', async t => {
+test('SQLite upgrades the released session schema, Skill reviews and both pre-release Harbor histories without replaying DDL', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'sqlite-harbor-upgrade-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const plan = readSchemaPlan(resolve('packages/core/foundation/storage/schema/transactional/sqlite/upgrades'));
   const index = plan.findIndex(step => step.version === '073-account-session-deadlines.sql');
   assert.ok(index > 0);
   const prefix = plan.slice(0, index);
+  const review = plan.find(step => step.version === '076-trace-skill-reviews.sql');
+  assert.ok(review);
   const legacy = [
     { ...plan[index + 1], version: '073-device-result-saved.sql' },
     { ...plan[index + 2], version: '074-experiment-trace-links.sql' },
@@ -217,6 +219,7 @@ test('SQLite upgrades the released session schema and both pre-release Harbor hi
   const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite');
   for (const [name, initial] of [
     ['fresh', []], ['master', [...prefix, plan[index]]],
+    ['reviews', [...prefix, { ...review, version: '073-trace-skill-reviews.sql' }]],
     ['device', [...prefix, legacy[0]]], ['both', [...prefix, ...legacy]],
   ] as const) {
     const file = join(directory, name);
@@ -239,6 +242,8 @@ test('SQLite upgrades the released session schema and both pre-release Harbor hi
       db.prepare('SELECT absolute_expires_at FROM platform_local_sessions LIMIT 0').all();
       db.prepare('SELECT absolute_expires_at FROM platform_external_identity_tokens LIMIT 0').all();
       db.prepare('SELECT trace_links_json,trace_link_due_ms FROM evaluation_experiments LIMIT 0').all();
+      db.prepare('SELECT skill_digest FROM evaluation_trace_skill_reviews LIMIT 0').all();
+      db.prepare('SELECT optimization_verification FROM optimization_skill_versions LIMIT 0').all();
       if (name === 'device' || name === 'both') {
         assert.equal(db.prepare('SELECT result_saved FROM device_command_deliveries').get()?.result_saved, 1);
       }
@@ -251,6 +256,67 @@ test('SQLite upgrades the released session schema and both pre-release Harbor hi
   try {
     assert.equal(db.prepare(`SELECT version FROM ${migrationTable} ORDER BY version DESC LIMIT 1`).get()?.version, legacy[0].version);
     assert.throws(() => db.prepare('SELECT absolute_expires_at FROM platform_local_sessions'), /no such column/);
+  } finally { db.close(); }
+});
+
+test('SQLite retires only unfinished workbench repairs and preserves their evidence on upgrade', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'sqlite-workbench-upgrade-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, 'platform.sqlite3');
+  const plan = readSchemaPlan(resolve('packages/core/foundation/storage/schema/transactional/sqlite/upgrades'));
+  const index = plan.findIndex(step => step.version === '077-retire-workbench-repairs.sql');
+  assert.ok(index > 0);
+  await migrateSqlite(file, plan.slice(0, index));
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite');
+  const before = new DatabaseSync(file);
+  const records = [
+    ['queued', 'repair', 'queued', null],
+    ['claimed', 'repair', 'running', '2099-01-01T00:00:00.000Z'],
+    ['expired', 'repair', 'running', '2000-01-01T00:00:00.000Z'],
+    ['done', 'repair', 'published', null],
+    ['cancelled', 'repair', 'optimization_cancelled', null],
+    ['static', 'static', 'running', null],
+  ] as const;
+  const snapshot = (db: InstanceType<typeof DatabaseSync>) =>
+    db.prepare('SELECT * FROM workbench_quality_records ORDER BY record_id').all();
+  const previous = (() => {
+    try {
+      const insert = before.prepare(`INSERT INTO workbench_quality_records
+        (project_id,workspace_id,owner_id,record_id,record_kind,asset_name,asset_version,session_id,content_digest,
+         status,state_json,updated_at,lease_token,lease_until)
+        VALUES ('p','w','u',?,?,'orders',1,'s','digest',?,?,'2025-01-01T00:00:00.000Z',?,?)`);
+      for (const [id, kind, status, lease] of records) {
+        // Claim updated the SQL status alone until the first worker checkpoint.
+        const state = { id, kind, status: id === 'claimed' ? 'queued' : status,
+          baselineFiles: { 'SKILL.md': '订单' }, ...(id === 'expired' && { progress: { attempt: 1 } }) };
+        insert.run(id, kind, status, JSON.stringify(state), lease && 'worker', lease);
+      }
+      before.exec("INSERT INTO workbench_quality_operations VALUES ('p','w','u','repair','key','digest','claimed')");
+      return snapshot(before);
+    } finally { before.close(); }
+  })();
+  await migrateSqlite(file, plan);
+  await migrateSqlite(file, plan);
+  const db = new DatabaseSync(file);
+  try {
+    const rows = snapshot(db);
+    assert.equal(rows.length, records.length);
+    rows.forEach((row, i) => {
+      const prior = previous[i];
+      if (!['queued', 'claimed', 'expired'].includes(String(row.record_id))) return assert.deepEqual(row, prior);
+      assert.equal(row.status, 'optimization_cancelled');
+      assert.equal(row.lease_token, null);
+      assert.equal(row.lease_until, null);
+      assert.notEqual(row.updated_at, prior.updated_at);
+      assert.deepEqual(JSON.parse(String(row.state_json)), {
+        ...JSON.parse(String(prior.state_json)), status: row.status, updatedAt: row.updated_at,
+        cancellationReason: 'WORKBENCH_REPAIR_RETIRED',
+      });
+    });
+    assert.equal(db.prepare('SELECT response_id FROM workbench_quality_operations').get()?.response_id, 'claimed');
+    db.exec(plan[index].sql);
+    assert.equal(db.prepare('SELECT changes() AS writes').get()?.writes, 0);
+    assert.deepEqual(snapshot(db), rows);
   } finally { db.close(); }
 });
 

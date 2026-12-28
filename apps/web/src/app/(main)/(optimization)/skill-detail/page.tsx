@@ -24,7 +24,7 @@ export default async function SkillDetailPage({ searchParams }: {
         <>
           <PageHeader title={t('web.pages.skillDetail')} />
           <p role="alert" className="mb-3 text-sm text-error">{t('web.pages.invalidSkill')}</p>
-          <Link href="/skills" className="text-sm text-primary hover:underline">{t('web.pages.backToSkills')}</Link>
+          <Link href="/config/skills" className="text-sm text-primary hover:underline">{t('skills.skillLibrary.backToSkillManagement')}</Link>
         </>}
     </SkillLibraryShell>
   );

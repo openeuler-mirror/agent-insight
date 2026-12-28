@@ -12,14 +12,14 @@ Choose the responsibility first, then the domain. Paths are relative to `apps/we
 | --- | --- | --- |
 | Routes and page composition | `app/(main)/(<domain>)/` and `app/(main)/layout.tsx` | Compose search and detail views without changing public URLs |
 | Shared components | `components/shared/{layout,ui,feedback}/` | Navigation, controls, empty states and error displays |
-| Domain components | `components/modules/<domain>/` | Trace timeline, experiment reports, diagnosis runs, Skill workbench and usage |
+| Domain components | `components/modules/<domain>/` | Trace timeline, experiment reports, diagnosis runs, Skill management and optimization, usage |
 | Shared utilities | `lib/shared/` | General utilities at the root, browser code in `client/`, Web server code in `server/` and request errors in `errors/` |
 | Domain helpers | `lib/modules/<domain>/` | Trace trees, evaluation forms, diagnosis links, Skill file diffs and the model provider catalog |
 | Shared HTTP handling | `lib/api/shared/` | JSON requests, response errors and server-sent event (SSE) parsing |
 | REST clients | `lib/api/modules/<owner>/` | Build requests, validate responses and convert protocol data for a Server contract |
 | Localization | `i18n/` | Dictionaries, translations and language selection |
 
-Use the route group names `observation`, `evaluation`, `diagnosis`, `optimization` and `platform`. Keep the Skill library and workbench in `components/modules/optimization/library/` and `workbench/`. Experiment report progress belongs to evaluation. Usage belongs to platform.
+Use the route group names `observation`, `evaluation`, `diagnosis`, `optimization` and `platform`. Keep Skill library components in `components/modules/optimization/library/`. Place Skill optimization components in `components/modules/optimization/` and their state and data transformations in `lib/modules/optimization/`. Experiment report progress belongs to evaluation. Usage belongs to platform.
 
 - Keep components with domain-specific meaning in that domain even when several pages use them. For example, the paginator that uses the diagnosis dictionary belongs to diagnosis.
 - Components may use `lib/` and keep private styles, state and interactions nearby. Keep pages and components out of `lib/` imports. Keep `components/shared/` and `lib/shared/` independent of pages, `components/modules/` and `lib/modules/`. The shared layout may call the login, session, device installation and usage API clients. Compose features in pages or the workbench.

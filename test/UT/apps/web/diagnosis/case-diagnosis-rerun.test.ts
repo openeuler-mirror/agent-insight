@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createCaseDiagnosisApi } from '../../../../../apps/web/src/lib/api/modules/diagnosis/case-diagnosis';
+import { createCaseDiagnosisApi, resolveCaseDiagnosisScores } from '../../../../../apps/web/src/lib/api/modules/diagnosis/case-diagnosis';
 
 const target = { experimentId: 'exp / case', caseId: 'case&2', inputHash: 'frozen-hash', results: [{ id: 'score-a' }, { id: 'score-b' }] };
 
@@ -27,4 +27,18 @@ test('checks for changed case evidence before the rerun can write', async () => 
   });
   await assert.rejects(() => api.rerun('project', target, 'rerun'), /WEB_CASE_DIAGNOSIS_INPUT_CHANGED/);
   assert.equal(calls, 1);
+});
+
+test('a benchmark without an official score can diagnose additional scores for that case only', () => {
+  const scores = [
+    { id: 'no-score', evaluator: 'official', score: null },
+    { id: 'extra', evaluator: 'quality', score: 80, humanScore: 0 },
+  ];
+  assert.deepEqual(resolveCaseDiagnosisScores('scored', scores), [
+    { id: 'extra', evaluator: { key: 'quality' }, displayScore: 0 },
+  ]);
+  assert.deepEqual(resolveCaseDiagnosisScores([], scores), []);
+  assert.deepEqual(resolveCaseDiagnosisScores('scored', undefined), []);
+  const selected = [{ id: 'official', evaluator: { key: 'official' }, displayScore: 100 }];
+  assert.deepEqual(resolveCaseDiagnosisScores(selected, scores), selected);
 });

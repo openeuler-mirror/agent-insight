@@ -18,6 +18,7 @@ import { experimentError, experimentName, invalidExperimentPlan, isOrdinaryExper
 import { isEvaluatorExecutionFailure, sameExperimentEvaluator, trackOrdinaryCase, runCasePool } from './experiment-case-progress';
 import { readExperimentCaseContext, readExperimentCaseInputs } from './experiment-case-context';
 import { findModelComparison } from './experiment-model-comparison';
+import { validateAgentVersion } from './agent-evaluation-versions';
 import { validateExperimentWatchEvaluators } from './experiment-watch';
 import type { CaseProgressUpdate, ExperimentTrajectoryReader, ExperimentServiceDependencies } from '../interfaces/internal/experiments';
 import type { CustomExperimentEvaluators } from '../interfaces/internal/trajectory-custom-evaluators';
@@ -234,11 +235,7 @@ export function createExperimentService({
           agentLabel = candidate?.label;
         }
         if (plan.agentVersion) {
-          const { id, revision, digest } = plan.agentVersion;
-          const history = await agentVersions?.listVersions(context, { platform, agentName: agent });
-          if (!history?.versions.some(item => item.id === id && item.revision === revision && item.digest === digest)) {
-            throw experimentError('EXPERIMENT_AGENT_VERSION_UNAVAILABLE', 'invalid-input', 'The selected evaluation version is unavailable for this Agent.');
-          }
+          await validateAgentVersion(context, { platform, agentName: agent }, plan.agentVersion, agentVersions);
         }
       } else if (provider.requiresDeviceSelection) {
         throw invalidExperimentPlan();
@@ -301,7 +298,8 @@ export function createExperimentService({
         }
         const datasetInput = inputSource ? (await sourceCaseFor(inputSource)).input : item?.input;
         const recordedInput = (snapshot.inputForSpan ? snapshot.inputForSpan(spanId) : snapshot.input) ?? '';
-        const pinned = { id: caseId, input: item?.input ?? recordedInput,
+        // A copied watch keeps its historical dataset inputs per case, without binding incoming traces to that dataset.
+        const pinned = { id: caseId, input: (plan.watch ? datasetInput : item?.input) ?? recordedInput,
           ...(customEvaluatorSnapshots.length && { recordedInput }), datasetInput, reference: referenceOutput ?? item?.expectedOutput ?? '', output: output ?? null,
           artifact: snapshot.artifact, traceId, ...caseInputs, ...(pairing && { allowMissingReference: true }), ...(caseContext && { caseContext }) };
         storedBytes += Buffer.byteLength(JSON.stringify(pinned));

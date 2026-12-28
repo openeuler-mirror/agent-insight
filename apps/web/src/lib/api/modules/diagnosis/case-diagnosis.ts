@@ -12,6 +12,7 @@ export interface CaseDiagnosisRun {
   id: string;
   state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
   createdAt: string;
+  inputHash?: string;
 }
 
 export interface CaseDiagnosisResult {
@@ -25,11 +26,23 @@ export interface CaseDiagnosisResult {
   humanReason?: string | null;
 }
 
+// A benchmark without its official score can still have other completed evaluations.
+// An explicit empty selection means the user deselected every score.
+export function resolveCaseDiagnosisScores(selection: readonly CaseDiagnosisSelection[] | 'scored',
+  candidates?: readonly CaseDiagnosisResult[]): readonly CaseDiagnosisSelection[] {
+  if (selection !== 'scored') return selection;
+  return (candidates ?? []).flatMap(result => result.score === null ? [] : [{
+    id: result.id, evaluator: { key: result.evaluator }, displayScore: result.humanScore ?? result.score,
+  }]).slice(0, 30);
+}
+
 export interface CaseDiagnosisPreview {
   capability: { available: boolean; missingEvidence: readonly string[]; code?: string };
   inputHash: string;
   snapshot: {
     experimentName?: string;
+    trigger?: { description: string };
+    skill?: { name: string; version: number; digest: string };
     input: string;
     actualOutput: string;
     referenceOutput: string | null;

@@ -10,8 +10,8 @@
       "get": {
         "operationId": "listWorkbenchOptimizationRecords",
         "x-implementation-status": "implemented",
-        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；仅限 Mock 样例 Skill 的静态质量修复候选。 OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
-        "summary": "按 Skill 基线版本读取候选记录",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1 仅限当前项目调用者的模拟候选。",
+        "summary": "按 Skill 基线版本读取候选记录或诊断优化点",
         "x-legacy-operation": "GET /api/skill-workbench/skills/[name]/optimizations",
         "parameters": [
           {
@@ -24,45 +24,63 @@
             "$ref": "#/components/parameters/BaseVersion"
           },
           {
-            "$ref": "#/components/parameters/SessionId"
-          },
-          {
             "$ref": "#/components/parameters/DiagnosisId"
           },
           {
-            "name": "downloadDraft",
+            "name": "diagnosisPoints",
             "in": "query",
-            "description": "与 sessionId 一起指定普通优化会话的草稿编号时返回完整 ZIP。不能同时指定 downloadCandidate 或 diagnosisId。",
-            "schema": { "type": "integer", "minimum": 1 }
+            "description": "仅返回当前账号可见、已完成且有证据关联到此 Skill 名称、版本和内容摘要的诊断优化点。不能同时指定 diagnosisId 或 downloadCandidate。",
+            "schema": { "type": "boolean", "enum": [true] }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "仅在 diagnosisPoints=true 时使用，传入上一页的 nextCursor。每页按诊断记录筛选，points 为空时仍可能有下一页。",
+            "schema": { "type": "string", "minLength": 1, "maxLength": 2048 }
           },
           {
             "name": "downloadCandidate",
             "in": "query",
-            "description": "指定当前账号、Skill 和基线版本下的未关闭候选 ID 时返回完整 ZIP。不能同时指定 sessionId 或 diagnosisId。下载不发布、不激活、不更改复测结果。",
+            "description": "指定当前账号、Skill 和基线版本下的未关闭候选 ID 时返回完整 ZIP。不能同时指定 diagnosisId。下载不发布、不激活、不更改复测结果。",
             "schema": { "type": "string", "minLength": 1, "maxLength": 256 }
           }
         ],
         "responses": {
           "200": {
-            "description": "候选记录或指定候选的完整压缩包",
+            "description": "候选记录、诊断优化点或指定候选的完整压缩包",
             "content": {
               "application/zip": {
                 "schema": { "type": "string", "format": "binary" }
               },
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "records"
-                  ],
-                  "properties": {
-                    "records": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/Candidate"
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": ["records"],
+                      "properties": {
+                        "records": { "type": "array", "items": { "$ref": "#/components/schemas/Candidate" } }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": ["points"],
+                      "properties": {
+                        "points": {
+                          "type": "array",
+                          "items": {
+                            "allOf": [
+                              { "$ref": "#/components/schemas/SourceFinding" },
+                              { "type": "object", "required": ["diagnosisId", "findingIndex"], "properties": {
+                                "category": { "type": "string", "enum": ["diagnosis"] }
+                              } }
+                            ]
+                          }
+                        },
+                        "nextCursor": { "type": "string", "minLength": 1, "maxLength": 2048 }
                       }
                     }
-                  }
+                  ]
                 }
               }
             }
@@ -72,82 +90,35 @@
           }
         },
         "x-native-scope": "按调用者保存候选及差异，支持读取真实静态复测或原实验用例比对、放弃和发布待外部验证版本。"
-      },
+      }
+    },
+    "/v1/projects/{projectId}/optimization/skill-workbench/skills/{name}/optimizations/{recordId}/confirm-manual": {
       "post": {
-        "operationId": "createWorkbenchOptimizationCandidate",
+        "operationId": "confirmManualSkillVerification",
         "x-implementation-status": "implemented",
-        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
-        "summary": "为当前工作版本保存优化候选",
-        "description": "保存候选文件、变更和来源，产生待后续复测及发布的候选。若会话工作版本发生变化，返回 409。",
-        "x-legacy-operation": "POST /api/skill-workbench/skills/[name]/optimizations",
+        "summary": "用户确认已自行验证当前候选，保留历史复测信息",
         "parameters": [
-          {
-            "name": "projectId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          {
-            "name": "name",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          }
+          {"$ref": "#/components/parameters/ProjectId"},
+          {"$ref": "#/components/parameters/SkillName"},
+          {"$ref": "#/components/parameters/CandidateId"}
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WorkbenchCandidateDraft"
-              }
-            }
-          }
-        },
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {
+          "type": "object", "additionalProperties": false, "required": ["confirmed"],
+          "properties": {"confirmed": {"type": "boolean", "enum": [true]}}
+        }}}},
         "responses": {
-          "201": {
-            "description": "优化候选已保存",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "record": {
-                      "$ref": "#/components/schemas/Candidate"
-                    }
-                  },
-                  "required": [
-                    "record"
-                  ]
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "标准错误及日志定位编号",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "./optimization.openapi.json#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        },
-        "x-native-scope": "按调用者保存候选及差异，支持读取真实静态复测或原实验用例比对、放弃和发布待外部验证版本。"
+          "200": {"description": "确认后的候选", "content": {"application/json": {"schema": {
+            "type": "object", "required": ["record"], "properties": {"record": {"$ref": "#/components/schemas/Candidate"}}
+          }}}},
+          "default": {"$ref": "#/components/responses/Problem"}
+        }
       }
     },
     "/v1/projects/{projectId}/optimization/skill-workbench/skills/{name}/optimizations/{recordId}/retest": {
       "post": {
         "operationId": "retestWorkbenchCandidate",
         "x-implementation-status": "implemented",
-        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；仅限静态质量修复生成的 Mock 候选。返回模拟前后分数。 OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1 仅限当前项目调用者的模拟候选。",
         "summary": "使用来源实验复测候选",
         "x-legacy-operation": "POST /api/skill-workbench/skills/[name]/optimizations/[recordId]/retest",
         "parameters": [
@@ -194,7 +165,7 @@
       "post": {
         "operationId": "publishWorkbenchCandidate",
         "x-implementation-status": "implemented",
-        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。静态质量修复候选还需 EVALUATION_WORKBENCH_MOCK=1。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1 仅限当前项目调用者的模拟候选。",
         "summary": "以待外部验证状态发布候选",
         "x-legacy-operation": "POST /api/skill-workbench/skills/[name]/optimizations/[recordId]/publish",
         "parameters": [
@@ -240,7 +211,7 @@
       "post": {
         "operationId": "abandonWorkbenchCandidate",
         "x-implementation-status": "implemented",
-        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；仅限静态质量修复生成的 Mock 候选。 OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1 仅限当前项目调用者的模拟候选。",
         "summary": "放弃候选并保留历史快照",
         "x-legacy-operation": "POST /api/skill-workbench/skills/[name]/optimizations/[recordId]/abandon",
         "parameters": [
@@ -340,15 +311,6 @@
           "minimum": 0
         }
       },
-      "SessionId": {
-        "in": "query",
-        "name": "sessionId",
-        "schema": {
-          "type": "string",
-          "minLength": 1
-        },
-        "description": "查询工作台草稿时按所选会话限定候选；正式版本省略。"
-      },
       "DiagnosisId": {
         "in": "query",
         "name": "diagnosisId",
@@ -375,6 +337,115 @@
       }
     },
     "schemas": {
+      "SourceFinding": {
+        "type": "object",
+        "required": ["id", "digest", "title", "change", "category", "caseIds"],
+        "oneOf": [
+          {
+            "description": "仅在历史候选记录中保留实验建议，供查看原任务和复测时使用。",
+            "required": ["experimentId", "experimentName"],
+            "properties": {
+              "category": {"type": "string", "enum": ["business", "process", "exception", "trigger"]},
+              "caseIds": {"type": "array", "items": {"type": "string"}, "minItems": 1}
+            }
+          },
+          {
+            "required": ["diagnosisId", "findingIndex"],
+            "properties": {"category": {"type": "string", "enum": ["diagnosis"]}}
+          }
+        ],
+        "properties": {
+          "experimentId": {"type": "string", "minLength": 1},
+          "experimentName": {"type": "string"},
+          "diagnosisId": {"type": "string", "minLength": 1},
+          "findingIndex": {"type": "integer", "minimum": 0},
+          "traceIds": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+          "basis": {"type": "string", "minLength": 1, "maxLength": 1200},
+          "reviewedAt": {"type": "string", "format": "date-time"},
+          "traceSource": {"type": "string", "enum": ["existing", "generate"], "description": "故障诊断建议仅在已核实来源实验可复测时返回此字段。"},
+          "id": {"type": "string", "minLength": 1},
+          "digest": {"type": "string", "minLength": 1},
+          "title": {"type": "string", "minLength": 1, "maxLength": 180},
+          "change": {"type": "string", "minLength": 1, "maxLength": 1200},
+          "category": {"type": "string", "enum": ["business", "process", "exception", "trigger", "diagnosis"]},
+          "caseIds": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true}
+        }
+      },
+      "VerificationExperiment": {
+        "type": "object",
+        "required": ["total", "initial", "passed", "regressed", "improved", "sourceExperimentId", "experimentId"],
+        "properties": {
+          "total": {"type": "integer", "minimum": 0},
+          "initial": {"type": "integer", "minimum": 0},
+          "passed": {"type": "integer", "minimum": 0},
+          "regressed": {"type": "integer", "minimum": 0},
+          "protectedDrops": {"type": "integer", "minimum": 0, "description": "原来通过的评估器变为未通过，或原本达到阈值的分数下降的用例数。每个用例只计一次，可能与退化用例重叠。"},
+          "protectedCaseIds": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true, "description": "本实验中触发保护规则的用例编号。"},
+          "improved": {"type": "integer", "minimum": 0},
+          "failedCaseIds": {"type": "array", "items": {"type": "string", "minLength": 1}},
+          "sourceExperimentId": {"type": "string", "minLength": 1},
+          "experimentId": {"type": "string", "minLength": 1}
+        }
+      },
+      "VerificationRound": {
+        "type": "object",
+        "required": ["total", "initial", "passed", "regressed", "improved", "summary", "round", "experiments"],
+        "properties": {
+          "total": {"type": "integer", "minimum": 0},
+          "initial": {"type": "integer", "minimum": 0},
+          "passed": {"type": "integer", "minimum": 0},
+          "regressed": {"type": "integer", "minimum": 0},
+          "protectedDrops": {"type": "integer", "minimum": 0, "description": "本轮各来源实验触发保护规则的用例数之和。"},
+          "improved": {"type": "integer", "minimum": 0},
+          "failedCaseIds": {"type": "array", "items": {"type": "string", "minLength": 1}},
+          "summary": {"type": "string"},
+          "round": {"type": "integer", "minimum": 1, "maximum": 10},
+          "experiments": {"type": "array", "items": {"$ref": "#/components/schemas/VerificationExperiment"}}
+        }
+      },
+      "ExperimentOptimization": {
+        "type": "object",
+        "required": ["points", "rounds"],
+        "properties": {
+          "points": {"type": "array", "items": {"$ref": "#/components/schemas/SourceFinding"}},
+          "settings": {
+            "type": "object",
+            "required": ["sources", "maxRounds", "goal", "patience", "protect", "early"],
+            "properties": {
+              "sources": {
+                "type": "array",
+                "items": {"type": "string", "minLength": 1},
+                "minItems": 1,
+                "maxItems": 30,
+                "uniqueItems": true
+              },
+              "traceTargets": {
+                "type": "array",
+                "items": {"$ref": "./optimization.openapi.json#/components/schemas/TraceVerificationTarget"},
+                "maxItems": 30,
+                "uniqueItems": true
+              },
+              "maxRounds": {"type": "integer", "minimum": 1, "maximum": 10},
+              "goal": {"type": "integer", "minimum": 1, "maximum": 100},
+              "scoreThreshold": {"type": "integer", "minimum": 0, "maximum": 100, "description": "原实验与每轮复测使用的百分制评估器最低分。新复测受理时保存实际阈值，默认 80。仅未记录此字段的历史任务沿用满分规则。"},
+              "patience": {"type": "integer", "minimum": 0, "maximum": 10},
+              "protect": {"type": "boolean"},
+              "early": {"type": "boolean"}
+            }
+          },
+          "rounds": {"type": "array", "items": {"$ref": "#/components/schemas/VerificationRound"}},
+          "bestRound": {"type": "integer", "minimum": 1, "maximum": 10},
+          "current": {
+            "type": "object",
+            "required": ["round", "ids"],
+            "properties": {
+              "round": {"type": "integer", "minimum": 1, "maximum": 10},
+              "ids": {"type": "array", "items": {"type": "string", "minLength": 1}}
+            }
+          },
+          "stop": {"type": "string", "enum": ["limit", "goal", "stalled"]}
+        }
+      },
       "Candidate": {
         "type": "object",
         "required": [
@@ -386,6 +457,7 @@
           "hasRetestableSource"
         ],
         "properties": {
+          "workflow": {"$ref": "#/components/schemas/ExperimentOptimization"},
           "id": {
             "type": "string",
             "minLength": 1
@@ -410,6 +482,7 @@
               "retesting",
               "retest_passed",
               "retest_failed",
+              "manual_verified",
               "retest_cancelled",
               "published",
               "abandoned",
@@ -421,7 +494,7 @@
             "type": "string"
           },
           "verification": {
-            "$ref": "./skill-optimization-session.openapi.json#/components/schemas/DraftVerification"
+            "$ref": "#/components/schemas/DraftVerification"
           },
           "sourceDiagnosisId": {
             "type": "string",
@@ -448,6 +521,10 @@
           "requiresTeamRetest": {
             "type": "boolean"
           },
+          "verificationMode": {"type": "string", "enum": ["manual", "platform"]},
+          "manuallyVerifiedAt": {"type": "string", "format": "date-time"},
+          "canConfirmManually": {"type": "boolean"},
+          "canRetryVerification": {"type": "boolean"},
           "hasRetestableSource": {
             "type": "boolean"
           },
@@ -569,65 +646,33 @@
           }
         }
       },
-      "WorkbenchCandidateDraft": {
+      "DraftVerification": {
         "type": "object",
+        "description": "生成时保留的原文件及结构检查结果。行为复测另行记录。",
+        "required": [
+          "restoredPaths",
+          "missingReferences",
+          "blockingFindings"
+        ],
         "properties": {
-          "sessionId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "summary": {
-            "type": "string",
-            "minLength": 1
-          },
-          "baseVersion": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "Skill 版本号，允许初始版本 0。"
-          },
-          "candidateFiles": {
-            "type": "object",
-            "additionalProperties": {
+          "restoredPaths": {
+            "type": "array",
+            "items": {
               "type": "string"
-            },
-            "minProperties": 1
-          },
-          "sourceKind": {
-            "type": "string",
-            "enum": [
-              "evaluation",
-              "experiment",
-              "user"
-            ]
-          },
-          "diff": {
-            "type": "array",
-            "items": {
-              "type": "object"
             }
           },
-          "sourceRefs": {
+          "missingReferences": {
             "type": "array",
             "items": {
-              "type": "object"
+              "type": "string"
             }
           },
-          "staticEvaluationId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "sourceExperimentId": {
-            "type": "string",
-            "minLength": 1
+          "blockingFindings": {
+            "type": "integer",
+            "minimum": 0
           }
         },
-        "required": [
-          "sessionId",
-          "summary",
-          "baseVersion",
-          "candidateFiles",
-          "sourceKind"
-        ]
+        "additionalProperties": false
       }
     }
   }

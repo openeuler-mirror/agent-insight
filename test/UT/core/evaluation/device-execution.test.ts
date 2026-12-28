@@ -42,7 +42,7 @@ const source: DeviceSourceTrial = {
   } },
 };
 
-function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillExecution?: DeviceSkillExecution, storedVersion = '5', onAnswered?: () => void, collaboration?: TeamExecution) {
+function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillExecution?: DeviceSkillExecution, storedVersion = '5', onAnswered?: () => void, collaboration?: TeamExecution, dispatchFailed = false) {
   const harbor = storedVersion === '5';
   const stored = new Map<string, Buffer>();
   const archived: unknown[] = [];
@@ -80,6 +80,7 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
     },
     commands: {
       async enqueue(_, target, command) {
+        if (dispatchFailed) throw new Error('delivery');
         assert.equal(target, deviceId);
         assert.equal(command.messageId, messageId);
         assert.equal(command.version, storedVersion);
@@ -307,6 +308,13 @@ test('dispatches the chosen OpenCode Agent and rejects replay when the pinned ta
   assert.equal((await ready.execute()).traceId, traceId);
   await assert.rejects(fixture(selected, false).execute(), /所选设备或 Agent 当前不可用于实验执行/);
   const skill = { name: 'order-status', version: 2, files: { 'SKILL.md': 'Skill content', 'scripts/status.sh': 'echo Shipped' } };
+  await assert.rejects(fixture(selected, true, { skill }, '5', undefined, undefined, true).execute(),
+    (error: ApplicationError) => error.definition.code === 'EXPERIMENT_SKILL_DISPATCH_FAILED');
+  for (const code of ['DEVICE_SKILL_ISOLATION_UNAVAILABLE', 'DEVICE_SKILL_NOT_VERIFIED']) {
+    const failed = fixture(selected, true, { skill });
+    failed.fail(code);
+    await assert.rejects(failed.execute(), (error: ApplicationError) => error.definition.code === code);
+  }
   const comparison = fixture(selected, true, { skill });
   const loaded = { ...tool, name: 'skill', parentSpanId: rootId, attributes: [
     ...attributes({ 'tool.status': 'completed', 'skill.name': skill.name,

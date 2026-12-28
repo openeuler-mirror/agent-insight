@@ -32,6 +32,7 @@ import { effectiveExperimentScore, experimentScoreValues, isTrajectoryEvaluator,
 import { evaluatorLabels } from './EvaluatorCatalog';
 import { ExperimentComments } from './ExperimentManagement';
 import { ExperimentCaseDiagnosis } from './ExperimentCaseDiagnosis';
+import { ExperimentBackButton } from './ExperimentReportPresentation';
 import { ExperimentCaseScoreCard, isDiagnosableCaseScore, type CaseScore } from './ExperimentCaseScoreCard';
 import { useEvaluationMutation } from './useEvaluationMutation';
 import { useInsightRead } from '../../shared/feedback/InsightReadState';
@@ -261,7 +262,6 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embedd
   }, [projectId, id, caseId, refresh, frozenExperiment, nativeWorkbench]);
 
   const reportPath = '/experiments/' + encodeURIComponent(id);
-  const experimentPath = reportPath + '?' + casePageParams({ cursors: [], ...returnPage, focus: caseId });
   const returnQuery = casePageParams(returnPage ?? { cursors: [] });
   const casePath = reportPath + '/cases/' + encodeURIComponent(caseId) + (returnQuery.size ? '?' + returnQuery : '');
   const plan = detail?.experiment.plan;
@@ -307,9 +307,8 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embedd
 
   return (
     <>
-      <div className="mb-3.5 flex flex-wrap items-center gap-3">
-        {onBack ? <button type="button" style={action} onClick={onBack}>‹ {t('evaluation.experimentCaseDetail.backToSkillExperiment')}</button>
-          : <Link href={experimentPath} style={action}>‹ {t('evaluation.experimentCaseDetail.backToExperiment')}</Link>}
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <ExperimentBackButton fromCase={{ id, caseId, returnPage }} onBack={onBack} />
         {title && <span className="max-w-[520px] truncate text-[13px] font-semibold" title={title}>
           {title.length > 60 ? title.slice(0, 60) + '…' : title}
         </span>}
@@ -414,23 +413,22 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embedd
         <ScoreGroup projectId={projectId} id={id} title={t('evaluation.customEvaluatorWorkspace.resultEvaluation')}
           rows={detail.results.filter(result => !isTrajectory(result))} descriptors={detail.descriptors}
           pending={pendingEvaluators.filter(ref => !isPendingTrajectory(ref))}
-          trajectory={false} traceId={traceIds[0]} onChanged={refreshCase} diagnosis={nativeWorkbench ? undefined : diagnosis} />
+          trajectory={false} traceId={traceIds[0]} onChanged={refreshCase} diagnosis={diagnosis} />
         <ScoreGroup projectId={projectId} id={id} title={t('evaluation.customEvaluatorWorkspace.trajectoryEvaluation')}
           rows={detail.results.filter(isTrajectory)} descriptors={detail.descriptors}
           pending={pendingEvaluators.filter(isPendingTrajectory)}
-          trajectory traceId={traceIds[0]} onChanged={refreshCase} diagnosis={nativeWorkbench ? undefined : diagnosis} />
+          trajectory traceId={traceIds[0]} onChanged={refreshCase} diagnosis={diagnosis} />
         {!detail.results.length && !pendingEvaluators.length && <p className="mb-3.5 p-6 text-center text-xs text-foreground-muted" style={card}>
           {t('evaluation.experimentCaseDetail.thisCaseHasNoScoresYet')}</p>}
-        {!nativeWorkbench && <>
-          <ExperimentCaseDiagnosis projectId={projectId} id={id} caseId={caseId}
-            selected={selectedScores.map(result => ({ id: result.id, evaluator: result.evaluator, displayScore: effectiveExperimentScore(result) }))} completedCount={diagnosisScores.length}
-            evidenceAvailable={traceIds.length > 0 || detail.experiment.plan.mode === 'benchmark'}
-            evidenceKey={JSON.stringify([input, expected, output, traceIds, selectedScores])} onBusyChange={setDiagnosisBusy} />
-          <div className="mt-3.5 px-4 py-3.5" style={card}>
-            <ExperimentComments projectId={projectId} id={id} scope={{ caseId }}
-              title={t('evaluation.experimentManagement.caseComments')} inline />
-          </div>
-        </>}
+        <ExperimentCaseDiagnosis projectId={projectId} id={id} caseId={caseId}
+          selected={selectedScores.map(result => ({ id: result.id, evaluator: result.evaluator, displayScore: effectiveExperimentScore(result) }))} completedCount={diagnosisScores.length}
+          evidenceAvailable={traceIds.length > 0 || detail.experiment.plan.mode === 'benchmark' ||
+            (nativeWorkbench && detail.experiment.skill?.preset === 'trigger' && (output === 'trigger' || output === 'skip'))}
+          evidenceKey={JSON.stringify([input, expected, output, traceIds, selectedScores])} onBusyChange={setDiagnosisBusy} />
+        {!nativeWorkbench && <div className="mt-3.5 px-4 py-3.5" style={card}>
+          <ExperimentComments projectId={projectId} id={id} scope={{ caseId }}
+            title={t('evaluation.experimentManagement.caseComments')} inline />
+        </div>}
       </>}
     </>
   );

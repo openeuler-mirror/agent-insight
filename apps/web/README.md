@@ -38,7 +38,7 @@ Regenerate the route types after moving or removing a route. The TypeScript chec
 
 Visit `/trace`, import a supported JSON fixture, and open the returned root Trace. A malformed file or forbidden operation must show the backend error code, `error_id` and `request_id`. No sample records or successful fallback responses are generated in the frontend. Cancelling navigation aborts the associated read request. The Trace list supports an API-provided next cursor.
 
-Visit `/experiments/new` and select a dataset version and evaluator. For Trace scoring, associate at least one case with an indexed output Span. If an execution target is configured, select it to run the dataset inputs and score the resulting outputs. After saving, start the experiment from its detail page and read the status and case scores there.
+Visit `/experiments/new`. Select an agent, a dataset version and cases to run, or select recorded traces for scoring. Continuous monitoring can also start without any initial traces. Choose evaluators, review the inputs and submit. Open the report to inspect case scores and execution progress.
 
 ## Interface language
 
@@ -50,6 +50,6 @@ Edit existing UI copy in [zh.json](src/i18n/zh.json) and [en.json](src/i18n/en.j
 
 The [page and REST coverage table](../../design/platform/frontend-backend-separation/目标REST接口总表与存量行为覆盖.md#页面迁移进度) tracks migrated pages, current operations, and legacy capabilities still to migrate. Specifications marked `contract-only` under [REST interfaces](../server/rest-interfaces) describe endpoints awaiting service wiring. Pages keep the platform's error and request identifiers when those endpoints return a coded failure.
 
-Benchmark environment preparation is available from the new experiment form. The experiment detail starts the run and links to the report and downloadable artifacts. Skill evaluation links to the trajectory workspace, which supports independent batches and experiment-backed batches. The Skill workbench exposes static and experiment evaluation, and Trace evidence includes diagnosis and Skills analysis.
+The experiment form checks benchmark execution requirements. The report links to case details and downloadable artifacts. Compare compatible experiments from the list. Start diagnosis from a case or trace. Open Skill optimization from a suggestion in the root-cause report to review the selected findings, set a strategy and verify a candidate. See the [evaluation guide](../../docs/en/how-to/evaluation/experiments.md).
 
 Web unit tests live under `test/UT/apps/web/`, grouped by module. Run `npm test` from this package for the Web subset, or from the repository root for the full unit suite.

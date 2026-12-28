@@ -269,7 +269,8 @@ export const benchmarkCaseStates = [
   'submitted', 'evaluated', 'evaluation_failed', 'submission_invalid', 'execution_failed', 'dispatch_failed', 'blocked', 'cancelled',
 ] as const;
 export type BenchmarkCaseState = typeof benchmarkCaseStates[number];
-export type BenchmarkVerdict = 'pass' | 'warn' | 'fail' | 'unknown';
+export const benchmarkVerdicts = ['pass', 'warn', 'fail', 'unknown'] as const;
+export type BenchmarkVerdict = typeof benchmarkVerdicts[number];
 
 export interface BenchmarkCaseResult {
   caseId: string;

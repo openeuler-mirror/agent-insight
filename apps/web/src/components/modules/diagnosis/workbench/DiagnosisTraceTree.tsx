@@ -22,11 +22,12 @@ import { ChevronDown, ChevronRight, Loader2, X } from 'lucide-react';
 import type { TreeTraceNode } from '@/lib/modules/diagnosis/trace-tree';
 import { SPAN_KIND_CLASSES } from '@/lib/modules/diagnosis/trace-display/palette';
 import { useDiagnosisText } from '@/lib/modules/diagnosis/locale';
-export const traceKindBadge: Readonly<Record<string, { label: string; color: string; bg: string }>> = {
+type TraceBadge = { color: string; bg: string } & ({ label: string } | { labelKey: string });
+export const traceKindBadge: Readonly<Record<string, TraceBadge>> = {
   llm: { label: 'LLM', color: '#7c3aed', bg: 'rgba(124,58,237,0.10)' },
   tool: { label: 'TOOL', color: '#2563eb', bg: 'rgba(37,99,235,0.10)' },
   skill: { label: 'SKILL', color: '#15a572', bg: 'rgba(21,165,114,0.10)' },
-  agent: { label: 'AGENT', color: 'var(--primary)', bg: 'rgba(99,86,230,0.10)' },
+  agent: { labelKey: 'common.agent', color: 'var(--primary)', bg: 'rgba(99,86,230,0.10)' },
   task: { label: 'TASK', color: '#0891b2', bg: 'rgba(8,145,178,0.10)' },
   flow: { label: 'FLOW', color: '#d97706', bg: 'rgba(217,119,6,0.10)' },
   system: { label: 'SYS', color: 'var(--foreground-secondary)', bg: 'var(--background-secondary)' },
@@ -136,7 +137,7 @@ export function NodeDetailModal({ node, onClose, locale }: { node: TreeTraceNode
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
                             {badge && (
                                 <span className={badgeClass} style={{ fontFamily: 'var(--font-mono)', fontSize: 10, fontWeight: 700, padding: '2px 6px', borderRadius: 4, background: badgeClass ? undefined : badge.bg, color: badgeClass ? undefined : badge.color, letterSpacing: '0.04em' }}>
-                                    {ui.label(badge.label)}
+                                    {'labelKey' in badge ? ui(badge.labelKey) : ui.label(badge.label)}
                                 </span>
                             )}
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 600, color: statusColor, padding: '2px 7px', borderRadius: 99, background: `color-mix(in srgb, ${statusColor} 12%, transparent)` }}>
@@ -393,7 +394,7 @@ function TreeNodeRow({
                         {/* Type badge */}
                         {badge && (
                             <span className={badgeClass} style={{ fontFamily: 'var(--font-mono)', fontSize: 9, fontWeight: 700, padding: '1px 4px', borderRadius: 3, background: badgeClass ? undefined : badge.bg, color: badgeClass ? undefined : badge.color, flexShrink: 0, letterSpacing: '0.02em' }}>
-                                {ui.label(badge.label)}
+                                {'labelKey' in badge ? ui(badge.labelKey) : ui.label(badge.label)}
                             </span>
                         )}
                         {/* Label + inline meta */}

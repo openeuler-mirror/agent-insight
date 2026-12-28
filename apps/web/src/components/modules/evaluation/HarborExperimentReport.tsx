@@ -1,27 +1,37 @@
 'use client';
 
+import { ChoiceSelect } from '@/components/shared/ui/choice-select';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Check, ChevronRight, Circle, CircleAlert, LoaderCircle, Minus } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { createBenchmarkClient, type BenchmarkCaseResult, type BenchmarkReport } from '@/lib/api/modules/evaluation/benchmark';
+import { createBenchmarkClient, type BenchmarkCaseResult, type BenchmarkPlan, type BenchmarkReport } from '@/lib/api/modules/evaluation/benchmark';
 import { createEvaluationClient, type EvaluatorDescriptor, type ExperimentResult } from '@/lib/api/modules/evaluation/evaluation';
 import { createExperimentManagementApi } from '@/lib/api/modules/evaluation/experiment-management';
 import { casePageParams, type ExperimentCasePage } from '@/lib/modules/evaluation/experiment-case-page';
 import { averageExperimentScore } from '@/lib/modules/evaluation/experiment-score';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
-import { harborSkillGroup, harborCaseCanRerun, harborCaseFailed, harborCaseInProgress, harborCaseProgress, harborCaseScores, harborReportIsActive, isNativeBenchmarkExperiment } from '@/lib/modules/evaluation/harbor-report';
+import { harborSkillGroup, harborCaseCanRerun, harborCaseFailed, harborCaseInProgress, harborCaseLayout, harborCaseProgress, harborCaseScores, harborReportIsActive, isNativeBenchmarkExperiment } from '@/lib/modules/evaluation/harbor-report';
 import { reliabilityClassLabel, reliabilityConditionLabel } from '@/lib/modules/evaluation/harbor-reliability';
 import { useI18n } from '@/i18n/provider';
 import { evaluationFailureMessage, evaluationPublicText } from '@/lib/shared/evaluation-public-text';
 import { stateNames } from './BenchmarkResultView';
-import { action, box, CaseDetailsLink, cell, ExperimentOverallScore, ExperimentReportPagination, head, pinned, replaceCasePageUrl, scoreText, truncate } from './ExperimentReportPresentation';
+import { EvaluatorScoreCells, EvaluatorScoreHeaders, useEvaluatorScores } from './ExperimentEvaluatorScores';
+import { action, box, CaseDetailsLink, cell, ExperimentOverallScore, ExperimentReportPagination, head, pinned, replaceCasePageUrl, scoreText } from './ExperimentReportPresentation';
 import { ReliabilityPanel } from './ReliabilityPanel';
 import { useEvaluationMutation } from './useEvaluationMutation';
 
 const api = createBenchmarkClient();
 const evaluation = createEvaluationClient();
 const management = createExperimentManagementApi();
+
+// Pin fewer columns in a narrow panel so there is always room to read a score.
+const leadingHead = { ...head, position: undefined, zIndex: 2, whiteSpace: 'normal' } as const;
+const taskPin = '@min-[480px]:sticky left-0';
+const perturbationPin = '@min-[640px]:sticky';
+const instructionPin = '@min-[900px]:sticky';
+const progressPin = '@min-[1150px]:sticky';
+const resultPin = '@min-[1150px]:sticky @min-[1150px]:border-r border-border';
 
 export function useHarborReport(projectId: string, id: string, page: number, pageSize: number, revision: number,
   caseId?: string, condition?: string, perturbationClass?: string) {
@@ -77,7 +87,7 @@ function HarborExecutionProgress({ item }: { item: BenchmarkCaseResult }) {
   }, [open]);
   return <>
     <button type="button" aria-label={t('evaluation.harborReport.openProgress', { task })}
-      className={`min-w-40 rounded-md text-left ${failed ? 'text-error' : ''}`}
+      className={`w-full rounded-md text-left ${failed ? 'text-error' : ''}`}
       onClick={() => setOpen(true)}>
       <span className="flex items-center gap-2">
         <Icon aria-hidden="true" className={`size-4 shrink-0 ${active ? 'motion-safe:animate-spin' : ''}`} />
@@ -143,8 +153,8 @@ function ReliabilityCaseResult({ item }: { item: BenchmarkCaseResult }) {
   );
 }
 
-export function HarborExperimentReport({ projectId, id, revision, results, resultsReady, evaluatorKey, initialCasePage, summary, onChanged, onOpenCase }: {
-  projectId: string; id: string; revision: number; results: ExperimentResult[]; resultsReady: boolean; evaluatorKey: string;
+export function HarborExperimentReport({ projectId, id, revision, results, resultsReady, plan, initialCasePage, summary, onChanged, onOpenCase }: {
+  projectId: string; id: string; revision: number; results: readonly ExperimentResult[]; plan: BenchmarkPlan; resultsReady: boolean;
   initialCasePage?: ExperimentCasePage; summary: (datasetName?: string) => ReactNode; onChanged: () => void;
   onOpenCase?: (caseId: string) => void;
 }) {
@@ -157,6 +167,7 @@ export function HarborExperimentReport({ projectId, id, revision, results, resul
   const [highlighted, setHighlighted] = useState(initialCasePage?.focus);
   const [retrying, setRetrying] = useState<string>();
   const [descriptors, setDescriptors] = useState<readonly EvaluatorDescriptor[]>([]);
+  const scores = useEvaluatorScores(plan, results, descriptors);
   const focusedRow = useRef<HTMLTableRowElement>(null);
   const operation = useEvaluationMutation();
   const [perturbation, setPerturbation] = useState('');
@@ -214,16 +225,20 @@ export function HarborExperimentReport({ projectId, id, revision, results, resul
     const snapshot = harborSkillGroup(report?.agentSkill, group);
     const label = t(group === 'skill' ? 'evaluation.benchmarkSkill.skill' : 'evaluation.benchmarkSkill.control');
     return [report?.agentSkill?.groups.length === 2 ? label : '', snapshot ? 'v' + snapshot.version :
-      t('skillWorkbench.workbenchExperiments.withoutSkill')].filter(Boolean).join(' · ');
+      t('evaluation.skillExperiments.withoutSkill')].filter(Boolean).join(' · ');
   }
   const casePage = casePageParams({ page, limit, cursors: [] }).toString();
-  const isReliability = Boolean(report?.reliability);
+  const isReliability = Boolean(report?.reliability || plan.reliability);
+  const columns = isReliability ? scores.columns.filter(column => column.key !== plan.evaluatorKey) : scores.columns;
+  const showOverall = !isReliability && columns.length > 1;
+  const layout = harborCaseLayout(isReliability, columns.length, localeTag.startsWith('en'));
+  const actions = { ...pinned, width: layout.actionsWidth };
   const experimentScore = !isReliability && resultsReady && report?.status === 'completed'
     ? averageExperimentScore(results) ?? report.metrics.averageScore.value ?? undefined : undefined;
 
   return <div className="space-y-3.5">
     {summary(report?.benchmark.displayName)}
-    {report?.agentSkill && <section className={box + ' space-y-2 p-4 text-sm'}>
+    {!isReliability && report?.agentSkill && <section className={box + ' space-y-2 p-4 text-sm'}>
       <h2 className="wrap-anywhere font-semibold" title={report.agentSkill.contentSha256}>
         {t('evaluation.benchmarkSkill.label')} · {report.agentSkill.name}
       </h2>
@@ -237,16 +252,15 @@ export function HarborExperimentReport({ projectId, id, revision, results, resul
         })}</strong>}
       </div>
     </section>}
-    {report?.reliability
-      ? <ReliabilityPanel summary={report.reliability} />
-      : !report?.agentSkill && <ExperimentOverallScore total={report?.progress.total} score={experimentScore} />}
+    {report?.reliability && <ReliabilityPanel summary={report.reliability} />}
+    {!isReliability && !report?.agentSkill && <ExperimentOverallScore total={report?.progress.total} score={experimentScore} columns={columns} />}
     <section className={`${box} overflow-hidden`}>
       <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-2.5">
         <h2 className="text-sm font-semibold">{t('evaluation.experimentAnalytics.caseDetails')}</h2>
         {report?.reliability && <label className="ml-auto flex items-center gap-2 text-xs">
           {t('evaluation.reliability.filterLabel')}
-          <select className="max-w-full rounded-md border border-border bg-card px-2 py-1.5" value={perturbation}
-            onChange={event => { setPerturbation(event.target.value); show(1); }}>
+          <ChoiceSelect label={t('evaluation.reliability.filterLabel')} className="h-8 w-56 text-xs" value={perturbation}
+            onValueChange={nextValue => { setPerturbation(nextValue); show(1); }}>
             <option value="">{t('evaluation.reliability.filterAll')}</option>
             <option value="condition:normal">{reliabilityConditionLabel('normal', undefined, t)}</option>
             {report.reliability.config.classes.map(name => (
@@ -255,7 +269,7 @@ export function HarborExperimentReport({ projectId, id, revision, results, resul
             {report.reliability.conditions.map(({ name }) => (
               <option key={name} value={'condition:' + name}>{reliabilityConditionLabel(name, undefined, t)}</option>
             ))}
-          </select>
+          </ChoiceSelect>
         </label>}
         {report?.traceLinksPending && <p role="status" className="text-xs text-foreground-muted">{t('evaluation.benchmarkResultView.linkingTraces')}</p>}
       </div>
@@ -265,30 +279,41 @@ export function HarborExperimentReport({ projectId, id, revision, results, resul
       {currentPage && focus && !focusVisible && <p role="status" className="border-b border-border px-4 py-2 text-sm text-foreground-secondary">
         {t('evaluation.experimentAnalytics.focusCaseUnavailable')}
       </p>}
-      {currentPage?.cases.length ? <div className="overflow-x-auto">
-        <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 960 }}>
+      {currentPage?.cases.length ? <div className="@container overflow-x-auto [&::-webkit-scrollbar]:h-2.5 [&::-webkit-scrollbar-track]:bg-background-secondary [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-foreground-muted/45">
+        <table className="w-full table-fixed border-separate! border-spacing-0 wrap-anywhere" style={{ minWidth: layout.minWidth }}>
+          <colgroup>
+            <col style={{ width: layout.task.width }} />
+            {isReliability && <col style={{ width: layout.perturbation.width }} />}
+            <col />
+            <col style={{ width: layout.progress.width }} />
+            {(isReliability || showOverall) && <col style={{ width: layout.result.width }} />}
+            {columns.length > 0 && <col span={columns.length} style={{ width: layout.evaluatorWidth }} />}
+            <col style={{ width: layout.actionsWidth }} />
+          </colgroup>
           <thead><tr>
-            <th scope="col" style={{ ...head, width: 240 }}>{t('evaluation.harborReport.taskIdentifier')}</th>
-            {isReliability && <th scope="col" style={{ ...head, width: 150 }}>{t('evaluation.reliability.perturbationColumn')}</th>}
-            <th scope="col" style={head}>{t('evaluation.harborReport.taskInstruction')}</th>
-            <th scope="col" style={{ ...head, width: 220 }}>{t('evaluation.experimentAnalytics.progress')}</th>
-            {isReliability
-              ? <th scope="col" style={{ ...head, width: 72, textAlign: 'center' }}>{t('evaluation.reliability.resultColumn')}</th>
-              : (['overallScore', 'resultScore', 'trajectoryScore'] as const).map(key =>
-                <th key={key} scope="col" style={{ ...head, width: 72 }}>{t('evaluation.experimentAnalytics.' + key)}</th>)}
-            <th scope="col" style={{ ...head, ...pinned, zIndex: 2, textAlign: 'center' }}>{t('evaluation.experimentAnalytics.actions')}</th>
+            <th scope="col" className={taskPin} style={leadingHead}>{t('evaluation.harborReport.taskIdentifier')}</th>
+            {isReliability && <th scope="col" className={perturbationPin} style={{ ...leadingHead, left: layout.perturbation.left }}>{t('evaluation.reliability.perturbationColumn')}</th>}
+            <th scope="col" className={instructionPin} style={{ ...leadingHead, left: layout.instruction.left }}>{t('evaluation.harborReport.taskInstruction')}</th>
+            <th scope="col" className={progressPin} style={{ ...leadingHead, left: layout.progress.left }}>{t('evaluation.experimentAnalytics.progress')}</th>
+            {(isReliability || showOverall) && <th scope="col" className={resultPin} style={{ ...leadingHead, left: layout.result.left, textAlign: 'center' }}>
+              {t(isReliability ? 'evaluation.reliability.resultColumn' : 'evaluation.experimentAnalytics.overallScore')}
+            </th>}
+            <EvaluatorScoreHeaders columns={columns} totalForMean={isReliability ? report?.progress.total : undefined} />
+            <th scope="col" style={{ ...head, ...actions, zIndex: 2, textAlign: 'center' }}>{t('evaluation.experimentAnalytics.actions')}</th>
           </tr></thead>
           <tbody>{currentPage.cases.map(item => {
-            const scores = harborCaseScores(item, results, evaluatorKey, descriptors);
+            const caseResults = scores.byCase.get(item.caseId);
             const active = harborCaseInProgress(item);
             const rel = item.reliability;
-            return <tr key={item.caseId} ref={item.caseId === focus ? focusedRow : undefined} style={{
+            return <tr key={item.caseId} ref={item.caseId === focus ? focusedRow : undefined} className="bg-card" style={{
               scrollMarginBlock: 80, background: item.caseId === highlighted ? 'var(--background-secondary)' : undefined,
             }}>
-              <td style={cell} className="wrap-anywhere font-mono">{item.externalCaseId ?? item.caseId}
+              <td style={cell} className={taskPin + ' bg-inherit font-mono'}>
+                <span className="line-clamp-2" title={item.externalCaseId ?? item.caseId}>{item.externalCaseId ?? item.caseId}</span>
                 {item.skillGroup && <div className="text-xs">{skillLabel(item.skillGroup)}</div>}</td>
               {isReliability && (
-                <td style={cell} title={rel ? `${rel.condition}${rel.class ? ` · ${rel.class}` : ''}` : undefined}>
+                <td className={perturbationPin + ' bg-inherit'} style={{ ...cell, left: layout.perturbation.left }}
+                  title={rel ? `${rel.condition}${rel.class ? ` · ${rel.class}` : ''}` : undefined}>
                   {rel ? <>
                     <span>{reliabilityConditionLabel(rel.condition, rel.repeat, t)}</span>
                     {rel.class && (
@@ -299,17 +324,17 @@ export function HarborExperimentReport({ projectId, id, revision, results, resul
                   </> : '—'}
                 </td>
               )}
-              <td style={{ ...cell, maxWidth: 320 }} title={item.instruction}>{item.instruction ? truncate(item.instruction, 100) : '—'}</td>
-              <td style={cell}><HarborExecutionProgress item={item} /></td>
-              {isReliability ? (
-                <td style={{ ...cell, textAlign: 'center' }}><ReliabilityCaseResult item={item} /></td>
-              ) : <>
-                <td style={{ ...cell, fontWeight: 700 }}>{scoreText(scores.overall, localeTag)}</td>
-                <td style={cell}>{scoreText(scores.result, localeTag)}</td>
-                <td style={cell}>{scoreText(scores.trajectory, localeTag)}</td>
-              </>}
-              <td style={{ ...cell, ...pinned }}>
-                <div className="flex items-center justify-center gap-1.5">
+              <td className={instructionPin + ' bg-inherit'} style={{ ...cell, left: layout.instruction.left }} title={item.instruction}>
+                <span className="line-clamp-2">{item.instruction || '—'}</span>
+              </td>
+              <td className={progressPin + ' bg-inherit'} style={{ ...cell, left: layout.progress.left }}><HarborExecutionProgress item={item} /></td>
+              {(isReliability || showOverall) && <td className={resultPin + ' bg-inherit'} style={{ ...cell, left: layout.result.left, textAlign: 'center' }}>
+                {isReliability ? <ReliabilityCaseResult item={item} /> :
+                  <strong>{scoreText(harborCaseScores(item, caseResults ?? [], plan.evaluatorKey, descriptors).overall, localeTag)}</strong>}
+              </td>}
+              <EvaluatorScoreCells columns={columns} results={caseResults} fallback={isReliability ? undefined : item.score ?? undefined} />
+              <td style={{ ...cell, ...actions, background: 'inherit' }}>
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
                   <CaseDetailsLink id={id} caseId={item.caseId} casePage={casePage} onOpenCase={onOpenCase}
                     style={{ ...action, color: 'var(--primary)', borderColor: 'var(--primary)' }} />
                   {isNativeBenchmarkExperiment(id) && item.canDelete !== false && !isReliability && report?.agentSkill?.groups.length !== 2 && <button type="button" style={action} className="text-foreground-muted hover:text-foreground disabled:opacity-50"

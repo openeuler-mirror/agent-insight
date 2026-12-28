@@ -80,7 +80,12 @@ export async function apiFetch(input: string, init?: RequestInit): Promise<Respo
   }
   const runs=await api.list(projectId,q.get('executionId')??undefined,signal);
   if(!q.has('list'))return reply(runs.map(view));
-  return reply(runs.map(run=>{const m=structuredDiagnosisRunView(run).diagnosisDetails;const fallback=view(run);return {runId:run.id,executionId:m?.executionId??fallback.executionId,createdAt:run.createdAt??'',status:m?.status??fallback.status,title:m?.summary?.title??run.protocol?.result?.summary??fallback.executionId,targeted:!!m?.anchors.length,
+  return reply(runs.map(run=>{
+   const m=structuredDiagnosisRunView(run).diagnosisDetails;
+   const fallback=view(run);
+   const source=!fallback.executionId && readCaseDiagnosisContext(run);
+   const title=source ? (source.experimentName || source.experimentId) + ' · ' + source.caseId : undefined;
+   return {runId:run.id,executionId:m?.executionId??fallback.executionId,createdAt:run.createdAt??'',status:m?.status??fallback.status,title:m?.summary?.title??title??run.protocol?.result?.summary??fallback.executionId,targeted:!!m?.anchors.length,
    findingCount:m?.summary?.findingCount??(run.state==='completed'?run.findings?.length??0:null),modes:m?.summary?.modes??[],modeNames:m?.summary?.modeNames,trace:m?.summary?.trace} satisfies RunSummary;}));
  }catch(error){if(error instanceof ApiRequestError)throw Object.assign(new Error(errorMessage(error)),{code:error.details.code});throw error;}
 }

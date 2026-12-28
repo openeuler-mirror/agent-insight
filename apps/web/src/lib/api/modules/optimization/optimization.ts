@@ -1,3 +1,4 @@
+import type { SourcePointRef, VerificationMode, VerificationSettings } from './skill-candidates';
 import { createUiError } from '../../../../i18n/client-message';
 import { ApiRequestError, type ApiError } from '../../../shared/errors/api-request';
 
@@ -30,6 +31,7 @@ export interface SkillVersionSummary {
   semanticVersion?: string | null;
   changeLog?: string;
   externalVerification?: ExternalSkillVerification;
+  optimizationVerification?: VerificationMode;
 }
 
 export interface SkillLibraryFilters {
@@ -82,16 +84,10 @@ export type SkillFile = { size: number } & (
   | { isText: false }
 );
 
-export interface OptimizationPoint {
-  id: string;
-  summary: string;
-  severity: 'high' | 'medium' | 'low';
-  category: string;
-  improvementSuggestion?: string;
-  evidence?: string;
-  source?: { label: string; url?: string };
-  resolvedAt?: string | null;
-}
+export type TeamPlan = {
+  id: string; name: string; version: number; updatedAt: string; skill: SkillRevision;
+  selection: { findings: number[]; constraints?: string };
+};
 
 export function createOptimizationClient(transport: typeof fetch = fetch) {
   async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -144,11 +140,28 @@ export function createOptimizationClient(transport: typeof fetch = fetch) {
       const query = sourceOwner === undefined ? '' : '?' + new URLSearchParams({ sourceOwner: sourceOwner ?? '' });
       return request<SkillFile>(versionPath(projectId, name, version) + '/files/' + encodeURIComponent(path) + query, { signal });
     },
-    listPoints(projectId: string, name: string, version: number, signal?: AbortSignal) {
-      const query = new URLSearchParams({ version: String(version), includeResolved: 'true' });
-      return request<{ issues: OptimizationPoint[] }>(
-        `${base(projectId)}/skill-library/${encodeURIComponent(name)}/optimization-points?${query}`, { signal },
-      );
+    proposeFromExperiments(projectId: string, skill: SkillRevision, sourcePoints: SourcePointRef[],
+      key: string, constraints?: string, signal?: AbortSignal, verificationMode?: VerificationMode) {
+      return request<{ id: string }>(base(projectId) + '/candidates', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+        body: JSON.stringify({ skill, sourcePoints, constraints, verificationMode }), signal,
+      });
+    },
+    verifySources(projectId: string, id: string, settings: VerificationSettings, key: string,
+      files?: Record<string, string>, signal?: AbortSignal) {
+      return request<{ id: string }>(base(projectId) + '/candidates/' + encodeURIComponent(id) + '/retests', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+        body: JSON.stringify({ plan: { ...settings, mode: 'source_experiments' }, files }), signal,
+      });
+    },
+    listTeamPlans(projectId: string, diagnosisId: string, signal?: AbortSignal) {
+      return request<{ plans: TeamPlan[] }>(base(projectId) + '/team-plans?' + new URLSearchParams({ diagnosisId }), { signal });
+    },
+    saveTeamPlan(projectId: string, diagnosisId: string, skill: SkillRevision, selection: TeamPlan['selection'], signal?: AbortSignal) {
+      return request<{ id: string }>(base(projectId) + '/team-plans', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ diagnosisId, skill, selection }), signal,
+      });
     },
     proposeCandidate(projectId: string, diagnosisId: string, skill: SkillRevision, key: string,
       selection?: { findings: number[]; constraints?: string }, signal?: AbortSignal) {

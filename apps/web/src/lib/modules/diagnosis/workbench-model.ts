@@ -1,5 +1,6 @@
 import type { DiagnosisReportSection, DiagnosisOptions } from '../../../../../../packages/core/diagnosis/interfaces/diagnosis-plugin-service';
 import type { Artifacts, CandidateProgress, Finding, ModeNames, RunStatus, TraceEvent } from './presentation';
+import type { DiagnosisSkillGroup } from './diagnosis-navigation';
 /** Raw artifact names and shapes belong to the selected data adapter. */
 export type WorkbenchArtifactData = Readonly<Record<string, unknown>>;
 export type WorkbenchStageState = 'pending' | 'queued' | 'running' | 'stopping' | 'completed' | 'failed' | 'cancelled' | 'skipped';
@@ -45,13 +46,11 @@ export type ReportBlock = {
     highlighted?: boolean;
 } | {
     kind: 'fix';
-    actions?: {
+    actions: {
         label?: string;
+        dimension?: string;
         text: string;
     }[];
-    actionTitle: string;
-    verificationTitle: string;
-    verification: string;
 } | {
     kind: 'evidence';
     quotes: EvidenceQuote[];
@@ -74,6 +73,7 @@ export interface FindingSection {
 export type BadgeTone = 'error' | 'warning' | 'success' | 'neutral' | 'tertiary';
 export interface WorkbenchFinding {
     index: number;
+    skillGroup?: DiagnosisSkillGroup;
     name: string;
     category: string;
     step?: number;

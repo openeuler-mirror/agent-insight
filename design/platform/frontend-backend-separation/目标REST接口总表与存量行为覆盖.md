@@ -2,11 +2,13 @@
 
 按原有 358 项 API 清单、补核的页面调用和旧处理器维护对应关系。阶段 1 使用上一轮统计的 362 项新版目标作为核对基线。保留的操作都有新版入口，旧版已停用的操作有明确去向。业务行为在界面联调和真实实现阶段分别验收。
 
-按新版入口查同一行即可看到旧操作、调用点与处理代码。搜索旧路径也能反查；同一旧操作出现在多行表示按业务分支拆分。标有“契约稿”的 30 项可查[字段与状态码](重构接口.openapi.json)；旧接口按以下代码版本核对：`eabde5b0`。
+按新版入口查同一行即可看到旧操作、调用点与处理代码。搜索旧路径也能反查，同一旧操作出现在多行表示按业务分支拆分。旧接口按 `eabde5b0` 核对。[初版 OpenAPI](重构接口.openapi.json) 与 [SDK 设计稿](Agent-Insight平台SDK.d.ts) 保留评审时的接口设计，当前请求字段与响应以 [Server 模块契约](../../../apps/server/rest-interfaces/) 为准。
 
 接口拆分、合并与跨模块调用的评审依据见[主方案 · 模块接口怎么设计](Agent-Insight前后端重构方案.md#3-模块接口怎么设计)。
 
 Goal Plus 的专用观测、快照上报和安装变体已停用。通用 Trace、OTLP 和协作接口继续提供服务，已有快照派生的关系可通过协作图查看。
+
+> **Skill 接口现状**　旧工作台和旧版优化对话已停用。`/skill-workbench` 页面跳转到 `/skill-opt`。生成会话仅由 [Skill 生成](../../../apps/server/rest-interfaces/optimization/skill-workflows.openapi.json) 使用。正式版本的静态检查、触发评测集、实验和轨迹分析见 [Skill 评测](../../../apps/server/rest-interfaces/evaluation/workbench-evaluation.openapi.json)，优化点生成候选和复测见 [优化](../../../apps/server/rest-interfaces/optimization/optimization.openapi.json)，下载、确认和发布见 [候选管理](../../../apps/server/rest-interfaces/optimization/skill-candidates.openapi.json)。这些接口中保留的 `skill-workbench/skills` 路径仍在使用。页面迁移进度中的旧版操作和测试统计仅作历史记录。
 
 ## URL 规则
 
@@ -29,7 +31,7 @@ Goal Plus 的专用观测、快照上报和安装变体已停用。通用 Trace�
 | 3 | 启动实验 | 实验记录、进度与报告 |
 | 4 | 提交评测作业 | 各 Case 的评分或失败原因 |
 | 5 | 发起诊断 | 诊断报告 |
-| 6 | 生成优化候选并复测 | 待验证的 Skill 版本和复测任务编号 |
+| 6 | 根据故障诊断优化 Skill | 候选版本、平台复测或自行验证记录、确认发布的版本 |
 | 7 | 下发设备任务 | 设备先确认已保存命令，执行后再上报成功或失败 |
 | 8 | 创建故障注入任务 | 任务编号和每个故障项的执行记录 |
 | 9 | 将会话中已保存的 Skill 内容发布为新版本 | 已发布的 Skill 版本 |
@@ -278,7 +280,8 @@ flowchart TD
 | --- | --- | --- | --- | --- |
 | 路径 | projectId | 字符串 | 是 | 所属项目编号 |
 | 请求头 | Idempotency-Key | 字符串 | 是 | 重试同一次操作时沿用此键 |
-| 请求体 | evidence[] | Evidence[] | 是，至少一项 | 每项用 artifact 指定要分析的那份运行数据及其版本，可附原始 traceId |
+| 请求体 | executionId | 字符串 | 与 evidence 至少提供一项 | 直接从原始轨迹发起时，指定可访问的执行编号 |
+| 请求体 | evidence | Evidence[] | 与 executionId 至少提供一项 | 用证据发起时至少提供一条，每项用 artifact 指定运行数据及其版本，可附原始 traceId |
 | 请求体 | analyzer | AnalyzerRef | 否 | 指定时 key、version 均必填；省略使用配置的默认版本 |
 
 | HTTP 状态 | 输出字段 | 必返 | 含义 |
@@ -301,14 +304,30 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  A["校验证据归属"] --> B["固定分析器版本并登记任务"]
-  B --> C["只读取调用者有权访问的运行数据，按需调用平台 Agent"]
-  C --> D["保存报告或失败状态，供页面查询"]
+  A["轨迹详情：选择一次执行"] --> C["故障诊断校验归属，固定证据和分析器版本"]
+  B["实验用例详情：选评分项并预览证据"] --> C
+  C --> D["执行诊断，保存报告或失败状态"]
+  D --> E{"报告有证据指向具体 Skill 版本？"}
+  E -->|是| F["根因报告按版本展示优化建议"]
+  E -->|否| G["不生成 Skill 优化点"]
+  F --> H["前往 Skill 优化，带入对应版本和优化点"]
 ```
+
+两种入口都可在故障诊断中查阅报告。原始轨迹使用[诊断任务接口](../../../apps/server/rest-interfaces/diagnosis/diagnosis.openapi.json)，单个实验用例使用[用例诊断接口](../../../apps/server/rest-interfaces/diagnosis/experiment-case-diagnosis.openapi.json)。后者由服务端读取原实验评分和执行证据。
 
 </details>
 
-<details><summary>6 · 优化：生成候选 → 复测</summary>
+<details><summary>6 · Skill 优化：确认优化点 → 配置优化策略 → 确认优化结果 → 发布</summary>
+
+**通过故障诊断定位 Skill 问题**
+
+从单个实验用例或一条原始轨迹发起故障诊断。只有报告中有证据指向所选 Skill 版本的发现才能成为该版本的优化点。下表路径以 `/v1/projects/{projectId}` 开头。
+
+| 操作 | 接口与数据 |
+| --- | --- |
+| 诊断实验用例 | `GET /diagnosis/experiments/{experimentId}/cases/{caseId}/diagnoses` 查询可选评分和历史记录。同一路径用 `POST` 预览证据并提交该用例的诊断。 |
+| 诊断原始轨迹 | `POST /diagnosis/runs` 指定执行记录，无需实验编号。 |
+| 查询优化点 | `GET /optimization/skill-workbench/skills/{name}/optimizations?version={n}&diagnosisPoints=true` 按权限和版本返回已完成诊断中的优化点。 |
 
 **创建优化候选**
 
@@ -318,12 +337,36 @@ flowchart TD
 | --- | --- | --- | --- | --- |
 | 路径 | projectId | 字符串 | 是 | 所属项目编号 |
 | 请求头 | Idempotency-Key | 字符串 | 是 | 重试同一次操作时沿用此键 |
-| 请求体 | diagnosisId | string | 是 | 已完成诊断且已生成报告的诊断任务编号 |
+| 请求体 | diagnosisId | string | 二选一 | 单报告接口使用已完成诊断的编号，可用 selection.findings 指定报告中的发现序号 |
+| 请求体 | sourcePoints | 数组 | 二选一 | 优化页面提交 1 至 30 条不重复的故障诊断发现，每条包含 diagnosisId 和从 0 开始的 findingIndex |
 | 请求体 | skill | Asset | 是 | 从哪个 Skill 版本开始修改 |
+| 请求体 | constraints | string | 否 | 与 sourcePoints 配套使用，补充优化要求，最多 8000 个字符 |
+| 请求体 | verificationMode | string | 否 | 与 sourcePoints 配套使用。可选 platform 或 manual。未指定时，有可复测来源的候选默认用 platform，否则用 manual。 |
 
 | HTTP 状态 | 输出字段 | 必返 | 含义 |
 | --- | --- | --- | --- |
 | 201 | id | 是 | 已保存的候选编号 |
+
+**为每个来源配置复测**
+
+用户确认优化点后，第二步按实验编号合并来源。同一实验只列一次，每轮都跑该实验的全部用例，便于同时看到改善和退化。不同来源单独计分。用户配置完策略并点击「开始优化」后，页面先创建候选，再按所选方式提交复测或提供下载。
+
+| 来源 | 用户配置 | 平台处理 |
+| --- | --- | --- |
+| 数据集实验 | 核对原有执行配置 | 保留评测集版本、用例、评估器和执行设置，替换为本轮候选 Skill。 |
+| 轨迹实验 | 每个实验分别选择智能体、支持下发 Skill 的在线实例和超时，模型可使用设备默认值 | 读取实验保存的输入、标准答案及来源轨迹，按任务和来源创建评测集。保留原评分规则，下发候选 Skill，使用新回答和新轨迹评分。 |
+
+向 `POST /v1/projects/{projectId}/optimization/candidates/{candidateId}/retests` 提交 `plan.mode = source_experiments`。在 `sources` 列出全部来源编号，`traceTargets` 只包含轨迹实验，每个来源一项，包含 `sourceExperimentId`、`agent`、`executionTarget`、可选的 `model` 和 `agentTimeoutSeconds`。超时为 30 至 300 秒，同时受实例上限约束。提交时检查来源和执行权限，实际下发前再次核对。
+
+自动转集要求轨迹有可复用的单轮输入、不同的执行记录和完整的评估器得分。未标注标准答案时仍保留空值。历史回答只用于诊断和原始得分对照。重试和后续轮次复用同一评测集版本，结果中可按来源轨迹逐条对比。没有可用实例时可以连接后刷新，或只生成一版下载验证。
+
+**自行验证与发布**
+
+以 `/v1/projects/{projectId}/optimization/skill-workbench/skills/{name}/optimizations` 为根路径。
+
+- 使用 `GET ?version={n}&downloadCandidate={recordId}` 下载完整候选 ZIP。下发中断时保留该轮候选，可重试或下载自行验证。已获得未通过评分的结果不能按下发中断处理。
+- 用户实际验证后用 `POST /{recordId}/confirm-manual` 提交 `{confirmed:true}`，返回 `{record}`，状态为 `manual_verified`。确认不会生成复测得分。发布仍需单独确认，默认不激活。
+- 迁移 073 在 `optimization_skill_versions` 增加 `optimization_verification`。发布记录区分用户自行验证和平台复测，历史版本允许为空，原有外部验证状态单独保留。
 
 **提交复测**
 
@@ -334,18 +377,42 @@ flowchart TD
 | 路径 | projectId | 字符串 | 是 | 所属项目编号 |
 | 路径 | candidateId | 字符串 | 是 | 候选编号 |
 | 请求头 | Idempotency-Key | 字符串 | 是 | 重试同一次操作时沿用此键 |
-| 请求体 | plan | JobSpec | 是 | 复测计划，字段见流程 4 |
+| 请求体 | plan | 对象 | 是 | 优化页面使用 ExperimentRetest，设置 mode 为 source_experiments。原有单报告接口保留 Retest 的 JobSpec 形式 |
+| 请求体 | files | 文件名到文本的映射 | 否 | ExperimentRetest 可携带确认修改后的候选文件 |
 
 | HTTP 状态 | 输出字段 | 必返 | 含义 |
 | --- | --- | --- | --- |
 | 202 | id | 是 | 本次复测任务的编号。用户根据复测结果决定是否发布 |
 
+现行[优化契约](../../../apps/server/rest-interfaces/optimization/optimization.openapi.json)中的 `ExperimentRetest.plan` 使用以下字段。评分和保护规则见[实验对比与 Skill 验证](../../evaluation/dataset-parity.md#实验对比与-skill-验证)。
+
+| 字段 | 取值与含义 |
+| --- | --- |
+| `mode`、`sources` | 固定为 `source_experiments`，列出全部可复测的来源实验编号，去重后 1 至 30 个 |
+| `traceTargets` | 有轨迹实验时为每个来源提供执行配置，数据集实验不填 |
+| `maxRounds` | 1 至 10 轮，默认 1 轮 |
+| `scoreThreshold` | 可选，百分制最低分 0 至 100。新复测由服务端默认填入 80，显式传入 0 仍生效。仅已受理且未保存阈值的历史任务重试时沿用满分规则 |
+| `protect` | 是否保护原有用例，页面默认开启 |
+| `early`、`goal` | 多轮时可按目标通过率提前停止。目标为 1 至 100 的整数，按全部来源的用例总数计算 |
+| `patience` | 0 至 10，连续无改善后停止的轮数。默认 0 表示关闭 |
+
 ```mermaid
 flowchart TD
-  A["检查诊断报告和要修改的 Skill 版本"] --> B["生成并保存待验证的 Skill 版本"]
-  B --> C["按候选 ID 提交复测计划"]
-  C --> D["复用评测流程验证效果"]
+  A["确认优化点，核对 Skill 和版本"] --> B["配置优化策略，逐个核对来源实验"]
+  B --> C{"验证方式"}
+  C -->|平台复测| D["沿用数据集实验配置，补齐轨迹实验执行配置"]
+  D --> E["生成候选，按来源重跑并评分"]
+  E -->|继续迭代| E
+  E -->|达到停止条件| F["确认优化结果，查看差异和逐条对比"]
+  F -->|有可发布的推荐轮次| J["用户确认发布新版本"]
+  F -->|无可推荐轮次| K["保留结果，不能发布"]
+  C -->|自行验证| G["生成一版候选"]
+  G --> H["下载候选并自行验证"]
+  E -->|下发中断，可重试或下载| H
+  H -->|确认验证通过| J
 ```
+
+下载、确认自行验证与发布使用[候选管理接口](../../../apps/server/rest-interfaces/optimization/skill-candidates.openapi.json)。已经完成评分但效果未通过的候选，不能绕过复测结论改为自行确认。
 
 </details>
 
@@ -433,25 +500,17 @@ flowchart TD
 
 </details>
 
-<details><summary>9 · Skill 工作台：将会话中已保存的 Skill 内容发布为新版本（字段待定稿）</summary>
+<details><summary>9 · Skill 优化：验证通过后发布候选</summary>
 
-**POST** `/v1/projects/{projectId}/optimization/skill-workbench/sessions/{id}/publish`
+**POST** `/v1/projects/{projectId}/optimization/skill-workbench/skills/{name}/optimizations/{recordId}/publish`
 
-| 输入（默认请求体） | 类型 | 必填 | 含义 |
-| --- | --- | --- | --- |
-| id | string，路径 | 是 | 待发布快照所属会话 |
-| confirmed | boolean | 条件必填 | 要求二次确认的发布流程必须为 true；旧版生成流程何时需要确认仍待核对 |
+| 字段 | 用途 |
+| --- | --- |
+| `name`、`recordId` | 指定 Skill 和要发布的候选 |
+| `confirmed: true` | 用户确认发布 |
+| `verificationMode: "external"`、`activate: false` | 保存待外部验证的新版本，原启用版本保持不变 |
 
-| 操作 / 成功状态 | 输出字段 | 必返 | 含义 |
-| --- | --- | --- | --- |
-| 发布 200（旧行为） | skill、version、session | 是 | 已发布 Skill、版本及更新后的会话 |
-
-```mermaid
-flowchart TD
-  A["校验用户、会话与确认条件"] --> B["检查快照可发布"]
-  B --> C["发布 Skill 版本"]
-  C --> D["读回会话，返回版本和状态"]
-```
+平台复测通过或用户完成自行验证并确认后，才能发布。成功返回 HTTP 200 和 `{version}`。候选详情和操作见[候选管理契约](../../../apps/server/rest-interfaces/optimization/skill-candidates.openapi.json)。
 
 </details>
 
@@ -479,7 +538,7 @@ flowchart TD
 
 ### 平台模型配置与观测接入
 
-模型注册、编辑、默认模型和联网搜索使用项目级 `GET /v1/projects/{projectId}/platform/model-config` 与 `POST /v1/projects/{projectId}/platform/model-config`。连通性测试使用 `POST /v1/projects/{projectId}/platform/model-config/test`。用 `view=registry` 读取注册面板摘要。自定义模型可在连接测试和保存请求中提供可选的 `config.maxTokens`（1 至 32768 的整数），模型摘要回显该值，省略后保存即清除。上限变更会更新模型配置版本。服务端忽略旧客户端提交和历史配置中的 `maxOutputTokens`，再次保存该模型时移除旧字段。模型和调用方都指定上限时取较小值，只有一方指定时使用该值。OpenAI 兼容请求（含流式请求）未指定上限时省略 `max_tokens` 和 `max_completion_tokens`，由服务商决定上限。Anthropic Messages 未指定时补 16384 Token。工作台修复记录仅在实际发送上限时返回 `maxOutputTokens`。生成遇到输出截断时，使用原始输入和同一模型配置版本，在原任务期限内精简重试一次。未完成的响应不得保存为草稿。Skill 静态评估及候选复测使用绑定的模型版本，AI 修复和优化对话使用本次选中的模型配置。页面和调用方随接口一起切换，旧评测命名空间中的设置入口停用。
+模型注册、编辑、默认模型和联网搜索使用项目级 `GET /v1/projects/{projectId}/platform/model-config` 与 `POST /v1/projects/{projectId}/platform/model-config`。连通性测试使用 `POST /v1/projects/{projectId}/platform/model-config/test`。用 `view=registry` 读取注册面板摘要。自定义模型可在连接测试和保存请求中提供可选的 `config.maxTokens`（1 至 32768 的整数），模型摘要回显该值，省略后保存即清除。上限变更会更新模型配置版本。服务端忽略旧客户端提交和历史配置中的 `maxOutputTokens`，再次保存该模型时移除旧字段。模型和调用方都指定上限时取较小值，只有一方指定时使用该值。OpenAI 兼容请求（含流式请求）未指定上限时省略 `max_tokens` 和 `max_completion_tokens`，由服务商决定上限。Anthropic Messages 未指定时补 16384 Token。生成遇到输出截断时，使用原始输入和同一模型配置版本，在原任务期限内精简重试一次。未完成的响应不得保存为草稿。Skill 静态评估及候选复测使用绑定的模型版本。页面和调用方随接口一起切换，旧评测命名空间中的设置入口停用。
 
 对外的通用模型代理和任务模型代理均已下线。评测、诊断、优化等业务通过 Core 内部模型配置服务调用模型。客户端本地网关、OTLP 上报和 Skill 同步保持独立。历史迁移保留原表及校验和，服务不再读写任务代理会话与调用记录。
 
@@ -503,9 +562,9 @@ flowchart TD
 | 专项评测 | `/evaluation/[id]`、`/skill-eval`、`/skill-eval/grayscale`、`/skill-eval/trigger/[skillName]` | 静态评测，触发评测集编辑、导入、AI 草稿和运行取消。A/B 与批量任务能创建、启动、评测、终止、重试和读结果。质量分析可下钻执行 | 独立轨迹与实验轨迹的配对、追加、终止、自动观测和流程匹配；多评测集编排与质量诊断联动 |
 | 质量监控 | `/quality` | 按 Agent、时间范围与 Skill 查看总分、维度、问题与趋势。选择时段查看执行明细及关联 Trace | [沿用已定义的三个项目级质量监控读取操作](../../../apps/server/rest-interfaces/evaluation/evaluation-insights.openapi.json) |
 | 版本管理 | `/version-management`、`/version-analysis` | 版本与业务标签增删改、按 Trace 标签比较版本、查看结果与导出分析 JSON | 标签前缀分组、实验资产版本视图 |
-| 诊断 | `/fault`、`/diagnosis-runs/new`、`/diagnosis-runs/[runId]`、`/diagnosis-runs/debug` | 故障记录和执行证据、发起 Trace 诊断、查看报告、Agent 调试、Skill 核验 | 核对普通执行会话、历史记录、终止与恢复 |
-| Skill 优化 | `/skill-opt`、`/skill-opt/[name]/[version]` | Skill 与版本文件、优化点、会话和流式对话、计划及草稿采纳。候选可查看差异、复测、放弃及发布；发布后可登记外部验证通过或失败，通过后单独激活 | 真实运行时执行和外部部署同步待接入 |
-| Skill 管理 | `/skill-detail`、`/skills`、`/skill-history`、`/skill-generator`、`/skill-workbench`、`/config/skills` | 文件夹上传、版本创建激活删除、ZIP 下载、流程分析、企业同步，工作台创建、绑定、草稿上传及发布，生成会话、附件、停止、文件编辑与下载，会话可选模型、通用或运维场景及联网搜索 | 工作台可发起静态门禁与 AI 修复，创建及复用实验，查看报告和执行证据；生成会话可回复模拟的追问及权限请求，真实模型和联网搜索执行待接入 |
+| 诊断 | `/fault`、`/diagnosis-runs/new`、`/diagnosis-runs/[runId]`、`/diagnosis-runs/debug` | `/diagnosis` 发起诊断、查历史，`/diagnosis/runs/[runId]` 查看报告，`/diagnosis/debug` 调试 | 从用例或轨迹发起，核对证据和报告，按 Skill 版本进入优化 |
+| Skill 优化 | `/skill-opt`、`/skill-opt/[name]/[version]` | 选择 Skill 及正式版本，确认诊断提出的优化点，配置策略，查看候选差异、复测结果和发布状态 | 逐个来源核对执行配置，轨迹自动转集并重跑。下发中断可重试或改为自行验证 |
+| Skill 管理与生成 | `/config/skills`、`/skill-detail`、`/skill-history`、`/skill-generator` | 管理文件、版本和启用状态，查看历史，使用独立生成会话处理附件、编辑和发布 | `/skills?openSkillId=…` 打开目录。`/skills` 与 `/skill-workbench` 跳转到 Skill 优化 |
 | 客户端管理 | `/accessconfig/client` | 设备状态、筛选分页和 RAS 配置读取、保存、恢复默认、同步及投递状态 | 注册、心跳、能力声明、配置回执和控制状态已列入契约，待客户端联调 |
 | 接入配置 | `/accessconfig`、`/accessconfig/channels`、`/accessconfig/health`、`/accessconfig/install`、`/accessconfig/webhooks` | 安装器和资产、一次性令牌、按框架配置和 OTLP、LlamaIndex、Dify、Langfuse 接入说明。渠道、健康和 Webhook 保留旧预告状态 | 核对安装脚本、外部采集和设备协议的真实交付 |
 | 模型配置 | `/modelconfig`、`/modelconfig/registry`、`/modelconfig/web-search` | 模型配置增删改、连通性测试、默认切换、单价编辑、联网搜索启停 | 核对实验向导的运行时模板、权限和环境准备 |
@@ -529,7 +588,7 @@ flowchart TD
 | --- | --- |
 | Benchmark | 在评测集浏览、选定版本并进入实验创建。准备环境并查看进度，从实验详情启动，读取报告和下载产物。Skill 版本页可请求生成 Benchmark。 |
 | 轨迹评测 | 从 Skill 评测进入轨迹工作区。选择独立或实验批次，绑定评测集版本与 Trace，支持追加、查看、取消及自动匹配。 |
-| 工作台内嵌评测 | 从工作台加载静态评测、创建或复用实验、建立触发评测集并查看报告。静态结果存在高风险问题时，可按该次评测发起修复。 |
+| Skill 评测 | 读取正式版本的静态评测，创建实验、建立触发评测集、查看报告，按诊断结果提出优化点。 |
 | Agent 调试 | 在 Trace 详情和诊断工作区检查调试报告与 Skills 分析，查看步骤和证据，必要时重跑或将报告用于诊断。从调试工作区也可进入通用 Agent 执行与人工答复。 |
 
 第 1 步验证了 57 个旧路由对应关系、66 个生产页面地址及 9 条带参数的深链接。共核验 55 份 OpenAPI 的方法和路径、操作标识、路径参数和引用。HTTP 页面冒烟检查覆盖页面可加载及预期跳转。后续联调核对 Benchmark HTML 下载与旧预览的差异、Benchmark 子用例诊断、工作台逐用例参考输出和内嵌统计等页面细节。轨迹失败项通过新批次重评，原批次内重评的交互待核对。
@@ -561,7 +620,7 @@ flowchart TD
 | 普通实验创建、启动和查看评分 | 评测集 → `DatasetService.list/get/create/replace`。实验 → `ExperimentService.create/start/report/cancel`。 | 支持真实数据集、已归档 Trace 和评估器。执行后评分由实际运行时或设备配置启用。 | 追加、重扫及按结果重评在工作台联调。普通实验的用例与报告复用真实评测集和 Trace。 |
 | 实验人工评分与评论 | 评分与评论 → `ExperimentFeedbackService.updateHumanScore/listComments/createComment/deleteComment`。用例管理查询调用 `withScoreAdjustments` 补充人工分。 | 工作台、实验式轨迹和普通实验均可联调。人工分与机器分同时保留。评论按实验、用例或结果读写。 | 普通实验反馈和评分汇总的真实实现。 |
 | 轨迹与 Benchmark 评测 | 独立轨迹走 `TrajectoryEvaluationService`，实验式轨迹走 `TrajectoryExperimentService`。执行端及评估端的进度和上传分别共享 `BenchmarkCallbackService.progress/upload`。 | 可选 Mock 支持提交、查看评分与 Benchmark 设备回调。 | 独立轨迹和实验式轨迹支持终止本人批次。真实设备和评估端接管 Benchmark 属于真实依赖验收。 |
-| 工作台静态评测、AI 修复和 Watch Mode | `WorkbenchEvaluationService` 及工作台接口覆盖静态评测、修复会话、候选复验和自动跟踪。修复和复验使用同一工作台样例的版本与内容。 | 指定 Skill 版本可走 Mock。 | Skill 上传、计划和候选复验、发布、生成会话和工作台上传均已接入 Mock。真实持续采集与模型执行留到第 4 步。 |
+| Skill 静态评测和 Watch Mode | `WorkbenchEvaluationService` 读取正式版本静态检查结果、创建实验和跟踪轨迹。 | 指定 Skill 版本可走 Mock。 | 静态评测按正式版本读取，旧会话草稿不参与。 |
 | 发起 Trace 诊断及 Agent 调试 | `ObservationService.freeze` 生成快照，`DiagnosisService.startRun/getRun` 返回诊断结果。`AgentDebugService` 提供独立调试报告。 | 真实 Trace 快照加 Mock 诊断。会话和调试限定示例执行。 | 覆盖用例诊断的预览、提交和报告，输入取已接入实验的证据。模型和常规执行的诊断仍需真实依赖。 |
 | 项目登录与快速开始 | `AccessService.authenticate/getIdentity` 校验项目令牌。`GET/POST /v1/platform/guide` → `QuickstartGuideService.readProgress/updateProgress`。 | 项目令牌已可用，引导 Mock 支持恢复进度、完成、跳过、暂缓、停用和重置。 | 账户创建、改密、组织及 IDaaS 登录均支持本地测试账号联调。实际组织身份提供方和引导进度持久化属于真实实现。 |
 | 设备领取和回传结果 | 命令领取、确认和结果回传 → `DeviceCommandDeliveryService.claimNext/acknowledge/complete`。 | 已配置设备的执行链路可接真实实现。`enqueue/getReceipt` 供内部实验使用。 | 真实设备开启时可提交命令和查询回执。安装下载、注册、心跳、RAS 配置快照和回执可用离线设备联调。 |
@@ -623,7 +682,7 @@ flowchart TD
 
 Benchmark 每台设备同时运行一个用例。取消会阻止迟到的结果更改平台状态。外部程序中止和容器清理由实际运行器及本地超时处理。
 
-#### 工作台内嵌评测和 Agent 调试验收
+#### 工作台内嵌评测和 Agent 调试验收（首版历史记录）
 
 本批 PostgreSQL + ClickHouse 系统测试 33 项、仓库单测 270 项和 Web 单测 14 项全部通过。两端类型检查和生产 Web 构建通过。
 
@@ -719,7 +778,7 @@ Benchmark 每台设备同时运行一个用例。取消会阻止迟到的结果�
 flowchart LR
   A["33 个旧安装与下载操作"] --> I["生成安装器"]
   A --> F["按登记键下载资源"]
-  S["生成、优化、工作台会话列表"] --> L["按 kind 查询会话"]
+  S["Skill 生成会话列表"] --> L["仅支持 kind=generator"]
   C["平台登记命令"] --> P["WebSocket 推送"]
   R["旧状态上报 / 控制服务回执"] --> K["WebSocket ACK 确认已持久保存"]
   R --> B["WebSocket PROGRESS 和 RESULT"]
@@ -794,11 +853,11 @@ flowchart LR
 | 页面/平台 · 评测 | `POST /v1/projects/{projectId}/evaluation/skill-eval/trigger/{skillName}/run/{runId}/cancel` | `POST /api/skill-eval/trigger/[skillName]/run/[runId]/cancel` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-eval/trigger/%5BskillName%5D/page.tsx#L396) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-eval/trigger/%5BskillName%5D/run/%5BrunId%5D/cancel/route.ts#L36) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/evaluation/specialized-evaluation.openapi.json) |
 | 页面/平台 · 评测 | `GET /v1/projects/{projectId}/evaluation/skill-eval/trigger/{skillName}/runs` | `GET /api/skill-eval/trigger/[skillName]/runs` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-eval/page.tsx#L1179) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-eval/trigger/%5BskillName%5D/runs/route.ts#L27) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/evaluation/specialized-evaluation.openapi.json) |
 | 页面/平台 · 评测 | `POST /v1/projects/{projectId}/evaluation/skill-eval/trigger/{skillName}/upload` | `POST /api/skill-eval/trigger/[skillName]/upload` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-eval/trigger/%5BskillName%5D/page.tsx#L574) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-eval/trigger/%5BskillName%5D/upload/route.ts#L40) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/evaluation/specialized-evaluation.openapi.json) |
-| 页面/平台 · 评测 | `GET /v1/projects/{projectId}/evaluation/skill-workbench/skills/{name}/experiments` | `GET /api/skill-workbench/skills/[name]/experiments` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/ExperimentPanel.tsx#L91) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/skills/%5Bname%5D/experiments/route.ts#L33) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/evaluation/workbench-evaluation.openapi.json) |
-| 页面/平台 · 评测 | `POST /v1/projects/{projectId}/evaluation/skill-workbench/skills/{name}/experiments` | `POST /api/skill-workbench/skills/[name]/experiments` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/eval/ExperimentWizard.tsx#L1650) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/skills/%5Bname%5D/experiments/route.ts#L52) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/evaluation/workbench-evaluation.openapi.json) |
-| 页面/平台 · 评测 | `POST /v1/projects/{projectId}/evaluation/skill-workbench/skills/{name}/trigger-datasets` | `POST /api/skill-workbench/skills/[name]/trigger-datasets` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/eval/ExperimentWizard.tsx#L1052) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/skills/%5Bname%5D/trigger-datasets/route.ts#L22) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/evaluation/workbench-evaluation.openapi.json) |
-| 页面/平台 · 评测 | `GET /v1/projects/{projectId}/evaluation/skill-workbench/skills/{name}/versions/{version}/evaluations` | `GET /api/skill-workbench/skills/[name]/versions/[version]/evaluations` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/SkillWorkbenchShell.tsx#L684) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/skills/%5Bname%5D/versions/%5Bversion%5D/evaluations/route.ts#L31) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/evaluation/workbench-evaluation.openapi.json) |
-| 页面/平台 · 评测 | `POST /v1/projects/{projectId}/evaluation/skill-workbench/skills/{name}/versions/{version}/evaluations` | `POST /api/skill-workbench/skills/[name]/versions/[version]/evaluations` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/SkillWorkbenchShell.tsx#L722) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/skills/%5Bname%5D/versions/%5Bversion%5D/evaluations/route.ts#L62) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/evaluation/workbench-evaluation.openapi.json) |
+| 页面/平台 · 评测 | `GET /v1/projects/{projectId}/evaluation/skill-workbench/skills/{name}/experiments` | `GET /api/skill-workbench/skills/[name]/experiments` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/ExperimentPanel.tsx#L91) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/skills/%5Bname%5D/experiments/route.ts#L33) | 按 Skill 正式版本查询实验、可用评测集和执行目标 · [已有实现](../../../apps/server/rest-interfaces/evaluation/workbench-evaluation.openapi.json) |
+| 页面/平台 · 评测 | `POST /v1/projects/{projectId}/evaluation/skill-workbench/skills/{name}/experiments` | `POST /api/skill-workbench/skills/[name]/experiments` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/eval/ExperimentWizard.tsx#L1650) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/skills/%5Bname%5D/experiments/route.ts#L52) | 以正式版本创建实验，不接受 `sessionId` · [已有实现](../../../apps/server/rest-interfaces/evaluation/workbench-evaluation.openapi.json) |
+| 页面/平台 · 评测 | `POST /v1/projects/{projectId}/evaluation/skill-workbench/skills/{name}/trigger-datasets` | `POST /api/skill-workbench/skills/[name]/trigger-datasets` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/eval/ExperimentWizard.tsx#L1052) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/skills/%5Bname%5D/trigger-datasets/route.ts#L22) | 可传 `datasetName` 指定名称（1～50 字符），传 `skillVersion` 指定生成用例所用的正整数版本，省略时使用启用版本。评测集用 `skill-version:<版本号>` 标签记录所选版本，供后续评测默认选择 · [已有实现](../../../apps/server/rest-interfaces/evaluation/workbench-evaluation.openapi.json) |
+| 页面/平台 · 评测 | `GET /v1/projects/{projectId}/evaluation/skill-workbench/skills/{name}/versions/{version}/evaluations` | `GET /api/skill-workbench/skills/[name]/versions/[version]/evaluations` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/SkillWorkbenchShell.tsx#L684) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/skills/%5Bname%5D/versions/%5Bversion%5D/evaluations/route.ts#L31) | 查看指定正式版本的静态评测，不接受 `sessionId` · [已有实现](../../../apps/server/rest-interfaces/evaluation/workbench-evaluation.openapi.json) |
+| 页面/平台 · 评测 | `POST /v1/projects/{projectId}/evaluation/skill-workbench/skills/{name}/versions/{version}/evaluations` | `POST /api/skill-workbench/skills/[name]/versions/[version]/evaluations` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/SkillWorkbenchShell.tsx#L722) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/skills/%5Bname%5D/versions/%5Bversion%5D/evaluations/route.ts#L62) | 使用 `formalAsset=true` 评测正式版本，不接受 `sessionId` · [已有实现](../../../apps/server/rest-interfaces/evaluation/workbench-evaluation.openapi.json) |
 | 页面/平台 · 评测 | `GET /v1/projects/{projectId}/evaluation/user-evaluators` | `GET /api/user-evaluators` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/metrics/evaluators/%5Bid%5D/page.tsx#L64) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/user-evaluators/route.ts#L69) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/evaluation/custom-evaluators.openapi.json) |
 | 页面/平台 · 评测 | `PUT /v1/projects/{projectId}/evaluation/user-evaluators` | `PUT /api/user-evaluators` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/metrics/evaluators/%5Bid%5D/page.tsx#L71) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/user-evaluators/route.ts#L88) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/evaluation/custom-evaluators.openapi.json) |
 | 页面/平台 · 评测 | `POST /v1/projects/{projectId}/evaluation/user-evaluators/skill-imports` | `POST /api/user-evaluators/skill-imports` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/user-evaluators/skill-imports/route.ts#L40) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/evaluation/custom-evaluators.openapi.json) |
@@ -885,36 +944,36 @@ flowchart LR
 | 页面/平台 · 优化 | `GET /v1/projects/{projectId}/optimization/skill-generator/files/download` | `GET /api/skill-generator/files/download` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-generator/files/download/route.ts#L25) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-generator-assets.openapi.json) |
 | 页面/平台 · 优化 | `GET /v1/projects/{projectId}/optimization/skill-generator/files/info` | `GET /api/skill-generator/files/info` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-generator/files/info/route.ts#L24) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-generator-assets.openapi.json) |
 | 页面/平台 · 优化 | `GET /v1/projects/{projectId}/optimization/skill-generator/files/list` | `GET /api/skill-generator/files/list` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-generator/files/list/route.ts#L24) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-generator-assets.openapi.json) |
-| 页面/平台 · 优化 | `GET /v1/projects/{projectId}/optimization/skill-sessions` | `GET /api/skill-generator/sessions` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-generator/page.tsx#L538) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-generator/sessions/route.ts#L22)<br>`GET /api/skill-opt/sessions` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-opt/sessions/route.ts#L31)<br>`GET /api/skill-workbench/sessions` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/SkillWorkbenchShell.tsx#L343) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/route.ts#L27) | 契约稿 · ListSkillSessions · 200；按类型读取会话，分别核对三种会话返回的字段 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-workflows.openapi.json) |
+| 页面/平台 · 优化 | `GET /v1/projects/{projectId}/optimization/skill-sessions?kind=generator` | `GET /api/skill-generator/sessions` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-generator/page.tsx#L538) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-generator/sessions/route.ts#L22)<br>`GET /api/skill-opt/sessions` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-opt/sessions/route.ts#L31)<br>`GET /api/skill-workbench/sessions` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/SkillWorkbenchShell.tsx#L343) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/route.ts#L27) | 只返回生成会话，原 `opt`、`workbench` 类型已停用 · [生成契约](../../../apps/server/rest-interfaces/optimization/skill-workflows.openapi.json) |
 | 页面/平台 · 优化 | `POST /v1/projects/{projectId}/optimization/skill-generator/sessions` | `POST /api/skill-generator/sessions` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-generator/page.tsx#L665) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-generator/sessions/route.ts#L48) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-workflows.openapi.json) |
 | 页面/平台 · 优化 | `DELETE /v1/projects/{projectId}/optimization/skill-generator/sessions/{id}` | `DELETE /api/skill-generator/sessions/[id]` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-generator/page.tsx#L716) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-generator/sessions/%5Bid%5D/route.ts#L83) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-workflows.openapi.json) |
 | 页面/平台 · 优化 | `GET /v1/projects/{projectId}/optimization/skill-generator/sessions/{id}` | `GET /api/skill-generator/sessions/[id]` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-generator/page.tsx#L689) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-generator/sessions/%5Bid%5D/route.ts#L24) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-workflows.openapi.json) |
 | 页面/平台 · 优化 | `PATCH /v1/projects/{projectId}/optimization/skill-generator/sessions/{id}` | `PATCH /api/skill-generator/sessions/[id]` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-generator/page.tsx#L734) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-generator/sessions/%5Bid%5D/route.ts#L49) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-workflows.openapi.json) |
-| 页面/平台 · 优化 | `GET /v1/projects/{projectId}/optimization/skills` [契约](../../../apps/server/rest-interfaces/optimization/optimization.openapi.json)<br>`GET /v1/projects/{projectId}/optimization/skills/{name}/versions/{version}?includeFiles=true` [契约](../../../apps/server/rest-interfaces/optimization/optimization.openapi.json) | `GET /api/skill-management/skills` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/SkillWorkbenchShell.tsx#L270) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-management/skills/route.ts#L28) | 合并 · 分页和来源筛选复用 Skill 列表，带文件的版本快照用于预览及工作台绑定 |
-| 页面/平台 · 优化 | `POST /v1/projects/{projectId}/optimization/skill-opt/chat` | `POST /api/skill-opt/chat` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-opt/%5Bname%5D/%5Bversion%5D/page.tsx#L679) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-opt/chat/route.ts#L90) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-optimization-session.openapi.json) |
-| 页面/平台 · 优化 | `GET /v1/projects/{projectId}/optimization/skill-opt/plan` | `GET /api/skill-opt/plan` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-opt/%5Bname%5D/%5Bversion%5D/page.tsx#L945) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-opt/plan/route.ts#L277) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-optimization-session.openapi.json) |
-| 页面/平台 · 优化 | `POST /v1/projects/{projectId}/optimization/skill-opt/plan` | `POST /api/skill-opt/plan` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-opt/%5Bname%5D/%5Bversion%5D/page.tsx#L975) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-opt/plan/route.ts#L109) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-optimization-session.openapi.json) |
-| 页面/平台 · 优化 | `PATCH /v1/projects/{projectId}/optimization/skill-opt/plan/items/{id}` | `PATCH /api/skill-opt/plan/items/[id]` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-opt/plan/items/%5Bid%5D/route.ts#L38) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-optimization-session.openapi.json) |
-| 页面/平台 · 优化 | `POST /v1/projects/{projectId}/optimization/skill-opt/sessions` | `POST /api/skill-opt/sessions` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-opt/%5Bname%5D/%5Bversion%5D/page.tsx#L411) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-opt/sessions/route.ts#L68) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-optimization-session.openapi.json) |
-| 页面/平台 · 优化 | `DELETE /v1/projects/{projectId}/optimization/skill-opt/sessions/{id}` | `DELETE /api/skill-opt/sessions/[id]` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-opt/%5Bname%5D/%5Bversion%5D/page.tsx#L469) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-opt/sessions/%5Bid%5D/route.ts#L85) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-optimization-session.openapi.json) |
-| 页面/平台 · 优化 | `GET /v1/projects/{projectId}/optimization/skill-opt/sessions/{id}` | `GET /api/skill-opt/sessions/[id]` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-opt/%5Bname%5D/%5Bversion%5D/page.tsx#L444) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-opt/sessions/%5Bid%5D/route.ts#L28) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-optimization-session.openapi.json) |
-| 页面/平台 · 优化 | `PATCH /v1/projects/{projectId}/optimization/skill-opt/sessions/{id}` | `PATCH /api/skill-opt/sessions/[id]` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-opt/sessions/%5Bid%5D/route.ts#L54) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-optimization-session.openapi.json) |
-| 页面/平台 · 优化 | `POST /v1/projects/{projectId}/optimization/skill-opt/sessions/{id}/iterations` | `POST /api/skill-opt/sessions/[id]/iterations` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-opt/%5Bname%5D/%5Bversion%5D/page.tsx#L897) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-opt/sessions/%5Bid%5D/iterations/route.ts#L39) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-optimization-session.openapi.json) |
-| 页面/平台 · 优化 | `POST /v1/projects/{projectId}/optimization/skill-opt/sessions/{id}/iterations/{draftNumber}/apply` | `POST /api/skill-opt/sessions/[id]/iterations/[draftNumber]/apply` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-opt/%5Bname%5D/%5Bversion%5D/page.tsx#L1480) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-opt/sessions/%5Bid%5D/iterations/%5BdraftNumber%5D/apply/route.ts#L49) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-optimization-session.openapi.json) |
-| 页面/平台 · 优化 | `POST /v1/projects/{projectId}/optimization/skill-workbench/sessions` | `POST /api/skill-workbench/sessions` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/SkillWorkbenchShell.tsx#L401) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/route.ts#L40) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-workbench-writes.openapi.json) |
-| 页面/平台 · 优化 | `GET /v1/projects/{projectId}/optimization/skill-workbench/sessions/{id}` | `GET /api/skill-workbench/sessions/[id]` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/GenerationConversation.tsx#L228) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/%5Bid%5D/route.ts#L28) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-workbench.openapi.json) |
-| 页面/平台 · 优化 | `PATCH /v1/projects/{projectId}/optimization/skill-workbench/sessions/{id}` | `PATCH /api/skill-workbench/sessions/[id]` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/SkillWorkbenchShell.tsx#L466) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/%5Bid%5D/route.ts#L49) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-workbench.openapi.json) |
-| 页面/平台 · 优化 | `PUT /v1/projects/{projectId}/optimization/skill-workbench/sessions/{id}/context` | `PUT /api/skill-workbench/sessions/[id]/context` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/SkillWorkbenchShell.tsx#L445) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/%5Bid%5D/context/route.ts#L22) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-workbench-writes.openapi.json) |
-| 页面/平台 · 优化 | `GET /v1/projects/{projectId}/optimization/skill-workbench/sessions/{id}/generation` | `GET /api/skill-workbench/sessions/[id]/generation` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/GenerationConversation.tsx#L88) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/%5Bid%5D/generation/route.ts#L26) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-workbench-writes.openapi.json) |
-| 页面/平台 · 优化 | `POST /v1/projects/{projectId}/optimization/skill-workbench/sessions/{id}/generation` | `POST /api/skill-workbench/sessions/[id]/generation` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/SkillWorkbenchShell.tsx#L754) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/%5Bid%5D/generation/route.ts#L40) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-workbench-writes.openapi.json) |
-| 页面/平台 · 优化 | `GET /v1/projects/{projectId}/optimization/skill-workbench/sessions/{id}/optimization` | `GET /api/skill-workbench/sessions/[id]/optimization` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/OptimizationConversation.tsx#L262) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/%5Bid%5D/optimization/route.ts#L27) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-workbench-writes.openapi.json) |
-| 页面/平台 · 优化 | `POST /v1/projects/{projectId}/optimization/skill-workbench/sessions/{id}/optimization` | `POST /api/skill-workbench/sessions/[id]/optimization` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/OptimizationConversation.tsx#L407) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/%5Bid%5D/optimization/route.ts#L41) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-workbench-writes.openapi.json) |
-| 页面/平台 · 优化 | `POST /v1/projects/{projectId}/optimization/skill-workbench/sessions/{id}/publish` | `POST /api/skill-workbench/sessions/[id]/publish` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/SkillWorkbenchShell.tsx#L830) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/%5Bid%5D/publish/route.ts#L23) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-workbench-writes.openapi.json) |
-| 页面/平台 · 优化 | `GET /v1/projects/{projectId}/optimization/skill-workbench/sessions/{id}` [契约](../../../apps/server/rest-interfaces/optimization/skill-workbench.openapi.json) | `GET /api/skill-workbench/sessions/[id]/tasks` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/%5Bid%5D/tasks/route.ts#L28) | 合并 · 工作台从会话详情的 tasks 取得相同任务编号、状态及证据 |
-| 页面/平台 · 优化 | `POST /v1/projects/{projectId}/optimization/skill-workbench/sessions/{id}/tasks` | `POST /api/skill-workbench/sessions/[id]/tasks` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/%5Bid%5D/tasks/route.ts#L49) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-workbench.openapi.json) |
-| 页面/平台 · 优化 | `POST /v1/projects/{projectId}/optimization/skill-workbench/sessions/{id}/upload` | `POST /api/skill-workbench/sessions/[id]/upload` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/SkillWorkbenchShell.tsx#L657) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/%5Bid%5D/upload/route.ts#L26) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-workbench-writes.openapi.json) |
-| 页面/平台 · 优化 | `GET /v1/projects/{projectId}/optimization/skill-workbench/skills/{name}/optimizations` | `GET /api/skill-workbench/skills/[name]/optimizations` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/SkillWorkbenchShell.tsx#L517) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/skills/%5Bname%5D/optimizations/route.ts#L34) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-candidates.openapi.json) |
-| 页面/平台 · 优化 | `POST /v1/projects/{projectId}/optimization/skill-workbench/skills/{name}/optimizations` | `POST /api/skill-workbench/skills/[name]/optimizations` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/skills/%5Bname%5D/optimizations/route.ts#L58) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-candidates.openapi.json) |
+| 页面/平台 · 优化 | `GET /v1/projects/{projectId}/optimization/skills` [契约](../../../apps/server/rest-interfaces/optimization/optimization.openapi.json)<br>`GET /v1/projects/{projectId}/optimization/skills/{name}/versions/{version}?includeFiles=true` [契约](../../../apps/server/rest-interfaces/optimization/optimization.openapi.json) | `GET /api/skill-management/skills` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/SkillWorkbenchShell.tsx#L270) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-management/skills/route.ts#L28) | 合并 · 分页和来源筛选复用 Skill 列表，带文件的版本快照用于预览和版本核对 |
+| 页面/平台 · 优化 | 已停用 | `POST /api/skill-opt/chat` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-opt/%5Bname%5D/%5Bversion%5D/page.tsx#L679) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-opt/chat/route.ts#L90) | 旧对话和草稿流程已停用。可根据诊断或实验优化点[生成候选](../../../apps/server/rest-interfaces/optimization/optimization.openapi.json) |
+| 页面/平台 · 优化 | 已停用 | `GET /api/skill-opt/plan` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-opt/%5Bname%5D/%5Bversion%5D/page.tsx#L945) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-opt/plan/route.ts#L277) | 旧对话和草稿流程已停用。可根据诊断或实验优化点[生成候选](../../../apps/server/rest-interfaces/optimization/optimization.openapi.json) |
+| 页面/平台 · 优化 | 已停用 | `POST /api/skill-opt/plan` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-opt/%5Bname%5D/%5Bversion%5D/page.tsx#L975) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-opt/plan/route.ts#L109) | 旧对话和草稿流程已停用。可根据诊断或实验优化点[生成候选](../../../apps/server/rest-interfaces/optimization/optimization.openapi.json) |
+| 页面/平台 · 优化 | 已停用 | `PATCH /api/skill-opt/plan/items/[id]` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-opt/plan/items/%5Bid%5D/route.ts#L38) | 旧对话和草稿流程已停用。可根据诊断或实验优化点[生成候选](../../../apps/server/rest-interfaces/optimization/optimization.openapi.json) |
+| 页面/平台 · 优化 | 已停用 | `POST /api/skill-opt/sessions` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-opt/%5Bname%5D/%5Bversion%5D/page.tsx#L411) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-opt/sessions/route.ts#L68) | 旧对话和草稿流程已停用。可根据诊断或实验优化点[生成候选](../../../apps/server/rest-interfaces/optimization/optimization.openapi.json) |
+| 页面/平台 · 优化 | 已停用 | `DELETE /api/skill-opt/sessions/[id]` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-opt/%5Bname%5D/%5Bversion%5D/page.tsx#L469) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-opt/sessions/%5Bid%5D/route.ts#L85) | 旧对话和草稿流程已停用。可根据诊断或实验优化点[生成候选](../../../apps/server/rest-interfaces/optimization/optimization.openapi.json) |
+| 页面/平台 · 优化 | 已停用 | `GET /api/skill-opt/sessions/[id]` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-opt/%5Bname%5D/%5Bversion%5D/page.tsx#L444) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-opt/sessions/%5Bid%5D/route.ts#L28) | 旧对话和草稿流程已停用。可根据诊断或实验优化点[生成候选](../../../apps/server/rest-interfaces/optimization/optimization.openapi.json) |
+| 页面/平台 · 优化 | 已停用 | `PATCH /api/skill-opt/sessions/[id]` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-opt/sessions/%5Bid%5D/route.ts#L54) | 旧对话和草稿流程已停用。可根据诊断或实验优化点[生成候选](../../../apps/server/rest-interfaces/optimization/optimization.openapi.json) |
+| 页面/平台 · 优化 | 已停用 | `POST /api/skill-opt/sessions/[id]/iterations` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-opt/%5Bname%5D/%5Bversion%5D/page.tsx#L897) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-opt/sessions/%5Bid%5D/iterations/route.ts#L39) | 旧对话和草稿流程已停用。可根据诊断或实验优化点[生成候选](../../../apps/server/rest-interfaces/optimization/optimization.openapi.json) |
+| 页面/平台 · 优化 | 已停用 | `POST /api/skill-opt/sessions/[id]/iterations/[draftNumber]/apply` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-opt/%5Bname%5D/%5Bversion%5D/page.tsx#L1480) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-opt/sessions/%5Bid%5D/iterations/%5BdraftNumber%5D/apply/route.ts#L49) | 旧对话和草稿流程已停用。可根据诊断或实验优化点[生成候选](../../../apps/server/rest-interfaces/optimization/optimization.openapi.json) |
+| 页面/平台 · 优化 | 已停用 | `POST /api/skill-workbench/sessions` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/SkillWorkbenchShell.tsx#L401) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/route.ts#L40) | 旧工作台会话已停用。生成操作见[独立生成页](../../../apps/server/rest-interfaces/optimization/skill-workflows.openapi.json) |
+| 页面/平台 · 优化 | 已停用 | `GET /api/skill-workbench/sessions/[id]` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/GenerationConversation.tsx#L228) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/%5Bid%5D/route.ts#L28) | 旧工作台会话已停用。生成操作见[独立生成页](../../../apps/server/rest-interfaces/optimization/skill-workflows.openapi.json) |
+| 页面/平台 · 优化 | 已停用 | `PATCH /api/skill-workbench/sessions/[id]` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/SkillWorkbenchShell.tsx#L466) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/%5Bid%5D/route.ts#L49) | 旧工作台会话已停用。生成操作见[独立生成页](../../../apps/server/rest-interfaces/optimization/skill-workflows.openapi.json) |
+| 页面/平台 · 优化 | 已停用 | `PUT /api/skill-workbench/sessions/[id]/context` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/SkillWorkbenchShell.tsx#L445) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/%5Bid%5D/context/route.ts#L22) | 旧工作台会话已停用。生成操作见[独立生成页](../../../apps/server/rest-interfaces/optimization/skill-workflows.openapi.json) |
+| 页面/平台 · 优化 | 已停用 | `GET /api/skill-workbench/sessions/[id]/generation` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/GenerationConversation.tsx#L88) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/%5Bid%5D/generation/route.ts#L26) | 旧工作台会话已停用。生成操作见[独立生成页](../../../apps/server/rest-interfaces/optimization/skill-workflows.openapi.json) |
+| 页面/平台 · 优化 | 已停用 | `POST /api/skill-workbench/sessions/[id]/generation` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/SkillWorkbenchShell.tsx#L754) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/%5Bid%5D/generation/route.ts#L40) | 旧工作台会话已停用。生成操作见[独立生成页](../../../apps/server/rest-interfaces/optimization/skill-workflows.openapi.json) |
+| 页面/平台 · 优化 | 已停用 | `GET /api/skill-workbench/sessions/[id]/optimization` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/OptimizationConversation.tsx#L262) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/%5Bid%5D/optimization/route.ts#L27) | 旧工作台会话已停用。生成操作见[独立生成页](../../../apps/server/rest-interfaces/optimization/skill-workflows.openapi.json) |
+| 页面/平台 · 优化 | 已停用 | `POST /api/skill-workbench/sessions/[id]/optimization` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/OptimizationConversation.tsx#L407) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/%5Bid%5D/optimization/route.ts#L41) | 旧工作台会话已停用。生成操作见[独立生成页](../../../apps/server/rest-interfaces/optimization/skill-workflows.openapi.json) |
+| 页面/平台 · 优化 | 已停用 | `POST /api/skill-workbench/sessions/[id]/publish` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/SkillWorkbenchShell.tsx#L830) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/%5Bid%5D/publish/route.ts#L23) | 旧工作台会话已停用。生成操作见[独立生成页](../../../apps/server/rest-interfaces/optimization/skill-workflows.openapi.json) |
+| 页面/平台 · 优化 | 已停用 | `GET /api/skill-workbench/sessions/[id]/tasks` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/%5Bid%5D/tasks/route.ts#L28) | 旧工作台会话已停用。生成操作见[独立生成页](../../../apps/server/rest-interfaces/optimization/skill-workflows.openapi.json) |
+| 页面/平台 · 优化 | 已停用 | `POST /api/skill-workbench/sessions/[id]/tasks` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/%5Bid%5D/tasks/route.ts#L49) | 旧工作台会话已停用。生成操作见[独立生成页](../../../apps/server/rest-interfaces/optimization/skill-workflows.openapi.json) |
+| 页面/平台 · 优化 | 已停用 | `POST /api/skill-workbench/sessions/[id]/upload` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/SkillWorkbenchShell.tsx#L657) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/sessions/%5Bid%5D/upload/route.ts#L26) | 旧工作台会话已停用。生成操作见[独立生成页](../../../apps/server/rest-interfaces/optimization/skill-workflows.openapi.json) |
+| 页面/平台 · 优化 | `GET /v1/projects/{projectId}/optimization/skill-workbench/skills/{name}/optimizations` | `GET /api/skill-workbench/skills/[name]/optimizations` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/SkillWorkbenchShell.tsx#L517) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/skills/%5Bname%5D/optimizations/route.ts#L34) | 按版本查询候选，可按 `diagnosisId` 筛选或用 `downloadCandidate` 下载 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-candidates.openapi.json) |
+| 页面/平台 · 优化 | `POST /v1/projects/{projectId}/optimization/candidates` | `POST /api/skill-workbench/skills/[name]/optimizations` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/skills/%5Bname%5D/optimizations/route.ts#L58) | 按诊断或实验优化点生成候选 · [优化契约](../../../apps/server/rest-interfaces/optimization/optimization.openapi.json) |
 | 页面/平台 · 优化 | `POST /v1/projects/{projectId}/optimization/skill-workbench/skills/{name}/optimizations/{recordId}/abandon` | `POST /api/skill-workbench/skills/[name]/optimizations/[recordId]/abandon` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/SkillWorkbenchShell.tsx#L564) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/skills/%5Bname%5D/optimizations/%5BrecordId%5D/abandon/route.ts#L25) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-candidates.openapi.json) |
 | 页面/平台 · 优化 | `POST /v1/projects/{projectId}/optimization/skill-workbench/skills/{name}/optimizations/{recordId}/publish` | `POST /api/skill-workbench/skills/[name]/optimizations/[recordId]/publish` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skill-workbench/SkillWorkbenchShell.tsx#L602) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/skills/%5Bname%5D/optimizations/%5BrecordId%5D/publish/route.ts#L23) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-candidates.openapi.json) |
 | 页面/平台 · 优化 | `POST /v1/projects/{projectId}/optimization/skill-workbench/skills/{name}/optimizations/{recordId}/retest` | `POST /api/skill-workbench/skills/[name]/optimizations/[recordId]/retest` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skill-workbench/skills/%5Bname%5D/optimizations/%5BrecordId%5D/retest/route.ts#L22) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-candidates.openapi.json) |
@@ -928,8 +987,8 @@ flowchart LR
 | 页面/平台 · 优化 | `POST /v1/projects/{projectId}/optimization/skills/upload` | `POST /api/skills/upload` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skills/SkillCatalogV2.tsx#L587) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skills/upload/route.ts#L34) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-library-writes.openapi.json) |
 | 页面/平台 · 优化 | `POST /v1/projects/{projectId}/optimization/candidates` | 新增能力 | 契约稿 · OptimizationService_propose · 201 · [已有实现](../../../apps/server/rest-interfaces/optimization/optimization.openapi.json) |
 | 页面/平台 · 优化 | `POST /v1/projects/{projectId}/optimization/candidates/{candidateId}/retests` | 新增能力 | 契约稿 · OptimizationService_retest · 202 · [已有实现](../../../apps/server/rest-interfaces/optimization/optimization.openapi.json) |
-| 页面/平台 · 优化 | `GET /v1/projects/{projectId}/optimization/skill-library/{name}/optimization-points` | `GET /api/skills/by-name/[name]/optimization-points` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skills/by-name/%5Bname%5D/optimization-points/route.ts#L38) | 建议的新地址 · 继续按名称查找；核对来源、可见性及此操作特有的返回值。 · [已有实现](../../../apps/server/rest-interfaces/optimization/optimization.openapi.json) |
-| 页面/平台 · 优化 | `PATCH /v1/projects/{projectId}/optimization/skill-library/{name}/optimization-points/resolve` | `PATCH /api/skills/by-name/[name]/optimization-points/resolve` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-opt/%5Bname%5D/%5Bversion%5D/page.tsx#L837) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skills/by-name/%5Bname%5D/optimization-points/resolve/route.ts#L34) | 建议的新地址 · 继续按名称查找；核对来源、可见性及此操作特有的返回值。 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-optimization-session.openapi.json) |
+| 页面/平台 · 优化 | 已停用 | `GET /api/skills/by-name/[name]/optimization-points` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skills/by-name/%5Bname%5D/optimization-points/route.ts#L38) | 旧优化点接口已停用。优化点由[评测实验](../../../apps/server/rest-interfaces/evaluation/workbench-evaluation.openapi.json)中的诊断产生 |
+| 页面/平台 · 优化 | 已停用 | `PATCH /api/skills/by-name/[name]/optimization-points/resolve` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-opt/%5Bname%5D/%5Bversion%5D/page.tsx#L837) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skills/by-name/%5Bname%5D/optimization-points/resolve/route.ts#L34) | 旧优化点接口已停用。优化点由[评测实验](../../../apps/server/rest-interfaces/evaluation/workbench-evaluation.openapi.json)中的诊断产生 |
 | 页面/平台 · 优化 | `GET /v1/projects/{projectId}/optimization/skills/by-name?name={name}&sourceOwner={owner}&previewVersion={version}` [契约](../../../apps/server/rest-interfaces/optimization/skill-library.openapi.json) | `GET /api/skills/by-name/[name]/versions` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skills/by-name/%5Bname%5D/versions/route.ts#L22) | 合并 · 按名称和来源选取 Skill，在同一详情读取版本列表和预览版本 |
 | 页面/平台 · 优化 | `GET /v1/projects/{projectId}/optimization/skills/{name}/versions/{version}/files/{path}?sourceOwner={owner}` [契约](../../../apps/server/rest-interfaces/optimization/optimization.openapi.json) | `GET /api/skills/by-name/[name]/versions/[version]/files/[...path]` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skills/by-name/%5Bname%5D/versions/%5Bversion%5D/files/%5B...path%5D/route.ts#L22) | 合并 · 通用版本文件接口以 sourceOwner 指定来源，保留文件预览 |
 | 页面/平台 · 优化 | `POST /v1/projects/{projectId}/optimization/skills/{name}/activate` | `POST /api/skills/[id]/activate` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/skills/SkillCatalogV2.tsx#L2980) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/skills/%5Bid%5D/activate/route.ts#L23) | 建议的新地址 · 按公开 Skill 名定位，验证 owner、版本、可见性与原操作一致。 · [已有实现](../../../apps/server/rest-interfaces/optimization/skill-library-writes.openapi.json) |
@@ -1059,11 +1118,3 @@ flowchart LR
 | 平台 · 诊断 | — | `DELETE /api/debug/history` 未静态定位 · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/debug/history/route.ts#L83) | 旧入口固定返回 501，建议省略；按 ID 删除保留。 |
 
 **切换条件。** 多个旧接口合为一个时，逐一用原调用方的请求验证新接口。一个旧接口拆成多个时，逐一验证原来的每种操作。设备侧验证收件确认、执行进度、最终结果和断线后的重新发送；安装交付比对参数、文件、MIME 和编码。切换时同步更新采集器 endpoint、OAuth 回调地址和其他调用方配置。
-
-### Skill 工作台增量修复与调用记录
-
-- 工作台会话读取与修复提交返回的 `WorkbenchTask.repairProgress` 为可选字段，契约见 `apps/server/rest-interfaces/optimization/skill-workbench.openapi.json`。包含调用次数、批次、恢复原因、阶段、涉及问题数、变更文件数和按顺序排列的模型调用用量。供应商没有返回的字段保持缺失，推理 token 不额外累加。旧记录可继续读取。
-- optimization 的 `SkillEditService` 以不可变文件快照及评估证据作为输入。模型协议为 `{summary, edits:[{path, operation, oldText, newText, issueIds}]}`。F1 等局部编号按批次映射到原问题。只允许唯一原文的局部替换、插入和删除。手动优化另可新增文件。相互覆盖、跨范围和不完整的变更整体拒绝。前端仍然只消费完整的候选快照。
-- evaluation 的修复工作进程在有效租约内把进度写入现有 `state_json`，先登记调用再访问供应商。每次修复最多一次恢复、总计四次串行请求，每次最多 120 秒，执行预算 300 秒。租约中断后如已登记外部调用，接管方保留记录并要求手动重试，不重放结果未知的调用。取消或失去租约后不得写入候选。
-- 通过原有修复接口和新的幂等键重试失败任务。同一评估、同一幂等键不另起任务。原文件摘要和模型修订必须与基准一致。候选生成后进入待复评，只有复评通过才能按原发布规则由用户确认发布。实验请求不自动改变输入或重试。
-- 候选列表返回已保存的复评结果。新版 RetestOutcome 可返回 blockingIssues 和 rulesRegressed，分别说明当前高风险问题与规则分数是否下降。历史记录缺失明细时保留原始判定。

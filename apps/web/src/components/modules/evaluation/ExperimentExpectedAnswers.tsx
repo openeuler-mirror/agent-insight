@@ -1,5 +1,7 @@
 'use client';
 
+import { FlowPage } from './ExperimentFlow';
+
 import Link from 'next/link';
 import { Pencil, Save } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -420,6 +422,7 @@ export function TraceExpectedAnswers({ projectId, name, agentName, dataset, case
   const editor = useId();
   const previews = useTracePreviews(projectId, mappings);
   const [expanded, setExpanded] = useState<string>();
+  const [page,setPage] = useState(1);
   const [draft, setDraft] = useState('');
   const selected = cases.flatMap(item => {
     const evidence = mappings.get(item.id);
@@ -429,6 +432,8 @@ export function TraceExpectedAnswers({ projectId, name, agentName, dataset, case
     return [{ ...item, evidence, input, preview, answer: evidence.referenceOutput ?? item.expectedOutput,
       catalog: Boolean(item.values && hasEvaluationCatalog(item.values)) }];
   });
+  const pages = Math.max(1, Math.ceil(selected.length/6));
+  const current = Math.min(page, pages);
   const annotated = selected.filter(item => item.answer.trim()).length;
   const catalogCount = selected.filter(item => item.catalog || item.evidence.contextSource).length;
   const targets = selected.flatMap(item => item.preview && (item.preview.input || item.input) ? [{
@@ -459,7 +464,7 @@ export function TraceExpectedAnswers({ projectId, name, agentName, dataset, case
     </div>
     {!selected.length && <p className="text-sm text-foreground-muted">{t(key + 'noSelectedCases')}</p>}
     <ul className="space-y-2">
-      {selected.map(({ id, input, answer, expectedOutput, values, evidence, preview, catalog }) => {
+      {selected.slice((current-1)*6,current*6).map(({ id, input, answer, expectedOutput, values, evidence, preview, catalog }) => {
         const open = id === expanded;
         const annotation = Boolean(answer.trim());
         const hasCatalog = catalog || Boolean(evidence.contextSource);
@@ -521,5 +526,6 @@ export function TraceExpectedAnswers({ projectId, name, agentName, dataset, case
         </li>;
       })}
     </ul>
+    <FlowPage page={current} count={pages} onPage={setPage} />
   </section>;
 }

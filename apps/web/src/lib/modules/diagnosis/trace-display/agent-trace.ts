@@ -359,7 +359,7 @@ export function buildAgentCallTree(interactions: RawInteraction[], rootSessionId
     let nodeIdCounter = 0;
     const nextId = () => `n${++nodeIdCounter}`;
 
-    const rootAgentName = interactions[0]?.teamRoot || interactions.find(i => i.agent)?.agent || 'Agent';
+    const rootAgentName = interactions[0]?.teamRoot || interactions.find(i => i.agent)?.agent || '';
     const root: AgentNode = makeNode({
         id: nextId(),
         agentName: rootAgentName,
@@ -518,7 +518,7 @@ export function buildAgentCallTree(interactions: RawInteraction[], rootSessionId
         const isProjectedSubUser = it.role === 'user' && !!it.trace_relation;
         const isSub = (it.teamChild || isProjectedSubUser || it.trace_kind === 'user' || it.role === 'opencode' || it.role === 'subagent' || it.role === 'trace' || it.role === 'skill') && !!it.subagent_session_id;
         const sid = isSub ? (it.subagent_session_id as string) : 'TOP';
-        const agentName = it.agent || (isSub ? (it.subagent_name || 'Subagent') : rootAgentName);
+        const agentName = it.agent || (isSub ? (it.subagent_name || '') : rootAgentName);
 
         let host: AgentNode | undefined;
 
@@ -625,7 +625,7 @@ export function buildAgentCallTree(interactions: RawInteraction[], rootSessionId
         // Record this interaction on host (regular path)
         host.interactionIndices.push(idx);
         host.stats.interactions++;
-        if (host.agentName === 'Agent' && agentName) host.agentName = agentName;
+        if (!host.agentName && agentName) host.agentName = agentName;
 
         // Convert this interaction into events
         const events = interactionToEvents(it, idx);

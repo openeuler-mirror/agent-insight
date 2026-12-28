@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { readOpenCodeSkillProfile, resolveOpenCodeAgent } from '../../../../apps/client/src/capabilities/execution/device-platforms';
 import { setTimeout as delay } from 'node:timers/promises';
 import { nativeHarborPython } from '../../../../apps/client/src/capabilities/execution/harbor-runtime';
 import { createNativeOpenCodeEvaluationRuntime } from '../../../../apps/client/src/capabilities/execution/native-opencode-evaluation';
@@ -165,6 +166,58 @@ test('terminates the local process at the device command timeout', async t => {
   const { runtime } = await fixture(t);
   await assert.rejects(runtime.execute({ ...input, prompt: 'timeout', timeoutMs: 500 }), error =>
     error instanceof ApplicationError && error.definition.code === 'DEVICE_OPENCODE_TIMEOUT');
+});
+
+test('concurrent Skill profile reads do not start competing standalone servers against one OpenCode database', async t => {
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'native-opencode-profile-test-')));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  await mkdir(join(cwd, 'plugins'));
+  await writeFile(join(cwd, 'plugins', 'opencode-collector.js'), '');
+  const binary = join(cwd, 'opencode');
+  await writeFile(binary, `#!/usr/bin/env node
+const fs = require('node:fs');
+const lock = __dirname + '/state.lock';
+try { fs.mkdirSync(lock); }
+catch { fs.writeFileSync(__dirname + '/overlap','locked'); process.exit(1); }
+setTimeout(() => {
+  fs.rmdirSync(lock);
+  console.log(JSON.stringify(process.argv.includes('config.get')
+    ? [{ type:'directory', path:__dirname }]
+    : [{ id:'orders', mode:'primary' }]));
+}, 90);
+`, { mode: 0o700 });
+  const profiles = await Promise.all([readOpenCodeSkillProfile(binary, 'orders'), readOpenCodeSkillProfile(binary, 'orders')]);
+  await assert.rejects(readFile(join(cwd,'overlap')), { code:'ENOENT' });
+  assert.ok(profiles.every(profile => profile?.collector === join(cwd,'plugins','opencode-collector.js')));
+});
+
+test('an empty OpenCode 2 agent catalog permits only the unmodified built-in build Agent', async t => {
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'native-opencode-empty-catalog-')));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const binary = join(cwd, 'opencode');
+  const settings = join(cwd, 'profile.json');
+  await writeFile(binary, `#!/usr/bin/env node
+const state = require('./profile.json');
+if (process.argv.includes('--version')) console.log(state.version);
+else if (process.argv.includes('agent.list')) console.log(JSON.stringify(state.catalog));
+else if (process.argv.includes('config.get')) console.log(JSON.stringify([{type: 'document', info: state.info}]));
+else process.exitCode = 1;
+`, { mode: 0o700 });
+  const load = (id = 'build') => resolveOpenCodeAgent(binary, id, new AbortController().signal);
+  const state = (changes: object) => writeFile(settings, JSON.stringify({ version: '2.0.32', catalog: [], info: {}, ...changes }));
+  await state({});
+  assert.deepEqual(JSON.parse(await load()), { mode: 'primary' });
+  await assert.rejects(load('unlisted'), /DEVICE_OPENCODE_AGENT_UNAVAILABLE/);
+  for (const entry of [
+    { info: { agents: { build: { disabled: true } } } },
+    { catalog: [{ id: 'build', mode: 'primary', hidden: true }] },
+    { catalog: [{ id: 'build', mode: 'primary', disabled: true }] },
+    { catalog: [{ id: 'other', mode: 'primary' }] },
+    { info: null }, { version: '1.0.0' }, { catalog: null },
+  ]) {
+    await state(entry);
+    await assert.rejects(load(), /DEVICE_OPENCODE_AGENT_UNAVAILABLE/);
+  }
 });
 
 test('a failed Harbor launch cannot start OpenCode through a fallback', async t => {

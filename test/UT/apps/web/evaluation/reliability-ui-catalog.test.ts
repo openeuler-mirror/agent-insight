@@ -98,8 +98,8 @@ test('web UI components preserve timeoutSeconds upper bound 3600 and reliability
   assert.match(fields, /minTimeout = 30/);
   assert.match(fields, /min=\{minTimeout\} max=\{maxTimeout\}/);
   assert.match(benchmarkForm, /maxTimeout=\{usesTaskTimeout \? 86400 : 3600\}/);
-  assert.match(benchmarkForm, /!reliability && benchmark\?\.supportsAdditionalEvaluators/);
-  assert.match(benchmarkForm, /!reliability && additionalEvaluators\.length/);
+  assert.match(benchmarkForm, /const supportsAdditional = benchmark\?\.supportsAdditionalEvaluators/);
+  assert.match(benchmarkForm, /additionalEvaluators\.length && \{ additionalEvaluators \}/);
 
   const report = readWeb('components/modules/evaluation/HarborExperimentReport.tsx');
   assert.match(report, /<ReliabilityPanel summary=\{report\.reliability\} \/>/);

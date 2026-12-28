@@ -64,7 +64,9 @@ JiuwenSwarm 企业版共享 Worker 支持按会话注册 Trace 目标。中继�
 
 维护命令从旧 Storage Core 的一致性备份读取普通 Harbor 实验、当前 Case 的官方和追加评分、原始指标、人工修正和当前评论，校验制品摘要后按显式账号映射导入新版事务库。旧实验 ID 保持可访问。已由旧版命令导入的实验可从同一备份补录一次。补录只更新对应的旧 Case Run，同时保留新版已写入的反馈和已产生的运行。可读的冻结题目用于同配置重跑。仍在执行的旧任务保留为历史结果，并由新版独立发起新执行。
 
-Harbor 报告与普通实验共用整体表现卡片、Case 表格样式和分页。Benchmark 报告的 Harbor 行附带实验冻结清单中的 `instruction`，沿用 `caseId` 过滤器读取单题。独立 Case 页使用同一条结果呈现官方评分、Trace 与 Verifier 压缩包。已评测但缺少百分制得分时，页面可以展示记录中的原始 `reward`。`harbor-trial.json` 供平台核验和重评分使用。返回报告保留页码、每页条数和用例定位。
+普通 Harbor 报告与其他实验共用整体表现卡片、用例表和分页。开启可靠性评测后，顶部展示总体可靠性、一致性和鲁棒性，隐藏综合均分。用例表按运行列出扰动方式、执行进度与结果，追加评估器逐列展示，未出分时显示「-」。评估器较多时可横向滚动，左右固定任务信息和操作。
+
+Benchmark 报告的 Harbor 行附带实验冻结清单中的 `instruction`，沿用 `caseId` 过滤器读取单题。独立用例页使用同一条结果呈现官方评分、轨迹与 Verifier 压缩包。已评测但缺少百分制得分时，页面可以展示记录中的原始 `reward`。`harbor-trial.json` 供平台核验和重评分使用。返回报告保留页码、每页条数和用例定位。
 
 设备可在 Job 进度消息的 `startedRunIds` 同批附上 `startedAtByRunId`，记录每个 Trial 启动标记的 Unix 毫秒时间。服务端按 Run ID 合并重复上报，旧客户端仍按消息接收时间计时。
 
@@ -76,7 +78,7 @@ Harbor 报告与普通实验共用整体表现卡片、Case 表格样式和分�
 
 创建实验时冻结追加评估器的标识和版本。对已发布的自定义 LLM 评估器，同时冻结 Prompt、模型和 Skill 内容。官方结果提交时登记追加评分，独立后台任务按 Case Run 领取，通过持久化租约保护写回。必要时等待 Trace 完成索引，最多两分钟。同一次作答尚未完成的追加评估器共用冻结的 Trace 和输出，通过一次 `evaluateExperimentCase` 提交给同一个服务端评分 Trial。每组评分的总时间预算按有效评估器数乘以 90 秒计算，仍受 Harbor 评分超时限制。单项失败或不可用时，其他项可以正常计分。整批结果由持有租约的 Worker 一次写回。中断恢复保留已入库的结果，单项重评只提交选中的评估器。
 
-Skill A/B 的两次作答各自创建评分 Trial。Worker 用 `datasetCaseId` 查原题，用各自的 `caseId` 记录结果，用执行 Run ID 关联 Trace 快照和重评记录。未分组时沿用原题 ID。
+已有 Skill A/B 计划的两次作答各自创建评分 Trial。Worker 用 `datasetCaseId` 查原题，用各自的 `caseId` 记录结果，用执行 Run ID 关联 Trace 快照和重评记录。未分组时沿用原题 ID。
 
 官方分数及聚合指标独立发布，追加结果复用现有实验报告的 `results`。Case 故障诊断通过现有接口读取该题的官方和追加评分。同配置复用沿用评估器版本，重跑 Case 使用新 Run 的 Trace。
 
@@ -94,13 +96,13 @@ Harbor 的有限数值 reward 在 0 至 1 之间时折算为百分制。仅两�
 
 ## Benchmark 作答时加载 Skill
 
-带有 `plan.agentSkill` 的 Benchmark 只在对应 Skill 版本的实验记录中展示。普通实验列表在计数和分页前排除这些记录。两处共用 Harbor 的执行和报告接口。
+新建实验时，在「基于数据集评测」中指定 Skill 版本后，向导只允许选择支持该配置的评测集。当前向导不为新选的 Harbor Benchmark 配置 Skill 分组。比较两版 Skill 的效果时，分别使用同一组普通用例和评估器运行，再从实验列表进入「实验对比」。需要重新执行原计划时使用「重跑」，需要调整配置时使用「复制」。
 
-Skill 实验与普通实验共用列表操作。点击实验名称或所在行查看详情。「同配置实验」重新检查执行环境并复用原实验的快照。「复用评测配置」在当前 Skill 工作台回填原计划，由用户确认后创建新实验并重新固定版本内容。排队或运行中显示「停止并删除」，其他状态显示「删除」，均需确认。
+### 已有 Benchmark 的 Skill 快照与分组
 
-Skill 工作台的用例分析和 A/B 测试可选择已就绪的 Harbor Benchmark。工作台数据集列表通过 `datasetKind` 区分 `benchmark` 和 `ideal_output`，选中时直接确定向导流程。用例分析加载当前 Skill 版本。A/B 测试与工作台普通数据集共用版本选择，A 组选择当前工作版本或无 Skill，B 组选择可用版本或无 Skill。两组必须不同。两者复用 Benchmark 的设备准备、官方评估器、可选追加评估器和报告，按 Skill 名称及版本查询历史。触发分析仍使用带触发标签的评测集。普通实验和 Skill 实验均从待执行 Agent 和可选 Trace 中排除来源为 `evaluator` 的评分记录，链路跟踪保留这些记录。
+带有 `plan.agentSkill` 的 Benchmark 仍按已保存的计划执行并生成报告。实验目录在计数和分页前过滤带有该字段的原始 Benchmark 记录，避免重复列出。以下是这类计划的执行协议，保留对历史 A/B 分组的支持。
 
-Harbor Benchmark 的环境准备和创建请求使用相同的可选字段 `agentSkill = { name, version, compare, groups? }`。`version` 标识工作台版本并用于查询历史。开启对照时，`groups = { control, skill }` 依次指定 A、B 两组的版本号，`null` 表示不加载。省略 groups 的旧对照配置仍按 A 组不加载、B 组加载当前版本处理。显式分组要求客户端上报 `harborSkillGroups`，执行目标返回 `supportsSkillGroups`。设备通过 `benchmark.execute` 的 `harborAgentSkill` 声明支持，平台在执行目标上返回 `supportsAgentSkill`。选择进入准备摘要，服务端创建实验时从项目 Skill 库读取指定版本，按设备协议校验文件并保存私有快照。重试和同配置复制复用快照，公开计划只包含引用。
+Harbor Benchmark 的环境准备和创建请求使用相同的可选字段 `agentSkill = { name, version, compare, groups? }`。`version` 标识 Skill 版本并用于查询历史。开启对照时，`groups = { control, skill }` 依次指定 A、B 两组的版本号，`null` 表示不加载。省略 groups 的旧对照配置仍按 A 组不加载、B 组加载当前版本处理。显式分组要求客户端上报 `harborSkillGroups`，执行目标返回 `supportsSkillGroups`。设备通过 `benchmark.execute` 的 `harborAgentSkill` 声明支持，平台在执行目标上返回 `supportsAgentSkill`。选择进入准备摘要，服务端创建实验时从项目 Skill 库读取指定版本，按设备协议校验文件并保存私有快照。重试和重跑复用快照，公开计划只包含引用。
 
 Job 在 `plan.json` 中按组携带所选快照，旧配置沿用单份快照。开启对照时每题展开为两个独立 Trial，以原题 ID 配对，分别记录 `control` 和 `skill`。插件为每个 Trial 复制 Agent 配置，通过 Harbor 的 `agent.skills` 注入对应组的目录，未选择版本的组使用空列表。四个已有 Harness 在题目沙箱中验证工具结果，回执携带名称、版本、SKILL.md 摘要、组别和加载状态。服务端核对回执后才接收官方分数。此项验证依赖执行端提供的工具记录，无法证明 Agent 遵循了所有指令。
 
@@ -136,8 +138,8 @@ Job 在 `plan.json` 中按组携带所选快照，旧配置沿用单份快照。
 - 安装器凭登记后取得的采集 Key 调用 `GET /v1/platform/install-assets/harbor-runtime?file=linux-amd64.tar.gz`，ARM64 使用 `linux-arm64.tar.gz`。服务端从发布清单读取文件和 SHA-256，流式响应 `application/gzip`，返回 `Content-Length` 和 `X-Checksum-Sha256`。未认证返回 401，清单缺项或不支持的架构返回 404。客户端限制为 512 MiB，摘要不符时停止解压。
 - [设备运行时](../../apps/client/src/capabilities/execution/harbor-runtime.ts) 只检查环境并动态上报能力。普通实验检查 Harbor Trial 和环境接口，Benchmark 还需要 CLI、ATIF 和 Docker。v5 作答前单独预留 60 秒检查环境，服务端使用同一预算。缺失时提示重新运行安装命令，任务不触发安装。
 - [设备契约](../../packages/core/foundation/device-protocol/evaluation-execution.ts)统一使用 `evaluation.execute` v5。固定设备与注册设备共用同一执行入口。未指定具体 Agent 时由客户端解析本机 OpenCode 配置，默认选择 `build`。v5 的 `inventory` 按平台声明能力。OpenCode 使用 `skillSnapshot` 和 `multiTurn`，xiaoO 使用 `xiaooSkillSnapshot`，Jiuwen 个人版和企业版使用 `jiuwenSkillSnapshot`，未声明的能力默认关闭。服务端与设备端都校验任务要求。
-- Skill 用例分析和 A/B 测试复用 `parallelCases`。设备在 v5 的 `inventory` 上报 `parallelSkillCases: true` 并支持对应平台的 Skill 快照时才开放并发，旧设备上限为 1。触发分析直接调用模型，独立于设备能力。三种实验的 `executionConcurrency` 默认 1，最大 100，且不能超过执行目标上限。
-- Skill 工作台的每个实验由一个工作进程持有租约。一个并发名额覆盖一次作答或触发判定及后续评分，A/B 两侧各占一个名额。每条完成后独立保存结果并补入下一条，报告按原始顺序展示。取消或失去租约后停止补入，已保存的结果可用于恢复。
+- 指定 Skill 的设备实验和历史 A/B 分组共用 `parallelCases`。设备在 v5 的 `inventory` 上报 `parallelSkillCases: true` 并支持对应平台的 Skill 快照时才开放并发，旧设备上限为 1。触发分析直接调用模型，独立于设备能力。这些实验的 `executionConcurrency` 默认 1，最大 100，且不能超过执行目标上限。
+- 每个 Skill 实验由一个工作进程持有租约。触发分析的并发名额覆盖一次判定和评分。设备作答的名额按下文的异步流程释放，历史 A/B 两组分别占用名额。每条完成后独立保存结果并补入下一条，报告按原始顺序展示。取消或失去租约后停止补入，已保存的结果可用于恢复。
 - 同一项目、Run 和 Case 生成固定命令 ID。旧命令不再派发或执行。客户端持久化的历史回执沿 v5 通道补交，服务端按原命令版本、摘要、编号和投递次数校验。v5 成功回执必须携带源 Trial。历史回执不补造源 Trial。升级前排空旧队列。
 - [客户端](../../apps/client/src/capabilities/execution/harbor-native-trial.ts) 创建禁用评分的源 Trial，通过 `NativeEnvironment` 传递探测及作答请求。命令结果附带 `sourceTrial = { result, manifest, answerSha256 }`，上限 64 KiB。与 Trace 或原生会话回执共用原持久化队列，整个结果上限 2 MiB。本地完整归档留在设备。
 - [接收端](../../packages/core/evaluation/adapters/device-execution.ts) 校验派发身份、Harness、所选 Agent 和指定模型、环境、产物清单及回答摘要。服务端写入回答、源记录、接收时间和追踪回执，Case 进度与结果的可选 `sourceTrial` 只保存项目内的 `ArtifactRef`。需要轨迹的任务从接收时开始计算索引等待预算。超时后标记 `traceUnavailable`，文本项可继续，缺证项不计分。Jiuwen 的会话索引迟到时，单项重评可从归档中取回会话引用，按原用户身份重新匹配 Trace。
@@ -148,7 +150,7 @@ Job 在 `plan.json` 中按组携带所选快照，旧配置沿用单份快照。
 
 1. 服务端按剩余作答名额派题，普通实验设备命令带 `reportAnswerSaved: true`。客户端把完整回执原子写入本地队列并同步到磁盘，再通过 v5 的 `PROGRESS` 发送 `answer_saved`，同时恢复接单。每个客户端最多同时上传两份普通实验回执。
 2. 服务端按项目、设备、命令和投递次数校验通知。迁移 `074-device-result-saved.sql` 增加 `device_command_deliveries.result_saved`，已有命令默认为 0。已确认收件的命令收到通知后保持 `received`，回执附带 `resultSaved: true`。持有实验租约的进程据此释放一次作答名额。重复通知幂等。未收到通知时，终态回执也能释放名额。
-3. 完整 `RESULT` 通过校验后，服务端才使用回答和证据。设备收到终态确认后清理本地回执。断线重启只补交已保存的回执。每题独立等待所需的 Trace，证据就绪后才进入服务端评分池。Skill 用例分析和 A/B 测试复用普通实验的作答并发池、进度记录和 Case 评分流程。工作台继续管理 Skill 快照、分组、租约与 Watch Mode。
+3. 完整 `RESULT` 通过校验后，服务端才使用回答和证据。设备收到终态确认后清理本地回执。断线重启只补交已保存的回执。每题独立等待所需的 Trace，证据就绪后才进入服务端评分池。指定 Skill 的设备实验复用普通实验的作答并发池、进度记录和 Case 评分流程。Skill 评测服务管理快照、分组、租约与持续监听。
 4. 同一实验的作答、证据等待和评分共用可续期的实验租约。进度和结果写入均校验租约，取消或失去租约后停止补题。接管时沿用原命令和已保存的回答、评估项，跳过已完成的题。所有题处理结束后才结算实验。
 
 ### 普通实验结束后的 Trace 关联
@@ -161,11 +163,11 @@ Job 在 `plan.json` 中按组携带所选快照，旧配置沿用单份快照。
 
 迁移 `075-experiment-trace-links.sql` 为 `evaluation_experiments` 增加 `trace_links_json` 和有索引的 `trace_link_due_ms`。升级前的 Jiuwen 实验首次扫描时仅为有源 Trial 且缺少关联的用例开启一次补查窗口。
 
-### Skill 用例分析与 A/B 链路
+### Skill 作答与历史分组的执行链路
 
-[工作台](../../packages/core/evaluation/application/workbench-native.ts) 用设备适配器注入冻结的 Skill 快照和本次命令标识，调用普通实验的 `runCasePool`、`trackOrdinaryCase` 和 `evaluateExperimentCase`。A/B 按组保留独立 Case ID，设备命令标识还包含执行尝试编号。选择历史 Trace 做用例分析时保留所选 Trace 和 Span。A/B 选择历史输入时，每组重新作答并展示本组新链路。
+[Skill 评测服务](../../packages/core/evaluation/application/workbench-native.ts) 用设备适配器注入冻结的 Skill 快照和本次命令标识，调用普通实验的 `runCasePool`、`trackOrdinaryCase` 和 `evaluateExperimentCase`。历史 A/B 实验按组保留独立 Case ID，设备命令标识还包含执行尝试编号。选择历史 Trace 做用例分析时保留所选 Trace 和 Span。A/B 选择历史输入时，每组重新作答并展示本组新链路。
 
-工作台在 `evaluation_workbench_experiments.body_json` 的每个 Case 内保存已核验的回答、`sourceTrial`、`runtimeTraceId`、`progress` 和可选的 `traceLink`。保存作答后中断可直接恢复评分。评分先完成时，沿用 `due_at` 和工作台租约，批次释放后按普通实验的 120 秒窗口和 3 秒间隔补查，每次最多 4 题。写回前核对实验所有者、租约、Case ID 和源归档版本。首次读取缺少进度且有源归档的旧结果时，安排一次补查。取消、删除不再调度，整组重跑清空该组旧链路。公开报告和明细分别用 `traceLinksPending` 与 `progress.traceLinkPending` 提示刷新，均不暴露归档位置。
+服务端在 `evaluation_workbench_experiments.body_json` 的每个 Case 内保存已核验的回答、`sourceTrial`、`runtimeTraceId`、`progress` 和可选的 `traceLink`。保存作答后中断可直接恢复评分。评分先完成时，沿用 `due_at` 和实验租约，批次释放后按普通实验的 120 秒窗口和 3 秒间隔补查，每次最多 4 题。写回前核对实验所有者、租约、Case ID 和源归档版本。首次读取缺少进度且有源归档的旧结果时，安排一次补查。取消、删除不再调度，整组重跑清空该组旧链路。公开报告和明细分别用 `traceLinksPending` 与 `progress.traceLinkPending` 提示刷新，均不暴露归档位置。
 
 每个评分结果的 `traceId` 指向被测 Agent，`evaluationTraceId` 指向评估器。Verifier 回传单项起止时间，服务端核验奖励后登记预置评估器的 Trace。规则检查只记录实际评分区间，调用模型或工具时记录对应步骤。预置评估器的直连模型步骤按实际调用保存阶段、系统提示词、用户消息和模型回复，模型返回用量时一并记录。系统提示词最多保留 4000 个字符，用户消息与回复各保留 8000 个字符，过滤常见凭据格式，不额外保存附件、请求头或上游异常原文。历史步骤只有计时时不推断输入输出。自定义评估器在容器内使用[内置 OpenCode 和受限 Skill 工具](evaluator-skill-runner.md)，核验后走 OpenCode 的 OTLP 采集链路。单项重评复用作答，只替换目标评分的评估链路。历史评分缺少计时数据时不生成推测的评估链路。
 
@@ -177,7 +179,7 @@ Job 在 `plan.json` 中按组携带所选快照，旧配置沿用单份快照。
 4. [XiaoO](../../extensions/evaluation/benchmarks/harbor/xiaoo_agent.py) 在临时配置中清空额外搜索目录，使用独立 HOME，将 Harbor 快照注册在工作区 `.xiaoo/skills`。采集器在截断前计算工具输出摘要，客户端比对 `skill` 工具的名称、正文及运行时附带的目录标记。验证后沿用服务端对 Skill Span 的检查。
 5. [JiuwenSwarm](../../extensions/evaluation/benchmarks/harbor/jiuwen_agent.py) 和 [JiuwenEnterprise](../../extensions/evaluation/benchmarks/harbor/jiuwen_enterprise_agent.py) 为每题新建会话。本地个人版使用 Trial 路径，远程及企业版通过网关 `file.upload_chunk` 写入会话上传目录，保留相对路径。每个文件须返回匹配的路径、上传编号和字节数。客户端只给模型指定入口路径，通过同一会话内的 `chat.tool_call` 和 `chat.tool_result` 配对验证 `read_file` 的路径和完整正文。此流程不修改共享 Skill 库。远程副本由网关按会话策略保留。
 6. Jiuwen 回执新增 `nativeTrace.skillEvidence`。实验组携带 `{name, version, contentSha256}`，服务端与任务快照核对。无 Skill 对照组必须明确返回 `null`，普通实验省略此字段。网关缺少工具事件或正文不完整时，实验组执行失败。
-7. A/B 两组分别创建 Trial。无 Skill 对照组传入空列表，发现加载 Skill 的证据时拒绝结果。普通实验未指定 `skillExecution` 时沿用用户配置。服务端重评复用答案和证据，不需要重新下载被测 Skill。评估器自己的 Skill 仍由评分沙箱按需读取。
+7. 已有 A/B 计划的两组分别创建 Trial。无 Skill 对照组传入空列表，发现加载 Skill 的证据时拒绝结果。普通实验未指定 `skillExecution` 时沿用用户配置。服务端重评复用答案和证据，不需要重新下载被测 Skill。评估器自己的 Skill 仍由评分沙箱按需读取。
 
 ### 独立评分 Trial
 

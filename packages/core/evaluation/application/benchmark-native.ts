@@ -211,6 +211,30 @@ function sortReliabilityRows(record: NativeBenchmarkExperiment, rows: NativeBenc
   });
 }
 
+function summarizeReliability(frozen: FrozenReliabilityConfig, rows: readonly NativeBenchmarkCase[]) {
+  const slotRecords: SlotRecord[] = rows.flatMap(row => {
+    if (!row.reliability) return [];
+    const evaluated = row.result.runStatus === 'evaluated' && row.result.evaluation?.status === 'completed';
+    const reward = row.result.primaryMetric?.key === 'reward' ? row.result.primaryMetric.value
+      : (row.result.nativeMetrics && typeof row.result.nativeMetrics === 'object' && !Array.isArray(row.result.nativeMetrics)
+        ? (row.result.nativeMetrics as Record<string, unknown>).reward : undefined);
+    const { outcome } = row.result;
+    const correct = !evaluated ? null
+      : reward === 0 || reward === 1 ? reward === 1
+      : outcome === 'pass' || outcome === 'fail' ? outcome === 'pass' : null;
+    return [{
+      datasetCaseId: row.datasetCaseId ?? row.result.caseId,
+      condition: row.reliability.condition,
+      repeat: row.reliability.repeat,
+      accepted: correct !== null,
+      finished: settledBenchmarkCase(row.result),
+      correct,
+      evidence: row.reliabilityEvidence ?? null,
+    }];
+  });
+  return reliabilitySummary(frozen, slotRecords);
+}
+
 function runRows(record: NativeBenchmarkExperiment): NativeBenchmarkCase[] {
   const ids = new Set(record.experiment.plan.caseIds);
   const frozen = isFrozenReliability(record.experiment.plan.reliability) ? record.experiment.plan.reliability : undefined;
@@ -303,7 +327,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
     const dataset = publicDataset(manifest, description);
     if (!(manifest.adapterKey === 'harbor' ? config.harbor : config.dispatchEvaluation)) dataset.benchmark.status = 'evaluator_unavailable';
     const evaluation = config.additionalEvaluation;
-    if (manifest.adapterKey === 'harbor' && evaluation && (evaluation.custom ||
+    if (evaluation && (manifest.adapterKey === 'harbor' && evaluation.custom ||
         evaluation.evaluators.list().some(ref => !unsupportedHarborEvaluator(evaluation.evaluators, ref, manifest.evaluatorKey)))) {
       dataset.benchmark.supportsAdditionalEvaluators = true;
     }
@@ -532,7 +556,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       const supplemental = (!additionalEvaluation?.traceOnly ? additionalEvaluation?.results.map(value => {
         const id = harborAdditionalResultId(result.execution.runId, value.evaluator);
         return { ...value, id, ...record.feedback?.scores[id] };
-      }) : undefined) ?? (row.harborAnchorId && settledBenchmarkCase(result) &&
+      }) : undefined) ?? (settledBenchmarkCase(result) &&
         result.runStatus !== 'cancelled' ? (record.experiment.plan.additionalEvaluators ?? []).map(ref =>
           unavailableHarborResult(result.caseId, ref, 'BENCHMARK_ADDITIONAL_CASE_FAILED', result.execution.traceId ?? undefined)) : []);
       return [...official, ...supplemental];
@@ -667,10 +691,6 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
       }
       if (manifest.adapterKey === 'harbor' && !plan.reliability && plan.timeoutSeconds === manifest.uniformAgentTimeoutSeconds) delete row.experiment.plan.timeoutSeconds;
       if (plan.reliability !== undefined) {
-        if (plan.additionalEvaluators?.length) {
-          throw benchmarkError('RELIABILITY_ADDITIONAL_EVALUATORS_UNSUPPORTED', 'invalid-input',
-            'Reliability evaluations do not support additional evaluators.');
-        }
         if (manifest.adapterKey !== 'harbor' || !supportsHarborReliability(plan.platform, plan.agent)) {
           throw benchmarkError('RELIABILITY_AGENT_UNSUPPORTED', 'invalid-input',
             'Reliability evaluation supports mounted OpenCode, xiaoO, and JiuwenSwarm.');
@@ -711,13 +731,13 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
         const refs = plan.additionalEvaluators;
         const evaluation = config.additionalEvaluation;
         const invalid = () => benchmarkError('BENCHMARK_ADDITIONAL_EVALUATOR_INVALID', 'invalid-input',
-          'Select published evaluator versions that can score the Harbor Trace without a reference answer.');
-        if (manifest.adapterKey !== 'harbor' || !evaluation ||
+          'Select published evaluator versions that can score the execution trace without a reference answer.');
+        if (!evaluation ||
             new Set(refs.map(ref => JSON.stringify([ref.key, ref.version]))).size !== refs.length) throw invalid();
         const pinned: NonNullable<NativeBenchmarkExperiment['pinnedAdditionalEvaluators']>[number][] = [];
         for (const ref of refs) {
           if (!unsupportedHarborEvaluator(evaluation.evaluators, ref, manifest.evaluatorKey)) continue;
-          if (!evaluation.custom || evaluation.evaluators.get(ref) || ref.key === manifest.evaluatorKey || ref.key.startsWith('benchmark:')) throw invalid();
+          if (plan.reliability || manifest.adapterKey !== 'harbor' || !evaluation.custom || evaluation.evaluators.get(ref) || ref.key === manifest.evaluatorKey || ref.key.startsWith('benchmark:')) throw invalid();
           const definition = await evaluation.custom.resolve(context, ref.key, ref.version).catch(error => {
             if (error instanceof ApplicationError && ['not-found', 'forbidden', 'unsupported-operation'].includes(error.definition.category)) {
               throw invalid();
@@ -737,16 +757,23 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
     async listExperiments(context, ids, skill) {
       return Promise.all((await records.list(context, ids, skill)).map(async record => {
         const allRows = record.runId ? await records.listCases(context, record.experiment.id) : [];
-        const rows = allRows.filter(row => !row.superseded);
-        const state = status(record, rows);
+        const rows = sortReliabilityRows(record, allRows.filter(row => !row.superseded));
         const { plan } = record.experiment;
+        if (plan.reliability) {
+          // Use the report metric even when no dimensions are available. Extra judges never affect reliability.
+          const value = isFrozenReliability(plan.reliability) ? summarizeReliability(plan.reliability, rows).reliability.value : null;
+          return { ...record.experiment, state: status(record, rows), listSummary: {
+            caseCount: expectedSlotCount(plan), overallScore: value === null ? null : Number((value * 100).toFixed(1)),
+            partial: false, agentName: plan.agent,
+            ...(record.cancelled && pendingHarborStop(allRows) && { cancellationPending: true }),
+          } };
+        }
         const report = overview(record, rows, allRows);
-        const results = report.results;
-        const scores = results.map(result => result.status === 'scored' && result.maximum > result.minimum
+        const scores = report.results.map(result => result.status === 'scored' && result.maximum > result.minimum
           ? { status: 'scored' as const, score: result.humanScore ?? (result.score - result.minimum) * 100 / (result.maximum - result.minimum) }
           : { status: 'unscored' as const });
-        const listSummary = summarizeExperimentList(state, expectedSlotCount(plan), scores);
-        return { ...record.experiment, state, listSummary: { ...listSummary, agentName: plan.agent, cancellationPending: report.cancellationPending } };
+        const listSummary = summarizeExperimentList(report.experiment.state, expectedSlotCount(plan), scores);
+        return { ...report.experiment, listSummary: { ...listSummary, agentName: plan.agent, cancellationPending: report.cancellationPending } };
       }));
     },
     async start(context, id, key) {
@@ -860,11 +887,10 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
         (!filter.condition || filter.condition === item.row.reliability?.condition) &&
         (!filter.class || filter.class === conditionClass(item.row.reliability?.condition)));
       const page = filter.page ?? 1, pageSize = filter.pageSize ?? 50;
-      const harborCases = record.manifest.adapterKey === 'harbor'
-        ? new Map(record.manifest.cases.map(item => [item.id, item])) : undefined;
+      const manifestCases = new Map(record.manifest.cases.map(item => [item.id, item]));
       const cases = matches.slice((page - 1) * pageSize, page * pageSize).map(({ row, ...item }) => {
-        if (!harborCases) return item;
-        const source = harborCases.get(row.datasetCaseId ?? item.caseId);
+        const source = manifestCases.get(row.datasetCaseId ?? item.caseId);
+        if (record.manifest.adapterKey !== 'harbor') return { ...item, instruction: source?.input };
         const payload = source?.evaluationPayload;
         const metricDefinitions = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload.metricDefinitions : undefined;
         const ready = !record.cancelled && retryReady(row, allRows);
@@ -889,26 +915,6 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
             ['evaluated', 'evaluation_failed'].includes(item.runStatus) &&
             row.executionArtifacts.some(file => file.ref && file.descriptor.name === harborTrialArtifactName) };
       });
-      const slotRecords: SlotRecord[] = frozen ? rows.flatMap(row => {
-        if (!row.reliability) return [];
-        const evaluated = row.result.runStatus === 'evaluated' && row.result.evaluation?.status === 'completed';
-        const reward = row.result.primaryMetric?.key === 'reward' ? row.result.primaryMetric.value
-          : (row.result.nativeMetrics && typeof row.result.nativeMetrics === 'object' && !Array.isArray(row.result.nativeMetrics)
-            ? (row.result.nativeMetrics as Record<string, unknown>).reward : undefined);
-        const { outcome } = row.result;
-        const correct = !evaluated ? null
-          : reward === 0 || reward === 1 ? reward === 1
-          : outcome === 'pass' || outcome === 'fail' ? outcome === 'pass' : null;
-        return [{
-          datasetCaseId: row.datasetCaseId ?? row.result.caseId,
-          condition: row.reliability.condition,
-          repeat: row.reliability.repeat,
-          accepted: correct !== null,
-          finished: settledBenchmarkCase(row.result),
-          correct,
-          evidence: row.reliabilityEvidence ?? null,
-        }];
-      }) : [];
       const result: BenchmarkReport = { experimentId: id, status: status(record, rows), outcomes,
         benchmark: { key: record.manifest.adapterKey, displayName: record.manifest.name, evaluatorKey: record.manifest.evaluatorKey },
         progress: { total, completed: complete, pending: total - complete, coverageRate },
@@ -918,7 +924,7 @@ export function createNativeBenchmark(config: NativeBenchmarkConfig): BenchmarkS
           numerator: sum, denominator: scored.length } : null,
         averageScore: { value: scored.length ? sum / scored.length : null, count: scored.length } },
         ...(record.pinnedAgentSkill && record.experiment.plan.agentSkill && { agentSkill: skillSummary(record.pinnedAgentSkill, rows, record.experiment.plan.agentSkill) }),
-        reliability: frozen ? reliabilitySummary(frozen, slotRecords) : null,
+        reliability: frozen ? summarizeReliability(frozen, rows) : null,
         cases, pagination: { page, pageSize, total: matches.length } };
       return result;
     },

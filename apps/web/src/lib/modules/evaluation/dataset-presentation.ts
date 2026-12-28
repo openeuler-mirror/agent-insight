@@ -100,7 +100,7 @@ function firstText(row: Record<string, unknown>, keys: string[], structured = fa
   return '';
 }
 
-function csvRows(source: string, strict = false): string[][] {
+export function csvRows(source: string, strict = false): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = '';

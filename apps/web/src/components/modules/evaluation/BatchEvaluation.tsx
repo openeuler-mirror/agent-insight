@@ -1,5 +1,6 @@
 'use client';
 
+import { ChoiceSelect } from '@/components/shared/ui/choice-select';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { PageHeader } from '@/components/shared/layout/PageContainer';
@@ -9,7 +10,7 @@ import { createEvaluationBatchApi, type BatchConfig, type BatchRunAction, type B
 import { createEvaluationClient } from '@/lib/api/modules/evaluation/evaluation';
 import { createObservationClient } from '@/lib/api/modules/observation/observation';
 import { localizedServiceError } from '@/lib/shared/errors/api-request';
-import { InsightReadState, insightSelectClass, useInsightRead } from '../../shared/feedback/InsightReadState';
+import { InsightReadState, useInsightRead } from '../../shared/feedback/InsightReadState';
 import { useEvaluationMutation } from './useEvaluationMutation';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
@@ -55,22 +56,30 @@ function BatchCreator({ projectId, onCreated }: { projectId: string; onCreated: 
     {mutation.error && <p className="text-error" role="alert">{mutation.error}</p>}
     {data && <fieldset className="space-y-3" disabled={mutation.busy}>
       <label className="block">{t('evaluation.batchEvaluation.batchName')}<Input name="taskName" maxLength={120} required /></label>
-      <label className="block">{t('evaluation.batchEvaluation.caseSource')}<select className={'ml-2 ' + insightSelectClass} value={mode} onChange={event =>
-        setMode(event.target.value === 'trace' ? 'trace' : 'dataset')}>
-        <option value="dataset">{t('evaluation.batchEvaluation.runDatasetCases')}</option><option value="trace">{t('evaluation.batchEvaluation.scoreExistingTraces')}</option>
-      </select></label>
+      <label className="block">{t('evaluation.batchEvaluation.caseSource')}
+        <ChoiceSelect label={t('evaluation.batchEvaluation.caseSource')} className="ml-2 w-72" value={mode}
+          onValueChange={nextValue => setMode(nextValue === 'trace' ? 'trace' : 'dataset')}>
+          <option value="dataset">{t('evaluation.batchEvaluation.runDatasetCases')}</option><option value="trace">{t('evaluation.batchEvaluation.scoreExistingTraces')}</option>
+        </ChoiceSelect>
+      </label>
       {mode === 'dataset' && <>
-        <label className="block">{t('evaluation.batchEvaluation.datasetVersion')}<select className={'ml-2 ' + insightSelectClass} value={datasetId} onChange={event => setDatasetId(event.target.value)}>
-          <option value="">{t('evaluation.batchEvaluation.selectADataset')}</option>{data[0].items.map(item =>
-            <option key={item.id} value={item.id}>{item.name} · {item.revision}</option>)}
-        </select></label>
+        <label className="block">{t('evaluation.batchEvaluation.datasetVersion')}
+          <ChoiceSelect label={t('evaluation.batchEvaluation.datasetVersion')} className="ml-2 w-72" value={datasetId}
+            onValueChange={setDatasetId}>
+            <option value="">{t('evaluation.batchEvaluation.selectADataset')}</option>{data[0].items.map(item =>
+              <option key={item.id} value={item.id}>{item.name} · {item.revision}</option>)}
+          </ChoiceSelect>
+        </label>
         {data[0].nextCursor && <Button size="sm" variant="outline" type="button" onClick={() => void mutation.run('more-datasets', async signal => {
           const more = await evaluation.list(projectId, data[0].nextCursor, signal);
           if (!signal.aborted) setExtraDatasets([{ items: [...data[0].items, ...more.items], nextCursor: more.nextCursor }, data[1], data[2]]);
         })}>{t('evaluation.batchEvaluation.loadMoreDatasets')}</Button>}
-        <label className="block">{t('evaluation.batchEvaluation.executionTarget')}<select className={'ml-2 ' + insightSelectClass} value={target} onChange={event => setTarget(event.target.value)}>
-          <option value="">{t('evaluation.batchEvaluation.selectATarget')}</option>{data[2].items.map(item => <option key={item.key} value={item.key}>{item.key} · {item.version}</option>)}
-        </select></label>
+        <label className="block">{t('evaluation.batchEvaluation.executionTarget')}
+          <ChoiceSelect label={t('evaluation.batchEvaluation.executionTarget')} className="ml-2 w-72" value={target}
+            onValueChange={setTarget}>
+            <option value="">{t('evaluation.batchEvaluation.selectATarget')}</option>{data[2].items.map(item => <option key={item.key} value={item.key}>{item.key} · {item.version}</option>)}
+          </ChoiceSelect>
+        </label>
         <label className="flex gap-2"><input type="checkbox" checked={autoEval} onChange={event => setAutoEval(event.target.checked)} />{t('evaluation.batchEvaluation.evaluateAutomaticallyAfterExecution')}</label>
       </>}
       <fieldset className="space-y-1"><legend>{t('evaluation.batchEvaluation.evaluators')}</legend>{data[1].items.map(item => {
@@ -192,7 +201,7 @@ export function BatchEvaluation({ projectId }: { projectId: string }) {
   function reload() { setRefresh(value => value + 1); }
 
   return <div className="space-y-4">
-    <Link className="text-sm text-primary hover:underline" href="/skill-workbench">{t('optimization.skillGenerator.backToWorkbench')}</Link>
+    <Link className="text-sm text-primary hover:underline" href="/experiments">{t('evaluation.experimentNavigation.backToList')}</Link>
     <PageHeader title={t('evaluation.batchEvaluation.batchEvaluation')} actions={<>
       <Button type="button" size="sm" variant="outline" onClick={reload}>{t('evaluation.batchEvaluation.refresh')}</Button>
       <Button type="button" size="sm" onClick={() => setCreate(value => !value)}>{create ? t('evaluation.batchEvaluation.closeForm') : t('evaluation.batchEvaluation.newBatch')}</Button>
@@ -200,9 +209,12 @@ export function BatchEvaluation({ projectId }: { projectId: string }) {
     {create && <BatchCreator projectId={projectId} onCreated={value => { setChosen(value); setCreate(false); reload(); }} />}
     <InsightReadState state={catalog} loading={t('evaluation.batchEvaluation.loadingBatches')} />
     {catalog?.data?.items.length === 0 && <p className="text-sm text-foreground-muted">{t('evaluation.batchEvaluation.noBatchEvaluationsYet')}</p>}
-    {catalog?.data && id && <label className="block text-sm">{t('evaluation.batchEvaluation.evaluationBatch')}<select className={'ml-2 ' + insightSelectClass} value={id} onChange={event => setChosen(event.target.value)}>
-      {catalog.data.items.map(item => <option key={item.id} value={item.id}>{item.taskName}</option>)}
-    </select></label>}
+    {catalog?.data && id && <label className="block text-sm">{t('evaluation.batchEvaluation.evaluationBatch')}
+      <ChoiceSelect label={t('evaluation.batchEvaluation.evaluationBatch')} className="ml-2 w-72" value={id}
+        onValueChange={setChosen}>
+        {catalog.data.items.map(item => <option key={item.id} value={item.id}>{item.taskName}</option>)}
+      </ChoiceSelect>
+    </label>}
     {id && <InsightReadState state={task} loading={t('evaluation.batchEvaluation.loadingBatchStatus')} />}
     {task?.data && <BatchDetails key={task.data.id} projectId={projectId} task={task.data} onChanged={reload} />}
   </div>;

@@ -1,4 +1,6 @@
 'use client';
+import { DiagnosisOptimizationDraft, diagnosisOptimizationHistoryAnchor } from './DiagnosisOptimizationDraft';
+import { isTeamDiagnosis } from '@/lib/modules/diagnosis/team-optimization';
 import { teamPointLink } from '@/lib/modules/evaluation/evaluation-scoring-evidence';
 import { readCaseDiagnosisContext } from '../../../../../../packages/core/diagnosis/interfaces/case-diagnosis-context';
 import type { CaseDiagnosisSnapshot } from '../../../../../../packages/core/diagnosis/interfaces/case-diagnosis-service';
@@ -13,14 +15,15 @@ import { useRouter } from 'next/navigation';
 import { Button } from '@/components/shared/ui/button';
 import { createDiagnosisClient, type DiagnosisEvidence, type DiagnosisRun } from '@/lib/api/modules/diagnosis/diagnosis';
 import { createCaseDiagnosisApi } from '@/lib/api/modules/diagnosis/case-diagnosis';
-import { diagnosisReportHref } from '@/lib/modules/diagnosis/diagnosis-navigation';
+import { experimentCaseHref } from '@/lib/modules/evaluation/experiment-case-page';
+import { diagnosisReportHref, diagnosisSkillGroups, type DiagnosisSkillGroup } from '@/lib/modules/diagnosis/diagnosis-navigation';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 import type { DebugStatus } from '@/lib/api/modules/diagnosis/execution-diagnosis';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
 import { DiagnosisModuleEvidence, DiagnosisReportContent } from './DiagnosisReportContent';
 import { DiagnosisTaskSummary } from './DiagnosisTaskSummary';
-import { DiagnosisOptimizationDraft, diagnosisOptimizationHistoryAnchor } from './DiagnosisOptimizationDraft';
+import { DiagnosisSkillSuggestions } from './DiagnosisSkillSuggestions';
 import { PageContainer } from '@/components/shared/layout/PageContainer';
 import { WorkspaceTopBar } from '@/components/shared/layout/WorkspaceShell';
 import { DiagnosisArtifacts } from './DiagnosisArtifacts';
@@ -57,8 +60,17 @@ function CaseSnapshot({ snapshot, evidence }: {
   };
   return <section className="rounded-lg border border-border bg-card p-4 text-sm">
     <h2 className="font-medium">{t('diagnosis.diagnosis-run-view.input-source')}</h2>
-    {snapshot.traceId && <p className="mt-2 break-all">
-      Trace: {snapshot.traceId}{snapshot.traceRevision && <span className="text-foreground-muted"> · {t('diagnosis.diagnosis-run-view.evidence-version')} {snapshot.traceRevision}</span>}
+    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+      <span className="break-all">{t('diagnosis.runParity.sourceCase', {
+        experiment: snapshot.experimentName || snapshot.experimentId, caseId: snapshot.caseId,
+      })}</span>
+      <Link className="text-xs text-primary hover:underline" target="_blank" rel="noopener"
+        href={experimentCaseHref(snapshot.experimentId, snapshot.caseId)}>
+        {t('optimization.experiments.viewExperimentDetails')} ↗
+      </Link>
+    </div>
+    {snapshot.traceId && <p className="mt-1 break-all text-xs">
+      {t('diagnosis.runParity.traceId', { id: snapshot.traceId })}{snapshot.traceRevision && <span className="text-foreground-muted"> {t('diagnosis.diagnosis-run-view.evidence-version')} {snapshot.traceRevision}</span>}
     </p>}
     <p>{t('diagnosis.runParity.frozenEvaluationInputs', { count: snapshot.results.length })}</p>
     {snapshot.results.filter(r => r.evaluator === 'preset-team-valid-ids' || r.evaluator === 'preset-team-checks').map(result =>
@@ -158,7 +170,9 @@ function EvidenceList({ items, spanId, locateSpan }: {
   );
 }
 
-function ArchivedFindings({ findings, indexed, locateSpan }: {
+function ArchivedFindings({ projectId, groups, findings, indexed, locateSpan }: {
+  projectId: string;
+  groups: DiagnosisSkillGroup[];
   findings: NonNullable<DiagnosisRun['findings']>;
   indexed: boolean;
   locateSpan?: (traceId: string, spanId: string) => boolean;
@@ -169,6 +183,8 @@ function ArchivedFindings({ findings, indexed, locateSpan }: {
     {findings.map((finding, index) => {
       const open = expanded.has(index);
       const contentId = id + '-' + index;
+      const group = groups.find(group => group.suggestions.some(item => item.findingIndex === index));
+      const guidance = finding.correctionGuidance?.trim();
       return <article key={contentId} data-diagnosis-finding="" className="overflow-hidden rounded-md border border-border">
         <h3 className="text-sm font-medium">
           <button type="button" aria-expanded={open} aria-controls={contentId}
@@ -185,6 +201,8 @@ function ArchivedFindings({ findings, indexed, locateSpan }: {
         </h3>
         <div id={contentId} hidden={!open} className="space-y-2 px-3 py-2">
           <p className="whitespace-pre-wrap break-words text-sm">{finding.explanation}</p>
+          {open && group && <DiagnosisSkillSuggestions projectId={projectId} group={group}
+            actions={guidance && !finding.explanation.includes(guidance) ? [guidance] : []} />}
           {!!finding.evidence.length && <EvidenceList items={finding.evidence} locateSpan={locateSpan}
             spanId={indexed ? /^span-error-([a-f0-9]{16})$/i.exec(finding.code)?.[1] : undefined} />}
         </div>
@@ -290,7 +308,7 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
         </div>}
         {!run && error === undefined && <p role="status" className="text-sm text-foreground-muted">{translate('diagnosis.diagnosis-run-view.loading-diagnosis-task')}</p>}
         {run && <>
-          {run.state === 'completed' && <a href={'#' + diagnosisOptimizationHistoryAnchor}
+          {isTeamDiagnosis(run) && run.state === 'completed' && <a href={'#' + diagnosisOptimizationHistoryAnchor}
             onClick={() => {
               const history = document.getElementById(diagnosisOptimizationHistoryAnchor);
               if (history instanceof HTMLDetailsElement) history.open = true;
@@ -341,6 +359,9 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
             <DiagnosisModuleEvidence report={archivedDebug} progress={run.debugProgress?.events ?? []}
               failed={false} readError={false} traceId={traceId} locateSpan={locateArchivedSpan} />
             <DiagnosisReportContent report={archivedDebug} traceId={traceId} locateSpan={locateArchivedSpan} />
+            {!run.diagnosisDetails && diagnosisSkillGroups(run).map(group =>
+              <DiagnosisSkillSuggestions key={group.href} projectId={projectId} group={group}
+                actions={group.suggestions.map(item => item.guidance ?? item.title)} />)}
           </>}
           {run.state === 'completed' && !archivedDebug && !run.diagnosisDetails && <section className="space-y-3 rounded-lg border border-border p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -352,12 +373,12 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
             {run.report && <p className="break-all text-xs text-foreground-muted">{translate('diagnosis.diagnosis-run-view.report-id')}{" "}{run.report.id}{" "}{translate('diagnosis.diagnosis-run-view.version')}{" "}{run.report.revision}</p>}
             {isTraceArchive && <p className="text-sm text-foreground-muted">{translate('diagnosis.runParity.archivedDetailsUnavailable')}</p>}
             {run.findings?.length ? (
-              <ArchivedFindings key={run.id} findings={run.findings} indexed={run.analyzer?.key === 'indexed-trace-diagnosis'} locateSpan={locateSpan} />
+              <ArchivedFindings key={run.id} projectId={projectId} groups={diagnosisSkillGroups(run)}
+                findings={run.findings} indexed={run.analyzer?.key === 'indexed-trace-diagnosis'} locateSpan={locateSpan} />
             ) : <p className="text-sm text-foreground-muted">
               {run.findings ? translate('diagnosis.diagnosis-run-view.no-findings') : translate('diagnosis.diagnosis-run-view.the-server-did-not-return-a-report-summary')}
             </p>}
           </section>}
-          {run.state === 'completed' && <DiagnosisOptimizationDraft key={run.id} projectId={projectId} run={run} />}
         </>}
       </div>
     );
@@ -376,7 +397,7 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
         </Button>
         {rerunError !== undefined && <p role="alert" className="break-words text-error">{errorMessage(rerunError)}</p>}
       </div>}
-      <DiagnosisOptimizationDraft key={run.id} projectId={projectId} run={run} />
+      {isTeamDiagnosis(run) && <DiagnosisOptimizationDraft key={run.id} projectId={projectId} run={run} />}
       {error!==undefined&&<p role="alert" className="text-error">{errorMessage(error)}</p>}
     </PageContainer>
   </main>;
@@ -384,6 +405,8 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
     <WorkspaceTopBar title={translate('nav.fault')} actions={
       <Button size="sm" variant="outline" asChild><Link href={backHref}>{translate('common.back')}</Link></Button>
     } />
-    <PageContainer>{renderReport()}</PageContainer>
+    <PageContainer>{renderReport()}
+      {run && isTeamDiagnosis(run) && <DiagnosisOptimizationDraft key={run.id} projectId={projectId} run={run} />}
+    </PageContainer>
   </main>;
 }

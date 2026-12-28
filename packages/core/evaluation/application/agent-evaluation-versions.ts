@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto';
+import type { WorkspaceContext } from '../../foundation/common/context/call-context';
+import type { EvaluationAsset } from '../interfaces/evaluation-service';
+import { experimentError } from '../validation/experiment-input';
 import type { SettingDocument } from '../../foundation/settings/setting-service';
 import type {
   AgentEvaluationVersion, AgentEvaluationVersionService, EvaluationAgentIdentity,
@@ -38,6 +41,15 @@ export function agentEvaluationVersionAssetId(agent: EvaluationAgentIdentity) {
 function baseline(agent: EvaluationAgentIdentity): AgentEvaluationVersion {
   const id = agentEvaluationVersionAssetId(agent);
   return { id, revision: '1', digest: 'sha256:' + digest([id, '1']), source: 'baseline' };
+}
+
+export async function validateAgentVersion(context: WorkspaceContext, agent: EvaluationAgentIdentity,
+  reference: EvaluationAsset, versions?: Pick<AgentEvaluationVersionService, 'listVersions'>) {
+  const history = await versions?.listVersions(context, agent);
+  const { id, revision, digest } = reference;
+  if (!history?.versions.some(item => item.id === id && item.revision === revision && item.digest === digest)) {
+    throw experimentError('EXPERIMENT_AGENT_VERSION_UNAVAILABLE', 'invalid-input', 'The selected evaluation version is unavailable for this Agent.');
+  }
 }
 
 export function createAgentEvaluationVersions(

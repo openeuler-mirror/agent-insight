@@ -3,6 +3,15 @@ import { test } from 'node:test';
 import { buildRunTraceNodes, createTraceTreeLookup, type TraceNodeItem } from '../../../../../apps/web/src/lib/modules/diagnosis/trace-tree';
 import { buildTracePortrait, readTraceSource } from '../../../../../apps/web/src/lib/modules/diagnosis/trace-portrait';
 import { createTranslator } from '../../../../../apps/web/src/i18n/messages';
+import { latestRunsByTrace, type RunSummary } from '../../../../../apps/web/src/lib/modules/diagnosis/presentation';
+
+test('the diagnosis list keeps independent artifact reports without a Trace and the latest report per Trace', () => {
+  const run = (runId: string, executionId: string, createdAt: string): RunSummary => ({
+    runId, executionId, createdAt, status: 'done', title: runId, targeted: false, findingCount: 1, modes: [],
+  });
+  const visible = latestRunsByTrace([run('old', 't', '01'), run('new', 't', '02'), run('trigger', '', '03'), run('files', '', '04')]);
+  assert.deepEqual(visible.map(item => item.runId), ['files', 'trigger', 'new']);
+});
 
 test('frozen child-agent evidence resolves by native span before a repeated local interaction index', () => {
   const root: TraceNodeItem = {id:'root', name:'Root', meta:'', status:'ok', step:1, kind:'llm', interactionIndex:0};

@@ -18,15 +18,18 @@ const trace = (caseId: string, fields: Partial<ExperimentEvidence> = {}): Experi
 
 test('cluster experiments keep quota at source selection and share the answer and evaluator steps', () => {
   const form = readFileSync('apps/web/src/components/modules/evaluation/ExperimentForm.tsx', 'utf8');
-  const source = form.slice(form.indexOf('{step === 2 && <section'), form.indexOf('{step === 3 &&'));
+  const source = form.slice(form.indexOf('{step === firstStep && <div'), form.indexOf('{step === 2 && !traceMode && <DatasetCards'));
   assert.match(source, /\{teamSummary\}/);
   assert.equal(form.match(/\{teamSummary\}/g)?.length, 1);
-  const answers = form.slice(form.indexOf('{step === 3 &&'), form.indexOf('{step === 4 && <ExperimentEvaluatorPicker'));
-  assert.match(answers, /<DatasetExpectedAnswers/);
-  assert.doesNotMatch(answers, /team\.(checks|rubricHint|missingChecks)\b/);
+  assert.match(source, /!teamMode && configureSkill/);
+  const cases = form.slice(form.indexOf('{step === 2 && !traceMode && <DatasetCards'), form.indexOf('{step === 3 && <>'));
+  assert.match(cases, /<ExperimentExecutionCases/);
+  assert.doesNotMatch(cases, /team\.(checks|rubricHint|missingChecks)\b/);
+  assert.match(form, /step === 2 && teamBlocked/);
   assert.match(form, /step === 4 && missingChecks/);
   assert.doesNotMatch(form, /team\.primary\b/);
-  assert.match(form, /step === 4 && <ExperimentEvaluatorPicker/);
+  assert.match(form, /step === 3 && <>[\s\S]*<ExperimentEvaluatorPicker/);
+  assert.match(form, /teamActive && selectedTeam && \{ collaboration:/);
 });
 
 test('covers only selected cases, honors manual clearing and accepts an explicit empty tool catalog', () => {
@@ -51,6 +54,9 @@ test('covers only selected cases, honors manual clearing and accepts an explicit
 test('preserves the Watch, model-comparison and native execution capabilities', () => {
   const base = { cases: [], mappings: new Map(), allowTrajectory: true };
   const watch = evaluatorSelectionContext({ ...base, mode: 'watch' });
+  const annotated = evaluatorSelectionContext({ ...base, mode: 'watch',
+    cases: [{ id: 'a', expectedOutput: '' }], mappings: new Map([['a', trace('a', { referenceOutput: 'yes' })]]) });
+  assert.equal(annotated.referenceCount, 1);
   assert.equal(evaluatorSelectionIssue(traceQuality, watch), undefined);
   assert.equal(evaluatorSelectionIssue(completion, watch), undefined);
   assert.equal(evaluatorSelectionIssue(noReference, watch)?.code, 'watchUnsupported');

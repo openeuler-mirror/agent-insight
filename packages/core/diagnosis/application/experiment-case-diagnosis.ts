@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
-import { caseDiagnosisContext } from '../interfaces/case-diagnosis-context';
+import { caseDiagnosisContext, readCaseDiagnosisContext } from '../interfaces/case-diagnosis-context';
 import type { DiagnosisSourceTaskService } from '../interfaces/diagnosis-plugin-service';
 import type { CaseDiagnosisSnapshot, CaseDiagnosisStartInput } from '../interfaces/case-diagnosis-service';
+import { triggerDescriptionFile, type ArtifactDiagnosisBundle } from '../interfaces/artifact-diagnosis';
 import type { DiagnosisCapability, DiagnosisPluginSubmission } from '../interfaces/diagnosis-plugin-service';
 import type { DiagnosisInput } from '../interfaces/diagnosis-service';
-import type { ExperimentManagementReader } from '../../evaluation/interfaces/experiment-management-service';
+import type { ExperimentManagementReader, ManagedExperiment } from '../../evaluation/interfaces/experiment-management-service';
+import type { WorkbenchCaseEvidenceReader } from '../../evaluation/interfaces/workbench-evaluation-service';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import { traceInteractionCount, type ObservationService, type TraceEvidence } from '../../observation/interfaces/trace-service';
@@ -19,6 +21,11 @@ export function createExperimentCaseDiagnosis(
   observation: Pick<ObservationService, 'getTraceDetail' | 'freeze'>,
   records: CaseDiagnosisRecords & { checkCapability(context: WorkspaceContext, input: DiagnosisPluginSubmission): Promise<DiagnosisCapability> },
   benchmark?: { matches: (experimentId: string) => boolean; read: CaseDiagnosisReader; evidence?(context: WorkspaceContext, target: CaseDiagnosisTarget): Promise<DiagnosisInput['evidence']> },
+  workbench?: WorkbenchCaseEvidenceReader & {
+    matches(experimentId: string): boolean;
+    readSnapshot(context: WorkspaceContext, source: TraceEvidence): Promise<TraceEvidence & { interactionCount: number }>;
+    freezeArtifact(context: WorkspaceContext, bundle: ArtifactDiagnosisBundle): Promise<DiagnosisInput['evidence'][number]>;
+  },
 ): CaseDiagnosisService {
   async function readTrace(context: WorkspaceContext, id: string, executionSpanId?: string) {
     try { return await observation.getTraceDetail(context, id, executionSpanId); }
@@ -35,18 +42,21 @@ export function createExperimentCaseDiagnosis(
       return { ...target, traceRevision: trace && !trace.indexing ? trace.revision : undefined,
         interactionCount: traceInteractionCount(trace?.spans ?? []) };
     }
-    const result = await experiments.readCases(context, experimentId, caseId);
+    const native = workbench?.matches(experimentId) ? await workbench.readCaseEvidence(context, experimentId, caseId) : undefined;
+    const result: ManagedExperiment = native?.detail ?? await experiments.readCases(context, experimentId, caseId);
     const item = result.cases.find(row => row.id === caseId);
-    if (!item) throw diagnosisError('CASE_DIAGNOSIS_CASE_NOT_FOUND', 'not-found', 'Experiment case not found.');
-    const pinned = item.traceId && item.traceRevision
+    if (!item || result.id !== experimentId) throw diagnosisError('CASE_DIAGNOSIS_CASE_NOT_FOUND', 'not-found', 'Experiment case not found.');
+    const pinned = native?.pinned ? await workbench!.readSnapshot(context, native.pinned) : item.traceId && item.traceRevision
       ? await experiments.readPinnedCaseTrace?.(context, experimentId, caseId) : undefined;
-    if (pinned && (pinned.traceId !== item.traceId || pinned.revision !== item.traceRevision)) {
+    if (pinned && (pinned.traceId !== item.traceId || pinned.revision !== (native?.pinned?.revision ?? item.traceRevision))) {
       throw diagnosisError('CASE_DIAGNOSIS_INPUT_CHANGED', 'conflict', 'The evidence changed. Preview it again.');
     }
     const trace = !pinned && item.traceId ? await readTrace(context, item.traceId, item.executionSpanId) : undefined;
-    const usable = trace && !trace.indexing && (!item.traceRevision || item.traceRevision === trace.revision) ? trace : undefined;
+    const usable = trace && trace.traceId === item.traceId && !trace.indexing && (!item.traceRevision || item.traceRevision === trace.revision) ? trace : undefined;
     return {
       experimentName: result.name, input: item.input, actualOutput: item.actualOutput ?? '', referenceOutput: item.expectedOutput ?? null,
+      ...(native?.trigger && { trigger: native.trigger }),
+      ...((usable || native?.trigger) && native?.skill && { skill: native.skill }),
       pinned, traceId: item.traceId, traceRevision: pinned?.revision ?? usable?.revision, ...(item.executionSpanId && { executionSpanId: item.executionSpanId }),
       interactionCount: pinned?.interactionCount ?? traceInteractionCount(usable?.spans ?? []),
       results: result.results.filter(row => row.caseId === caseId).map(row => ({
@@ -59,8 +69,20 @@ export function createExperimentCaseDiagnosis(
 
   async function evidenceFor(context: WorkspaceContext, snapshot: CaseDiagnosisTarget, inputHash: string, pinned?: TraceEvidence): Promise<DiagnosisInput['evidence']> {
     const evidence: DiagnosisInput['evidence'][number][] = [];
+    if (snapshot.trigger && !snapshot.traceId && workbench) {
+      const { input, actualOutput, referenceOutput, results, trigger: { description } } = snapshot;
+      const digest = createHash('sha256').update(description).digest('hex');
+      return [await workbench.freezeArtifact(context, {
+        format: 'agent-insight.diagnosis-artifacts', version: 1, task: { input, actualOutput, referenceOutput, results },
+        files: [{ id: triggerDescriptionFile, name: triggerDescriptionFile, mediaType: 'text/plain', digest,
+          content: description, truncated: false }], omitted: [],
+      })];
+    }
     if (snapshot.traceId && snapshot.traceRevision) {
       const frozen = pinned ?? await observation.freeze(context, snapshot.traceId, { revision: snapshot.traceRevision, ...(snapshot.executionSpanId && { executionSpanId: snapshot.executionSpanId }) }, 'case-preview:' + inputHash);
+      if (frozen.traceId !== snapshot.traceId || frozen.revision !== snapshot.traceRevision) {
+        throw diagnosisError('CASE_DIAGNOSIS_INPUT_CHANGED', 'conflict', 'The evidence changed. Preview it again.');
+      }
       evidence.push({ kind: 'trace', schema: { type: 'agent-insight.trace-bundle', version: '2' }, role: 'primary', traceId: snapshot.traceId,
         artifact: { id: frozen.artifact.id, revision: frozen.artifact.revision, digest: frozen.artifact.digest } });
     }
@@ -164,7 +186,10 @@ export function createCaseDiagnosisTasks(tasks: DiagnosisSourceTaskService, team
     },
     async listCaseRuns(context: WorkspaceContext, subject: { experimentId: string; caseId: string }) {
       return (await tasks.listSourceRuns(context, caseSource(subject.experimentId, subject.caseId)))
-        .slice(0, 10).map(run => ({ id: run.id, state: run.state, createdAt: run.createdAt! }));
+        .slice(0, 10).map(run => {
+          const inputHash = readCaseDiagnosisContext(run)?.inputHash;
+          return { id: run.id, state: run.state, createdAt: run.createdAt!, ...(inputHash && { inputHash }) };
+        });
     },
   } satisfies CaseDiagnosisRecords & { checkCapability: typeof tasks.checkCapability };
 }

@@ -2,7 +2,7 @@ import type { TraceEvidence } from '../../observation/interfaces/trace-service';
 import type { TeamAsset, TeamQuota, TeamExecution } from '../../foundation/device-protocol/evaluation-execution';
 export type { TeamAsset, TeamQuota, TeamExecution };
 import type { ExecutionConversation, DeviceSkillExecution } from '../../foundation/device-protocol/evaluation-execution';
-import type { ExperimentTraceAgent } from './experiment-agent-identity';
+import type { ExperimentTraceAgent, ExperimentWatchScope } from './experiment-agent-identity';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { EvaluationAsset, EvaluationCaseContext, EvaluationValue, EvaluatorInput, EvaluatorRef, EvaluatorResult, EvaluatorRunSettings } from './evaluation-service';
@@ -72,6 +72,7 @@ export interface ExperimentDeviceTarget {
   readonly platform: string;
   readonly agent: string;
   readonly hostname?: string | null;
+  readonly host?: string;
   readonly models: readonly { readonly id: string; readonly label: string }[];
   readonly supportsGenericTrace: boolean;
   readonly teamQuota?: TeamQuota;
@@ -119,7 +120,7 @@ export interface ExperimentModelPair {
 export type ExperimentPlan = PlanAssets & (
   | { readonly mode: 'score_only'; readonly dataset?: EvaluationAsset; readonly evidence: readonly ScoreExperimentCase[];
       readonly sourceAgent?: ExperimentTraceAgent;
-      readonly watch?: ExperimentTraceAgent;
+      readonly watch?: ExperimentWatchScope;
       readonly comparison?: ExperimentModelComparison;
       readonly comparisonPairs?: readonly ExperimentModelPair[] }
   | (ExecutionPlanAssets & { readonly mode: 'execute_then_score' })
@@ -177,7 +178,9 @@ export interface ExperimentExecutor {
 }
 
 export interface ExperimentListSummary {
+  readonly belowMaxCaseCount?: number;
   readonly caseCount: number;
+  /** Overall reliability in percent for Harbor reliability runs, otherwise the overall score. */
   readonly overallScore: number | null;
   readonly partial: boolean;
   readonly agentName?: string;
@@ -185,7 +188,17 @@ export interface ExperimentListSummary {
   readonly cancellationPending?: boolean;
 }
 
+export interface OptimizationRound {
+  readonly taskId: string;
+  readonly round: number;
+  readonly maxRounds: number;
+  readonly sourceExperimentId: string;
+}
+
 export interface Experiment extends ExperimentDraft {
+  readonly skill?: { readonly disabled?: boolean; readonly name: string; readonly version: number; readonly preset: 'use-case' | 'trigger' | 'skill-ab';
+    readonly model?: string; readonly failedCases?: number; readonly draft?: OptimizationRound };
+  readonly optimization?: OptimizationRound;
   readonly id: string;
   readonly createdAt: string;
   readonly state: ExperimentState;
@@ -245,6 +258,10 @@ export interface ExperimentReport {
 }
 
 export interface ExperimentListQuery {
+  readonly search?: string;
+  readonly kind?: 'dataset' | 'trace' | 'benchmark' | 'skill' | 'optimization';
+  readonly group?: 'task';
+  readonly taskId?: string;
   readonly offset: number;
   readonly limit: number;
 }

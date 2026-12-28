@@ -22,7 +22,7 @@ async function freePort(){const s=createServer();s.listen(0,'127.0.0.1');await o
 const logger={log(){}},reporter=createErrorReporter(logger);
 const context={projectId:'default',workspaceId:'default',principalId:'observation-api',requestId:'replacement-host'};
 
-test('two full API processes boot with only a replacement scheme, hide retired reports and coordinate workspace opens',{timeout:60000},async t=>{
+test('two full API processes boot with only a replacement scheme, hide retired reports and reject retired Skill sessions',{timeout:60000},async t=>{
  const dir=await mkdtemp(join(tmpdir(),'replacement-host-'));const children=[],processLogs=[];
  let analytical;
  t.after(async()=>{
@@ -83,14 +83,9 @@ test('two full API processes boot with only a replacement scheme, hide retired r
  await api(b,'/diagnosis/runs/'+unavailable.id,'GET',undefined,404);
  const form=new FormData();form.append('files',new File(['---\nname: host-race\ndescription: Repeatable session\n---\n\nRead the supplied task.'],'SKILL.md'));form.append('paths','host-race/SKILL.md');
  await api(a,'/optimization/skills/upload','POST',form,201,'host-skill');
- const wb=(await api(a,'/optimization/skill-workbench/sessions','POST',{title:'Cross-process workspace'},201)).session;
- await api(a,'/optimization/skill-workbench/sessions/'+wb.id+'/context','PUT',{skillName:'host-race',version:1});
- const opened=await Promise.all([a,b].map(origin=>api(origin,'/optimization/skill-workbench/sessions/'+wb.id+'/optimization','POST',{})));
- assert.equal(opened[0].optSessionId,opened[1].optSessionId);
- assert.equal((await api(b,'/optimization/skill-sessions?kind=opt&skillName=host-race&baseVersion=1')).sessions.length,1);
- const manual=await Promise.all([a,b].map(origin=>api(origin,'/optimization/skill-opt/sessions','POST',{skillName:'host-race',baseVersion:1},201,'manual-session-key')));
- assert.equal(manual[0].session.id,manual[1].session.id);
- await api(a,'/optimization/skill-opt/sessions/'+manual[0].session.id,'DELETE',undefined,204);
- await api(b,'/optimization/skill-opt/sessions','POST',{skillName:'host-race',baseVersion:1},404,'manual-session-key');
- assert.equal((await api(b,'/optimization/skill-sessions?kind=opt&skillName=host-race&baseVersion=1')).sessions.length,1);
+ for (const origin of [a,b]) {
+  await api(origin,'/optimization/skill-workbench/sessions','POST',{title:'Old session'},404);
+  await api(origin,'/optimization/skill-opt/sessions','POST',{skillName:'host-race',baseVersion:1},404);
+  assert.equal((await api(origin,'/optimization/skills/host-race/versions/1')).skill.revision,'1');
+ }
 });

@@ -1340,6 +1340,10 @@
                   "type": "string",
                   "minLength": 1
                 },
+                "correctionGuidance": {
+                  "type": "string",
+                  "description": "可跨用例汇总的修改建议，完整证据保留在诊断报告中。"
+                },
                 "explanation": {
                   "type": "string",
                   "minLength": 1
@@ -1488,6 +1492,10 @@
                 "code": {
                   "type": "string",
                   "minLength": 1
+                },
+                "correctionGuidance": {
+                  "type": "string",
+                  "description": "可跨用例汇总的修改建议，完整证据保留在诊断报告中。"
                 },
                 "explanation": {
                   "type": "string",

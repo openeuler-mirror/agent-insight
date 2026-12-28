@@ -1,12 +1,13 @@
 'use client';
 
+import { ChoiceSelect } from '@/components/shared/ui/choice-select';
 import { useCallback, useState } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
 import { createEvaluationClient } from '@/lib/api/modules/evaluation/evaluation';
 import { createSpecializedEvaluationApi, type TriggerItemInput, type TriggerSet } from '@/lib/api/modules/evaluation/specialized-evaluation';
 import { datasetTriggerCases } from '@/lib/api/modules/evaluation/trigger-set-import';
-import { InsightReadState, insightSelectClass, useInsightRead } from '../../shared/feedback/InsightReadState';
+import { InsightReadState, useInsightRead } from '../../shared/feedback/InsightReadState';
 import { useEvaluationMutation } from './useEvaluationMutation';
 import { useI18n } from '@/i18n/provider';
 
@@ -53,15 +54,16 @@ function DatasetImport({ projectId, items, onImport, disabled }: {
       <InsightReadState state={datasets} loading={t('evaluation.triggerSetEditor.loadingDatasets')} />
       {datasets?.data && <div className="flex flex-wrap gap-2">
         <label className="grid gap-1">{t('evaluation.triggerSetEditor.datasetVersion')}
-          <select className={insightSelectClass} value={datasetId} disabled={disabled} onChange={event => {
-            setDatasetId(event.target.value);
-            setRevision(datasets.data.items.find(item => item.id === event.target.value)?.revision ?? '');
-            setSelected([]);
-            setError('');
-          }}>
+          <ChoiceSelect label={t('evaluation.triggerSetEditor.datasetVersion')} className="w-full min-w-48" value={datasetId} disabled={disabled}
+            onValueChange={nextValue => {
+              setDatasetId(nextValue);
+              setRevision(datasets.data.items.find(item => item.id === nextValue)?.revision ?? '');
+              setSelected([]);
+              setError('');
+            }}>
             <option value="">{t('evaluation.triggerSetEditor.selectADataset')}</option>
             {datasets.data.items.map(item => <option key={item.id} value={item.id}>{item.name} · {item.revision}</option>)}
-          </select>
+          </ChoiceSelect>
         </label>
         {cursor && <Button type="button" variant="outline" size="sm" disabled={disabled}
           onClick={() => { setDatasetId(''); setSelected([]); setCursor(undefined); }}>{t('evaluation.triggerSetEditor.firstPage')}</Button>}

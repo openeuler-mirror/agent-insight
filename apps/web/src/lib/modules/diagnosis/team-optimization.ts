@@ -1,21 +1,15 @@
-import { readCaseDiagnosisContext, type TeamSkillObservation } from '../../../../../../packages/core/diagnosis/interfaces/case-diagnosis-context';
+export { isTeamDiagnosis } from '../../../../../../packages/core/diagnosis/interfaces/case-diagnosis-context';
+import type { TeamSkillObservation } from '../../../../../../packages/core/diagnosis/interfaces/case-diagnosis-context';
 import type { DiagnosisRun, DiagnosisSkillBaseline } from '../../api/modules/diagnosis/diagnosis';
 import type { SkillVersionFiles } from '../../api/modules/optimization/optimization';
 
 export const baselineKey = (skill: DiagnosisSkillBaseline) => JSON.stringify([skill.name, skill.version, skill.digest]);
 export const findingLimit = 30;
 
-export function isTeamDiagnosis(run: DiagnosisRun) {
-  return run.protocol?.binding.descriptor.ref.key === 'team-evidence' ||
-    run.protocol?.stages.some(stage => stage.details?.executionScope === 'team') ||
-    Array.isArray(run.protocol?.result?.report.payload?.teamSkills) ||
-    !!readCaseDiagnosisContext(run)?.results.some(r => ['preset-team-valid-ids', 'preset-team-checks'].includes(r.evaluator));
-}
-
-export function teamPlanHref(sessionId: string, batch: readonly string[] = []) {
-  const query = new URLSearchParams({ sessionId });
-  if (batch.length > 1) batch.forEach(id => query.append('plan', id));
-  return '/skill-workbench?' + query;
+export function teamPlanHref(id: string, batch: readonly string[] = []) {
+  const query = new URLSearchParams({ review: id });
+  if (batch.length > 1) batch.forEach(plan => query.append('plan', plan));
+  return '#' + query;
 }
 
 export function teamSkillRows(run: DiagnosisRun) {

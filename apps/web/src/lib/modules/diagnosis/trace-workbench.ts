@@ -42,7 +42,11 @@ export function traceDiagnosisReport(data: Artifacts, names: ModeNames, text: Wo
             summary: f.summary ?? [...new Set([f.development.manifestation.note, f.development.root_cause?.note].map(note => note?.trim()).filter((note): note is string => Boolean(note)))],
             sections: [{ title: t('diagnosis.workbench.e1cb99790a'), block: { kind: 'breadcrumbs', items: modePath(f.fm_type, names), label: t('diagnosis.workbench.328a88dbb1') } },
                 { title: t('diagnosis.workbench.85fd016b57'), block: { kind: 'timeline', rows: roles.map(([kind, name]) => timeline(f.development[kind], name)), label: t('diagnosis.workbench.faaa92d408'), highlighted: true } },
-                { title: t('diagnosis.workbench.da52c3d247'), block: { kind: 'fix', actions: f.fix.actions?.map(action => ({ label: fixDimensionLabels[action.dimension], text: action.action })), actionTitle: t('diagnosis.workbench.68b72fbf9d'), verificationTitle: t('diagnosis.workbench.190ac9f256'), verification: f.fix.verification } }], more };
+                ...(f.fix.actions?.length ? [{
+                    title: t('diagnosis.workspace.fix'),
+                    block: { kind: 'fix' as const, actions: f.fix.actions.map(({ dimension, action }) =>
+                        ({ dimension, label: fixDimensionLabels[dimension], text: action })) },
+                }] : [])], more };
     });
     const bySeverity = new Map(published.map((item, index) => [index, severityOrder.get(item.f.level) ?? Infinity]));
     items.sort((a, b) => bySeverity.get(a.index)! - bySeverity.get(b.index)! || (a.step ?? 0) - (b.step ?? 0));

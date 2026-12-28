@@ -1,12 +1,76 @@
 import { createUiError } from '../../../../i18n/client-message';
 import { requestJson, requestResponse } from '../../shared/json-request';
 import type { ApiError } from '../../../shared/errors/api-request';
-import { isDraftVerification, type OptimizationDraftVerification } from './skill-optimization-session';
+import { isDraftVerification, type OptimizationDraftVerification } from '../../../modules/optimization/draft-verification';
 
-export type SkillCandidateStatus = 'optimizing' | 'pending_retest' | 'retesting' | 'retest_passed' | 'retest_failed' |
+export type SkillCandidateStatus = 'optimizing' | 'pending_retest' | 'retesting' | 'retest_passed' | 'retest_failed' | 'manual_verified' |
   'retest_cancelled' | 'published' | 'abandoned' | 'optimization_failed' | 'optimization_cancelled';
+export type VerificationMode = 'manual' | 'platform';
+
+export type SourcePointRef = { diagnosisId: string; findingIndex: number };
+
+export interface SourceFinding {
+  experimentId?: string;
+  diagnosisId?: string;
+  findingIndex?: number;
+  traceIds?: string[];
+  basis?: string;
+  reviewedAt?: string;
+  traceSource?: 'existing' | 'generate';
+  id: string;
+  title: string;
+  caseIds: string[];
+  change: string;
+  category: string;
+  experimentName?: string;
+  digest: string;
+}
+export interface TraceVerificationTarget {
+  sourceExperimentId: string;
+  agent: string;
+  executionTarget: string;
+  model?: string;
+  agentTimeoutSeconds: number;
+}
+export interface VerificationSettings {
+  sources: string[];
+  traceTargets?: TraceVerificationTarget[];
+  maxRounds: number;
+  scoreThreshold?: number;
+  goal: number;
+  early: boolean;
+  patience: number;
+  protect: boolean;
+}
+export interface VerificationScore {
+  failedCaseIds?: string[];
+  protectedDrops?: number;
+  total: number;
+  initial: number;
+  passed: number;
+  regressed: number;
+  improved: number;
+}
+export interface VerificationRound extends VerificationScore {
+  summary: string;
+  round: number;
+  experiments: (VerificationScore & { sourceExperimentId: string; experimentId: string; protectedCaseIds?: string[] })[];
+}
+export interface ExperimentOptimization {
+  points: SourceFinding[];
+  settings?: VerificationSettings;
+  rounds: VerificationRound[];
+  bestRound?: number;
+  stop?: 'limit' | 'goal' | 'stalled';
+  current?: { round: number; ids: string[] };
+}
 
 export interface SkillCandidate {
+  workflow?: ExperimentOptimization;
+  verificationMode?: VerificationMode;
+  manuallyVerifiedAt?: string;
+  canConfirmManually?: boolean;
+  canRetryVerification?: boolean;
   id: string;
   baseVersion: number;
   createdAt?: string;
@@ -23,10 +87,6 @@ export interface SkillCandidate {
   requiresTeamRetest?: boolean;
   diff?: { path: string; before?: string | null; after?: string | null }[];
   error?: ApiError;
-}
-
-export function canRecheckStaticQuality(record: Pick<SkillCandidate, 'hasRetestableSource' | 'sourceExperimentId' | 'sourceDiagnosisId'>) {
-  return record.hasRetestableSource && !record.sourceExperimentId && !record.sourceDiagnosisId;
 }
 
 export interface CandidateRetest {
@@ -66,10 +126,26 @@ export function createSkillCandidateClient(transport: typeof fetch = fetch) {
   }
 
   return {
-    async list(projectId: string, name: string, version: number, filter: { sessionId?: string; diagnosisId?: string } = {},
+    async diagnosisPoints(projectId: string, name: string, version: number, signal?: AbortSignal): Promise<SourceFinding[]> {
+      const query = new URLSearchParams({ version: String(version), diagnosisPoints: 'true' });
+      const points: SourceFinding[] = [];
+      const seen = new Set<string>();
+      for (;;) {
+        const page = await requestJson(transport, path(projectId, name) + '?' + query, signal) as
+          { points?: SourceFinding[]; nextCursor?: string } | null;
+        if (!Array.isArray(page?.points) || page.points.some(p => !p?.diagnosisId || !Number.isInteger(p.findingIndex) ||
+          p.findingIndex! < 0 || p.category !== 'diagnosis' || !Array.isArray(p.caseIds))) throw responseError();
+        points.push(...page.points);
+        if (!page.nextCursor) return points;
+        if (seen.has(page.nextCursor)) throw responseError();
+        seen.add(page.nextCursor);
+        query.set('cursor', page.nextCursor);
+      }
+    },
+    async list(projectId: string, name: string, version: number, filter: { diagnosisId?: string } = {},
       signal?: AbortSignal): Promise<SkillCandidate[]> {
-      const { sessionId, diagnosisId } = filter;
-      const query = new URLSearchParams({ version: String(version), ...(sessionId && { sessionId }), ...(diagnosisId && { diagnosisId }) });
+      const { diagnosisId } = filter;
+      const query = new URLSearchParams({ version: String(version), ...(diagnosisId && { diagnosisId }) });
       const body = await requestJson(transport, path(projectId, name) + '?' + query, signal) as { records?: SkillCandidate[] } | null;
       if (!Array.isArray(body?.records) || body.records.some(record => typeof record?.id !== 'string' ||
           record.baseVersion !== version || typeof record.hasRetestableSource !== 'boolean' ||
@@ -80,13 +156,8 @@ export function createSkillCandidateClient(transport: typeof fetch = fetch) {
       return body.records;
     },
     async download(projectId: string, name: string, version: number,
-      source: { candidateId: string } | { sessionId: string; draftNumber: number }, signal?: AbortSignal) {
-      const query = new URLSearchParams({ version: String(version) });
-      if ('candidateId' in source) query.set('downloadCandidate', source.candidateId);
-      else {
-        query.set('sessionId', source.sessionId);
-        query.set('downloadDraft', String(source.draftNumber));
-      }
+      source: { candidateId: string }, signal?: AbortSignal) {
+      const query = new URLSearchParams({ version: String(version), downloadCandidate: source.candidateId });
       const response = await requestResponse(transport, path(projectId, name) + '?' + query, signal);
       if (!response.headers.get('Content-Type')?.toLowerCase().startsWith('application/zip')) throw responseError();
       return response.blob();
@@ -95,6 +166,12 @@ export function createSkillCandidateClient(transport: typeof fetch = fetch) {
       const result = await post(projectId, name, recordId, 'retest', {}, signal);
       if (!isRetestOutcome(result)) throw responseError();
       return result;
+    },
+    async confirmManual(projectId: string, name: string, recordId: string, signal?: AbortSignal): Promise<SkillCandidate> {
+      const body = await post(projectId, name, recordId, 'confirm-manual', { confirmed: true }, signal) as { record?: SkillCandidate } | null;
+      const record = body?.record;
+      if (record?.id !== recordId || record.status !== 'manual_verified' || record.verificationMode !== 'manual') throw responseError();
+      return record;
     },
     async publish(projectId: string, name: string, recordId: string, signal?: AbortSignal): Promise<number> {
       const body = await post(projectId, name, recordId, 'publish',

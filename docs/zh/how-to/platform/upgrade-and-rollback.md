@@ -10,6 +10,12 @@
 2. 暂停新任务和上报，等在途写入结束。停止访问同一组数据库的所有旧 API，包括其他实例。SQLite 还需关闭访问该文件的其他进程。按[备份与恢复](backup-and-restore.md)保存升级前的完整副本。
 3. 检查新版本的[配置和权限要求](../../reference/platform/configuration.md)。使用自定义安装包目录时同步更新客户端产物。已有 Harbor Job 部署先更新执行设备的常驻客户端。
 
+## 旧 Skill 工作台的自动修复任务
+
+升级前请停止提交修复任务，尽量等已提交的任务完成，再停止全部旧 API。升级到事务库版本 `077` 时，仍在排队或执行的旧自动修复会被取消，执行租约同时清除。历史记录和原有文件保留，系统不会自动重发模型请求。
+
+原提交人可在原项目和工作区用旧响应的 `optSessionId` 查询 `GET /v1/projects/{projectId}/optimization/skill-opt/sessions/{optSessionId}`。若 `session.cancellationReason` 为 `WORKBENCH_REPAIR_RETIRED`，请先核对 Skill 文件，再从相关用例或轨迹发起故障诊断，在根因报告中选择「前往 Skill 优化」。[查看操作步骤](../optimization/skills.md)
+
 ## 已有配置升级
 
 两个启动脚本会在启动服务前原地升级选中的环境文件。非空新变量优先，空的新变量用旧值补齐。保留已有密码、令牌、加密密钥、监听地址和显式公开地址。若文件位于只读目录，先在可写位置升级，再由部署系统发布。

@@ -132,7 +132,7 @@ export function StatChip({ label, value, isActive, accentClass, onClick, hint }:
             )}
         >
             <span className={cn(
-                'text-xs uppercase tracking-wide',
+                'text-xs tracking-wide',
                 isActive ? 'font-bold' : 'font-normal',
                 isActive && accentClass ? accentClass : 'text-foreground-muted',
             )}>{label}</span>

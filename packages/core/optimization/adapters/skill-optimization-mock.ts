@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { CallContext } from '../../foundation/common/context/call-context';
 import {
-  filesDigest, invalid, missing, optimizationSessionKey, skillFiles, skillName, skillWorkspaceError,
+  filesDigest, invalid, missing, skillFiles, skillName, skillWorkspaceError,
 } from '../validation/skill-workspace-input';
 import type {
-  CandidateRetest, EnterpriseSkillSync, OptimizationPlan, OptimizationPoint, OptimizationSession, SkillCandidate, SkillDraft, SkillFiles,
-  SkillFlow, SkillIteration, SkillOptimizationWorkspace, SkillPublication, SkillSummary, SkillVersionSummary,
+  CandidateRetest, EnterpriseSkillSync, SkillCandidate, SkillFiles,
+  SkillFlow, SkillOptimizationWorkspace, SkillPublication, SkillSummary, SkillVersionSummary,
 } from '../interfaces/skill-optimization-service';
 import { archiveSkill } from './skill-archive';
 import { selectedDiagnosisFindings } from '../application/skill-candidates';
@@ -25,23 +25,15 @@ interface StoredSkill {
   origin: 'uploaded' | 'generated';
   versions: Map<number, StoredVersion>;
 }
-interface StoredSession {
-  value: OptimizationSession;
-  plan?: OptimizationPlan;
-  applied: Map<number, SkillPublication>;
-}
 interface StoredCandidate {
   skillName: string;
-  sessionId: string;
   value: SkillCandidate;
   files: SkillFiles;
   publication?: SkillPublication;
 }
 interface Scope {
   skills: Map<string, StoredSkill>;
-  sessions: Map<string, StoredSession>;
   candidates: Map<string, StoredCandidate>;
-  points: Map<string, OptimizationPoint[]>;
   operations: Map<string, { input: string; id: string }>;
   enterprise?: EnterpriseSkillSync;
 }
@@ -61,10 +53,6 @@ function described(name: string, files: SkillFiles) {
 function summary(skill: StoredSkill): SkillSummary {
   return { name: skill.name, description: skill.description, category: 'general', activeVersion: skill.activeVersion,
     canManage: true, isUploaded: skill.uploaded, versions: [...skill.versions.values()].map(row => row.summary).reverse() };
-}
-
-function withoutSessionDetails({ messages: _messages, iterations: _iterations, ...row }: OptimizationSession) {
-  return row;
 }
 
 function receipt(skill: StoredSkill, version: number) {
@@ -92,15 +80,11 @@ export function createSkillOptimizationMock({ now = Date.now, readDiagnosis, add
     let value = groups.get(key);
     if (!value) {
       if (groups.size >= 64) throw conflict('The mock workspace has reached its owner capacity.');
-      value = { skills: new Map(), sessions: new Map(), candidates: new Map(), points: new Map(), operations: new Map() };
-      const sample = register(value, optimizationMockSkill, fixture, true, 'uploaded');
+      value = { skills: new Map(), candidates: new Map(), operations: new Map() };
+      register(value, optimizationMockSkill, fixture, true, 'uploaded');
       for (const skill of additionalSkills) {
         for (const files of skill.versions) register(value, skill.name, files, false, 'uploaded');
       }
-      value.points.set(JSON.stringify([sample.skill.name, 1]), [{
-        id: 'mock-optimization-point-missing-order', summary: 'Handle missing order identifiers.', severity: 'medium',
-        category: 'completeness', improvementSuggestion: 'Ask for the order identifier when it is missing.',
-      }]);
       groups.set(key, value);
     }
     return value;
@@ -114,12 +98,6 @@ export function createSkillOptimizationMock({ now = Date.now, readDiagnosis, add
 
   function versionOf(skill: StoredSkill, version: number) {
     const result = skill.versions.get(version);
-    if (!result) throw missing();
-    return result;
-  }
-
-  function getSession(state: Scope, id: string) {
-    const result = state.sessions.get(id);
     if (!result) throw missing();
     return result;
   }
@@ -152,30 +130,6 @@ export function createSkillOptimizationMock({ now = Date.now, readDiagnosis, add
     const row = freshVersion(skill, files, activate);
     state.skills.set(name, skill);
     return { skill, row };
-  }
-
-  function update(session: StoredSession) {
-    session.value.updatedAt = timestamp();
-  }
-
-  function checkSession(session: StoredSession, name: string, version: number) {
-    if (session.value.skillName !== name || session.value.baseVersion !== version) {
-      throw conflict('The Skill version differs from the session base.');
-    }
-  }
-
-  function skillPoints(state: Scope, name: string, version: number) {
-    versionOf(getSkill(state, name), version);
-    return state.points.get(JSON.stringify([name, version])) ?? [];
-  }
-
-  function savedDraft(session: StoredSession, draft: SkillDraft) {
-    const files = skillFiles(draft.files);
-    if (session.value.iterations.length >= 64) throw conflict('The optimization session has reached its draft capacity.');
-    const iteration: SkillIteration = { ...structuredClone(draft), files, draftNumber: session.value.iterations.length + 1 };
-    session.value.iterations.push(iteration);
-    update(session);
-    return iteration;
   }
 
   function publication(skill: StoredSkill, row: StoredVersion): SkillPublication {
@@ -250,7 +204,7 @@ export function createSkillOptimizationMock({ now = Date.now, readDiagnosis, add
       const candidate: SkillCandidate = { id: candidateId, createdAt: timestamp(), baseVersion: number, candidateVersionLabel: 'v' + number + '-candidate',
         status: 'pending_retest', summary: notes[0].slice(0, 256), hasRetestableSource: true, sourceDiagnosisId: diagnosisId,
         diff: [{ path: 'SKILL.md', before: base.files['SKILL.md'], after: files['SKILL.md'] }] };
-      state.candidates.set(candidateId, { skillName: skill.name, sessionId: '', value: candidate, files });
+      state.candidates.set(candidateId, { skillName: skill.name, value: candidate, files });
       state.operations.set(op, { input, id: candidateId });
       return { id: candidateId };
     },
@@ -370,20 +324,17 @@ export function createSkillOptimizationMock({ now = Date.now, readDiagnosis, add
     async deleteSkill(context, name) {
       const state = scope(context);
       getSkill(state, name);
-      if ([...state.sessions.values()].some(session => session.value.skillName === name)) throw conflict('Close active optimization sessions first.');
       state.skills.delete(name);
-      for (const key of state.points.keys()) if (JSON.parse(key)[0] === name) state.points.delete(key);
       for (const [key, candidate] of state.candidates) if (candidate.skillName === name) state.candidates.delete(key);
     },
     async deleteVersion(context, name, version) {
       const state = scope(context);
       const skill = getSkill(state, name);
       versionOf(skill, version);
-      if (skill.activeVersion === version || [...state.sessions.values()].some(row => row.value.skillName === name && row.value.baseVersion === version)) {
+      if (skill.activeVersion === version) {
         throw conflict('The active or in-use Skill version cannot be deleted.');
       }
       skill.versions.delete(version);
-      state.points.delete(JSON.stringify([name, version]));
     },
     async downloadVersion(context, name, version) {
       return archiveSkill(versionOf(getSkill(scope(context), name), version).files);
@@ -405,151 +356,6 @@ export function createSkillOptimizationMock({ now = Date.now, readDiagnosis, add
         mermaidCode: 'flowchart TD\n' + nodes.join(' --> ') };
       return structuredClone(row.flow);
     },
-    async listSessions(context, name, version) {
-      const state = scope(context);
-      versionOf(getSkill(state, name), version);
-      return structuredClone([...state.sessions.values()].filter(row => row.value.skillName === name && row.value.baseVersion === version)
-        .map(row => withoutSessionDetails(row.value)).reverse());
-    },
-    async openSession(context, name, version, key) {
-      const state = scope(context);
-      versionOf(getSkill(state, name), version);
-      const operation = key === undefined ? undefined : 'open-session:' + optimizationSessionKey(key);
-      const fingerprint = JSON.stringify([name,version]);
-      const replay = operation && state.operations.get(operation);
-      if (replay) {
-        if (replay.input !== fingerprint) throw conflict('This request key was used for a different optimization session.');
-        return structuredClone(getSession(state,replay.id).value);
-      }
-      if (state.sessions.size >= 64) throw conflict('The mock workspace has reached its session capacity.');
-      const value: OptimizationSession = { id: id('session'), title: name + ' v' + version, skillName: name, baseVersion: version,
-        updatedAt: timestamp(), messages: [], iterations: [] };
-      state.sessions.set(value.id, { value, applied: new Map() });
-      if (operation) state.operations.set(operation,{input:fingerprint,id:value.id});
-      return structuredClone(value);
-    },
-    async getSession(context, id) {
-      return structuredClone(getSession(scope(context), id).value);
-    },
-    async renameSession(context, id, title) {
-      const session = getSession(scope(context), id);
-      session.value.title = title;
-      update(session);
-      return structuredClone(session.value);
-    },
-    async closeSession(context, id) {
-      const state = scope(context);
-      if (!state.sessions.delete(id)) throw missing();
-      for (const [key, candidate] of state.candidates) {
-        if (candidate.sessionId === id && !candidate.publication) state.candidates.delete(key);
-      }
-    },
-    async getPlan(context, id) {
-      return structuredClone(getSession(scope(context), id).plan ?? null);
-    },
-    async createPlan(context, idValue, name, version) {
-      const state = scope(context);
-      const session = getSession(state, idValue);
-      checkSession(session, name, version);
-      if (!session.plan) {
-        const points = skillPoints(state, name, version).filter(point => !point.resolvedAt);
-        const titles = points.length ? points.map(point => point.summary) : ['Review the expected inputs and outputs.'];
-        session.plan = { id: id('plan'), status: 'draft', items: titles.map((title, rank) => ({
-          id: id('item'), rank: rank + 1, title, route: 'core', status: 'pending', targetFile: 'SKILL.md',
-        })) };
-        update(session);
-      }
-      return structuredClone(session.plan);
-    },
-    async editPlanItem(context, itemId, change) {
-      const state = scope(context);
-      for (const session of state.sessions.values()) {
-        const item = session.plan?.items.find(value => value.id === itemId);
-        if (!item) continue;
-        if (item.status === 'applied' || session.plan?.status === 'applied') throw conflict('The plan has already been applied.');
-        if (change.route !== undefined) {
-          item.route = change.route;
-          item.targetFile = change.route === 'core' ? 'SKILL.md' : change.route === 'reference' ? 'references/optimization.md' : null;
-        }
-        if (change.status !== undefined) item.status = change.status;
-        if (change.conflictResolution !== undefined) item.rationale = change.conflictResolution;
-        update(session);
-        return structuredClone(item);
-      }
-      throw missing();
-    },
-    async chat(context, input) {
-      const state = scope(context);
-      const session = getSession(state, input.threadId);
-      checkSession(session, input.skillName, input.baseVersion);
-      if (input.planId && input.planId !== session.plan?.id) throw missing();
-      if (session.value.messages.length >= 128) throw conflict('The optimization session has reached its message capacity.');
-      const { files } = versionOf(getSkill(state, input.skillName), input.baseVersion);
-      const text = 'Mock optimization draft generated from your feedback.';
-      const applicable = session.plan?.items.filter(item => item.status === 'pending' && item.targetFile !== null && item.targetFile !== undefined) ?? [];
-      const updates = new Map<string, string[]>();
-      for (const item of applicable) {
-        const target = item.targetFile!;
-        updates.set(target, [...updates.get(target) ?? [], item.title, ...(item.rationale ? [item.rationale] : [])]);
-      }
-      const updatedFiles = { ...files };
-      if (input.userFeedback) updatedFiles['SKILL.md'] += '\n\n## Optimization notes\n\n' + input.userFeedback + '\n';
-      for (const [path, notes] of updates) updatedFiles[path] = (updatedFiles[path] ?? '') + '\n\n' + notes.map(note => '- ' + note).join('\n') + '\n';
-      const instruction = input.userFeedback || 'Execute the optimization plan.';
-      const draft: SkillDraft = { summary: instruction.slice(0, 256), files: updatedFiles, appliedPlanItemIds: applicable.map(item => item.id) };
-      skillFiles(draft.files);
-      session.value.messages.push({ id: id('message'), role: 'user', content: instruction }, { id: id('message'), role: 'agent', content: text });
-      update(session);
-      return { text, draft };
-    },
-    async saveIteration(context, id, draft) {
-      const session = getSession(scope(context), id);
-      if (draft.appliedPlanItemIds?.some(item => !session.plan?.items.some(row => row.id === item && row.status === 'pending'))) {
-        throw invalid('appliedPlanItemIds');
-      }
-      return structuredClone(savedDraft(session, draft));
-    },
-    async applyIteration(context, id, draftNumber) {
-      const state = scope(context);
-      const session = getSession(state, id);
-      const previous = session.applied.get(draftNumber);
-      if (previous) return structuredClone(previous);
-      const draft = session.value.iterations.find(row => row.draftNumber === draftNumber);
-      if (!draft) throw missing();
-      const skill = getSkill(state, session.value.skillName);
-      const row = freshVersion(skill, draft.files, false, draft.summary);
-      const result = publication(skill, row);
-      session.applied.set(draftNumber, result);
-      if (session.plan && draft.appliedPlanItemIds?.length) {
-        for (const item of session.plan.items) if (draft.appliedPlanItemIds.includes(item.id)) item.status = 'applied';
-        session.plan.status = 'applied';
-      }
-      update(session);
-      return structuredClone(result);
-    },
-    async listPoints(context, name, version, includeResolved) {
-      return structuredClone(skillPoints(scope(context), name, version).filter(point => includeResolved || !point.resolvedAt));
-    },
-    async resolvePoints(context, name, id, pointIds) {
-      const state = scope(context);
-      const session = getSession(state, id);
-      checkSession(session, name, session.value.baseVersion);
-      const points = skillPoints(state, name, session.value.baseVersion);
-      if (pointIds.some(pointId => !points.some(point => point.id === pointId))) throw missing();
-      let count = 0;
-      for (const point of points) if (pointIds.includes(point.id) && !point.resolvedAt) {
-        point.resolvedAt = timestamp();
-        count++;
-      }
-      return count;
-    },
-    async downloadDraft(context, name, version, sessionId, draftNumber) {
-      const session = getSession(scope(context), sessionId);
-      checkSession(session, name, version);
-      const draft = session.value.iterations.find(row => row.draftNumber === draftNumber);
-      if (!draft || session.value.diagnosisSource) throw missing();
-      return archiveSkill(draft.files);
-    },
     async downloadCandidate(context, name, version, id) {
       const state = scope(context);
       versionOf(getSkill(state, name), version);
@@ -557,28 +363,11 @@ export function createSkillOptimizationMock({ now = Date.now, readDiagnosis, add
       if (entry.value.baseVersion !== version || ['abandoned', 'published'].includes(entry.value.status)) throw missing();
       return archiveSkill(entry.files);
     },
-    async listCandidates(context, name, version, sessionId, diagnosisId) {
+    async listCandidates(context, name, version, diagnosisId) {
       const state = scope(context);
       versionOf(getSkill(state, name), version);
-      if (sessionId !== undefined) checkSession(getSession(state, sessionId), name, version);
       return structuredClone([...state.candidates.values()].filter(row => row.skillName === name && row.value.baseVersion === version &&
-        (!sessionId || row.sessionId === sessionId) && (!diagnosisId || row.value.sourceDiagnosisId === diagnosisId)).map(row => row.value));
-    },
-    async createCandidate(context, name, input) {
-      const state = scope(context);
-      const session = getSession(state, input.sessionId);
-      checkSession(session, name, input.baseVersion);
-      if (state.candidates.size >= 128) throw conflict('The mock workspace has reached its candidate capacity.');
-      const base = versionOf(getSkill(state, name), input.baseVersion).files;
-      const files = skillFiles(input.candidateFiles);
-      const paths = new Set([...Object.keys(base), ...Object.keys(files)]);
-      const diff = [...paths].filter(path => base[path] !== files[path]).map(path => ({ path, before: base[path], after: files[path] }));
-      if (!diff.length) throw conflict('The candidate does not differ from the base Skill.');
-      const entry: SkillCandidate = { id: id('candidate'), createdAt: timestamp(), baseVersion: input.baseVersion, status: 'pending_retest',
-        summary: input.summary, candidateVersionLabel: 'v' + input.baseVersion + '-candidate', hasRetestableSource: true,
-        ...(input.sourceExperimentId && { sourceExperimentId: input.sourceExperimentId }), diff };
-      state.candidates.set(entry.id, { skillName: name, sessionId: session.value.id, value: entry, files });
-      return structuredClone(entry);
+        (!diagnosisId || row.value.sourceDiagnosisId === diagnosisId)).map(row => row.value));
     },
     async retestCandidate(context, name, id) {
       const state = scope(context);

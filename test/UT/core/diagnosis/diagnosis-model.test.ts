@@ -98,7 +98,7 @@ test('explicit team review accepts only frozen supported case scores and separat
   let pinned = true, evaluator = 'preset-team-checks';
   const api = createExperimentCaseDiagnosis({
     async readCases() {
-      return { cases: [{ id: 'c', input: 'test', traceId: 't', traceRevision: 'r' }],
+      return { id: 'e', name: 'Team', cases: [{ id: 'c', input: 'test', traceId: 't', traceRevision: 'r' }],
         results: [{ caseId: 'c', id: 'item', score: 0, evaluator: { key: evaluator, version: '1.0.0' } }] };
     },
     async readPinnedCaseTrace() { return pinned ? trace : undefined; },

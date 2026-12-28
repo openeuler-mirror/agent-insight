@@ -1,8 +1,9 @@
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { ErrorCategory } from '../../foundation/common/errors/error-code';
-import type { WorkbenchAsset, WorkbenchExperimentDraft, WorkbenchView } from '../interfaces/workbench-evaluation-service';
+import type { WorkbenchAsset, WorkbenchExperimentDraft } from '../interfaces/workbench-evaluation-service';
 import { ordinaryExecutionLimits } from '../interfaces/experiment-service';
 import type { EvaluationAsset, EvaluatorRef } from '../interfaces/evaluation-service';
+import { parseAgentVersionRef } from './experiment-input';
 
 export const workbenchCaseFieldLimit = 16 * 1024;
 
@@ -54,11 +55,6 @@ export function workbenchOptionalBoolean(value: unknown): boolean | undefined {
   return value;
 }
 
-export function workbenchView(value: unknown): WorkbenchView {
-  if (value === 'detail' || value === 'evaluation' || value === 'experiment' || value === 'optimization') return value;
-  throw invalidWorkbench();
-}
-
 function list<T>(value: unknown, project: (item: unknown) => T): T[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > 500) throw invalidWorkbench();
   return value.map(project);
@@ -88,17 +84,20 @@ function evaluators(value: unknown): readonly EvaluatorRef[] | undefined {
 export function workbenchStaticCommand(data: Record<string, unknown>) {
   const formal = workbenchOptionalBoolean(data.formalAsset);
   const force = workbenchOptionalBoolean(data.force) ?? false;
-  const sessionId = workbenchOptionalText(data.sessionId);
-  if (formal === undefined || formal === Boolean(sessionId)) throw invalidWorkbench();
-  return { force, sessionId };
+  if (formal !== true || data.sessionId !== undefined) throw invalidWorkbench();
+  return { force };
 }
 
 export function workbenchExperimentCommand(name: string, value: unknown): { asset: WorkbenchAsset; draft: WorkbenchExperimentDraft } {
   const data = workbenchObject(value);
-  const asset = { name, version: integer(data.version), sessionId: workbenchOptionalText(data.sessionId) };
+  if (data.sessionId !== undefined) throw invalidWorkbench();
+  const asset = { name, version: integer(data.version) };
   const { preset, traceSource } = data;
   if (preset !== 'trigger' && preset !== 'use-case' && preset !== 'skill-ab') throw invalidWorkbench();
+  const disableSkill = workbenchOptionalBoolean(data.disableSkill);
+  if ((disableSkill || data.agentVersion !== undefined) && (preset !== 'use-case' || traceSource !== 'generate')) throw invalidWorkbench();
   const common = {
+    ...(disableSkill && { disableSkill }),
     name: workbenchOptionalText(data.name, 120), evaluators: evaluators(data.evaluators),
     evaluatorConfigs: data.evaluatorConfigs === undefined ? undefined : workbenchObject(data.evaluatorConfigs) as WorkbenchExperimentDraft['evaluatorConfigs'],
     evaluatorExecutionConfig: data.evaluatorExecutionConfig === undefined ? undefined : workbenchObject(data.evaluatorExecutionConfig) as WorkbenchExperimentDraft['evaluatorExecutionConfig'],
@@ -133,6 +132,7 @@ export function workbenchExperimentCommand(name: string, value: unknown): { asse
       Extract<WorkbenchExperimentDraft, { traceSource: 'generate' }>['agentOptions'],
   };
   if (traceSource === 'generate') return { asset, draft: { ...common, ...execution, preset, traceSource,
+    ...(data.agentVersion !== undefined && { agentVersion: parseAgentVersionRef(data.agentVersion) }),
     dataset: evaluationAsset(data.dataset), caseIds: workbenchCaseIds(data.caseIds),
   } };
   if (traceSource === 'existing' && preset === 'skill-ab') {

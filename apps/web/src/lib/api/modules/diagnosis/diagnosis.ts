@@ -29,7 +29,7 @@ export interface DiagnosisRun {
   contexts?: readonly DiagnosisContextSnapshot[];
   progress?: { module: 'evaluation' | 'trace' | 'benchmark' | 'report'; state: 'running' | 'completed' | 'failed'; updatedAt?: string }[];
   skills?: DiagnosisSkillBaseline[];
-  findings?: { code: string; explanation: string; evidence: DiagnosisEvidence[]; skill?: DiagnosisSkillBaseline }[];
+  findings?: { code: string; explanation: string; correctionGuidance?: string; evidence: DiagnosisEvidence[]; skill?: DiagnosisSkillBaseline }[];
   failure?: ApiError;
 }
 

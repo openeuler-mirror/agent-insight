@@ -81,6 +81,7 @@ export function supportsDeviceSkill(flags: EvaluationCapabilities, platform?: st
 export const harborPreparationTimeoutMs = 60_000;
 export const jiuwenNoExecutionNodeCode = 'DEVICE_JIUWEN_NO_NODE';
 export const deviceExecutionFailures = {
+  DEVICE_SKILL_ISOLATION_UNAVAILABLE: '设备无法准备 Skill 隔离环境，请检查 OpenCode 配置和临时目录权限。',
   DEVICE_HARBOR_BOOTSTRAP_UNAVAILABLE: '设备上的 Harbor 不可用，请重新执行客户端安装命令。',
   DEVICE_HARBOR_INSTALL_FAILED: '设备安装 Harbor 失败，请检查软件源、网络和目录写入权限。',
   DEVICE_HARBOR_PREPARATION_UNAVAILABLE: '设备缺少 Harbor 执行脚本，请更新客户端。',

@@ -24,6 +24,7 @@ export interface ExperimentAgentTarget extends DeviceSelection {
   supportsGenericTrace: boolean;
   teamQuota?: import('../../../../../../../packages/core/evaluation/interfaces/experiment-service').TeamQuota;
   teamAssets?: readonly import('../../../../../../../packages/core/evaluation/interfaces/experiment-service').TeamAsset[];
+  supportsSkillSnapshot?: boolean;
   supportsMultiTurn?: boolean;
   supportsFaultInjection?: boolean;
 }

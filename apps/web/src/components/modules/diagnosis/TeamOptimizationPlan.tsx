@@ -8,13 +8,11 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 import { useI18n } from '@/i18n/provider';
 import type { DiagnosisRun, DiagnosisSkillBaseline } from '@/lib/api/modules/diagnosis/diagnosis';
 import { createOptimizationClient, type SkillVersionFiles } from '@/lib/api/modules/optimization/optimization';
-import { createSkillWorkbenchClient } from '@/lib/api/modules/optimization/skill-workbench';
 import { baselineKey, groupTeamSkills, matchesTeamVersion, teamPlanHref, teamPlanRow, teamSkillRows, updateTeamDraft, type TeamDraft } from '@/lib/modules/diagnosis/team-optimization';
 import { errorMessage } from '@/lib/shared/errors/api-request';
 import { FindingMultiSelect } from './FindingMultiSelect';
 
 const api = createOptimizationClient();
-const workbench = createSkillWorkbenchClient();
 const key = 'diagnosis.runParity.';
 type Row = ReturnType<typeof teamPlanRow>;
 type GeneratedPlan = { sessionId: string; skill: DiagnosisSkillBaseline; findingCount: number };
@@ -121,13 +119,13 @@ function GeneratedPlans({ plans, adjust }: { plans: GeneratedPlan[]; adjust(): v
             <b className="break-all">{skill.name} · v{skill.version}</b>
             <p className="text-xs text-foreground-muted">{t(key + 'findingsCount', { count: findingCount })}</p>
           </div>
-          <Link className={action} href={teamPlanHref(sessionId, ids)}>{t('team.reviewPlan')} ↗</Link>
+          <a className={action} href={teamPlanHref(sessionId, ids)}>{t('team.reviewPlan')} ↗</a>
         </li>)}
       </ul>
     </div>
     <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-5 py-4">
       <Button type="button" variant="outline" onClick={adjust}><ChevronLeft aria-hidden />{t('team.adjust')}</Button>
-      <Button asChild><Link href={teamPlanHref(ids[0], ids)}>{t('team.openCopilot')}<ArrowRight aria-hidden /></Link></Button>
+      <Button asChild><a href={teamPlanHref(ids[0], ids)}>{t('team.openCopilot')}<ArrowRight aria-hidden /></a></Button>
     </footer>
   </>;
 }
@@ -213,7 +211,7 @@ export function TeamOptimizationPlan({ projectId, run, skills, history }: {
         if (controller.signal.aborted) return;
         if (sessions.has(row.key)) continue;
         try {
-          const session = await workbench.importDiagnosisPlan(projectId, run.id, skill, row.selection, controller.signal);
+          const session = await api.saveTeamPlan(projectId, run.id, skill, row.selection, controller.signal);
           if (controller.signal.aborted) return;
           sessions.set(row.key, session.id);
           setPrepared(new Map(sessions));
@@ -274,7 +272,7 @@ export function TeamOptimizationPlan({ projectId, run, skills, history }: {
         if (!id && !error) return null;
         return <div className="flex flex-wrap items-center gap-2 break-all" key={row.key}>
           <b>{row.skill.name}</b>
-          {id ? <Link href={teamPlanHref(id)} className="text-primary">{t(key + 'openCopilotPlan')} ↗</Link> : <>
+          {id ? <a href={teamPlanHref(id)} className="text-primary">{t('team.reviewPlan')} ↗</a> : <>
             <span role="alert" className="text-error">{error}</span>
             <Button size="sm" variant="outline" disabled={!canSubmit} onClick={() => void generate(row)}>{t('team.retryOne')}</Button>
           </>}
@@ -293,7 +291,7 @@ export function TeamOptimizationPlan({ projectId, run, skills, history }: {
       </Button>
     </footer>
   </>;
-  return <section aria-labelledby={planId + '-title'} className="min-w-0 shrink-0 overflow-hidden rounded-lg border border-border bg-card text-sm">
+  return <section id="cluster-optimization" aria-labelledby={planId + '-title'} className="min-w-0 shrink-0 overflow-hidden rounded-lg border border-border bg-card text-sm">
     <header className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
       <div className="flex min-w-0 items-start gap-3">
         <span className="hidden size-9 shrink-0 items-center justify-center rounded-xl border border-primary-border bg-primary-subtle text-primary sm:flex">

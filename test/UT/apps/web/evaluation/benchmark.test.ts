@@ -5,11 +5,58 @@ import { benchmarkPreparationReference, buildBenchmarkPlan, createBenchmarkClien
 import type { ExperimentAgent } from '../../../../../apps/web/src/lib/api/modules/evaluation/evaluation-requests';
 import { createTranslator } from '../../../../../apps/web/src/i18n/messages';
 import { evaluationFailureMessage, evaluationPublicText } from '../../../../../apps/web/src/lib/shared/evaluation-public-text';
-import { benchmarkAgentDisplayName, experimentAgentChoices, experimentAgentKey, experimentRunModes, experimentTraceFilters, matchExperimentAgent, skillBenchmarkTargets } from '../../../../../apps/web/src/lib/modules/evaluation/experiment-agent-choices';
+import { benchmarkAgentDisplayName, benchmarkExecutionIssue, datasetExecutionIssue, experimentAgentChoices, experimentAgentKey, experimentRunModes,
+  experimentTraceFilters, findExperimentDevice, matchExperimentAgent, skillBenchmarkTargets } from '../../../../../apps/web/src/lib/modules/evaluation/experiment-agent-choices';
 import { isReliabilitySupportedAgent, recommendedMinTimeoutSeconds, reliabilityClassConditions, reliabilityConditionLabel, reliabilitySlots } from '../../../../../apps/web/src/lib/modules/evaluation/harbor-reliability';
-import { harborSkillGroup, harborCaseCanRerun, harborCaseEvidence, harborCaseProgress, harborCaseScores, harborCaseWaitingForStart, harborMetrics, harborProgressSteps, harborVerifierArchive, isNativeBenchmarkExperiment } from '../../../../../apps/web/src/lib/modules/evaluation/harbor-report';
+import { harborCaseLayout, harborSkillGroup, harborCaseCanRerun, harborCaseEvidence, harborCaseProgress, harborCaseScores, harborCaseWaitingForStart, harborMetrics, harborProgressSteps, harborVerifierArchive, isNativeBenchmarkExperiment, usesBenchmarkCaseReport } from '../../../../../apps/web/src/lib/modules/evaluation/harbor-report';
 
 const dataset = { id: 'set', revision: '3', digest: 'sha256:fixed' };
+
+test('dataset execution checks the original device and only the capabilities required by the selected cases', () => {
+  const selection = { clientId: 'host-a', platform: 'opencode', agent: 'build', model: 'small' };
+  const device = { selection, targetKey: 'registered-device' };
+  const host = { ...selection, targetKey: device.targetKey, models: [{ id: 'small', label: 'Small' }], supportsGenericTrace: true };
+  const other = { ...host, clientId: 'host-b', supportsMultiTurn: true, supportsFaultInjection: true };
+  const agents = [{ name: 'build', frameworks: ['opencode'], executable: true, targets: [other, host] }];
+  const selected = findExperimentDevice(agents, device);
+  const single = { server: false, model: 'small', reliability: false, multiTurn: false, skill: false };
+  assert.equal(selected, host);
+  assert.equal(findExperimentDevice(agents, { ...device, targetKey: 'another-provider' }), undefined);
+  assert.equal(findExperimentDevice([{ ...agents[0], targets: [other] }], device), undefined);
+  assert.equal(datasetExecutionIssue(undefined, single), 'hostUnavailable');
+  assert.equal(datasetExecutionIssue(selected, single), undefined);
+  assert.equal(datasetExecutionIssue(selected, { ...single, model: 'missing' }), 'modelUnavailable');
+  assert.equal(datasetExecutionIssue(selected, { ...single, skill: true }), 'snapshot');
+  assert.equal(datasetExecutionIssue(selected, { ...single, reliability: true }), 'faultInjectionRequired');
+  assert.equal(datasetExecutionIssue(selected, { ...single, multiTurn: true }), 'multiTurnRequired');
+  assert.equal(datasetExecutionIssue(other, { ...single, multiTurn: true, reliability: true }), undefined);
+  const server = { ...single, server: true, model: undefined };
+  assert.equal(datasetExecutionIssue(undefined, server), undefined);
+  assert.equal(datasetExecutionIssue(undefined, { ...server, multiTurn: true }), 'multiTurnRequired');
+});
+
+test('benchmark execution checks the selected Agent, host capabilities and model before preparation', () => {
+  const device: BenchmarkTarget = { clientId: 'a', name: 'A', hostname: null, platform: 'opencode', agents: ['opencode'],
+    models: ['small', 'large'], ready: true, canPrepare: true, missingCapabilities: [], unavailableReasons: [], parameterDefinitions: [] };
+  const native = { harness: 'opencode', model: '', harbor: false, reliability: false };
+  assert.equal(benchmarkExecutionIssue(undefined, '', native), 'agentRequired');
+  assert.equal(benchmarkExecutionIssue(undefined, 'build', native), 'hostUnavailable');
+  assert.equal(benchmarkExecutionIssue(device, 'build', native), 'agentMismatch');
+  assert.equal(benchmarkExecutionIssue(device, 'opencode', { ...native, harness: 'xiaoo' }), 'agentMismatch');
+  assert.equal(benchmarkExecutionIssue(device, 'opencode', native), undefined);
+  assert.equal(benchmarkExecutionIssue(device, 'opencode', { ...native, model: 'missing' }), 'modelUnavailable');
+  const offline = { ...device, ready: false, canPrepare: false, missingCapabilities: ['benchmark-worker'] };
+  assert.equal(benchmarkExecutionIssue(offline, 'opencode', native), 'benchmarkWorkerRequired');
+  assert.equal(benchmarkExecutionIssue({ ...offline, unavailableReasons: ['BENCHMARK_EVALUATOR_UNAVAILABLE'] },
+    'opencode', native), 'benchmarkEvaluatorUnavailable');
+  const named = { ...device, ready: false, agents: ['build'], agentModels: { build: ['large'] } };
+  const harbor = { ...native, harbor: true };
+  assert.equal(benchmarkExecutionIssue(device, 'opencode', harbor), 'agentMismatch');
+  assert.equal(benchmarkExecutionIssue(named, 'build', harbor), 'modelRequired');
+  assert.equal(benchmarkExecutionIssue(named, 'build', { ...harbor, model: 'small' }), 'modelUnavailable');
+  assert.equal(benchmarkExecutionIssue(named, 'build', { ...harbor, model: 'large' }), undefined);
+});
+
 const selection = { caseIds: ['case-2', 'case-1'], clientId: 'host', platform: 'platform', agent: 'agent',
   model: 'model', timeoutSeconds: 600, concurrency: 1, executionProfileDigest: 'sha256:profile' };
 
@@ -65,7 +112,9 @@ test('shares Agent labels while enforcing dataset compatibility and deduplicatin
   assert.deepEqual(capable.map(item => [item.clientId, item.agents]), [['updated', ['jiuwenswarm']], ['host', ['build']]]);
   assert.deepEqual(skillBenchmarkTargets(capable, true), []);
   assert.deepEqual(skillBenchmarkTargets([{ ...capable[0], supportsSkillGroups: true }], true).map(item => item.clientId), ['updated']);
-  const normal = experimentAgentChoices(agents, false);
+  const normal = experimentAgentChoices(agents, { kind: 'dataset' });
+  const loading = experimentAgentChoices(agents, { kind: 'benchmark' });
+  const compatible = experimentAgentChoices(agents, { kind: 'benchmark', targets: [target, target] });
   const ordinary = normal.find(choice => choice.name === 'jiuwenswarm')!;
   const enterprise = 'jiuwen-ee-' + '1'.repeat(32);
   assert.equal(experimentRunModes(ordinary.name, ordinary.harness, 'execute_then_score', false), 'single');
@@ -79,16 +128,28 @@ test('shares Agent labels while enforcing dataset compatibility and deduplicatin
   for (const harness of [undefined, 'unknown', 'opencode', 'claude', 'xiaoo']) {
     assert.equal(experimentRunModes(enterprise, harness, 'execute_then_score', false), undefined);
   }
-  const loading = experimentAgentChoices(agents, true);
-  const compatible = experimentAgentChoices(agents, true, [target, target]);
   assert.deepEqual(loading.map(item => [item.status, item.disabled]), Array.from({ length: 3 }, () => ['checking', true]));
   assert.deepEqual(compatible.find(item => item.name === 'jiuwenswarm'), normal.find(item => item.name === 'jiuwenswarm'));
   assert.deepEqual(compatible.map(item => [item.name, item.count, item.status, item.disabled]), [
     ['build', 1, 'executable', false], ['history', 0, 'historyOnly', true], ['jiuwenswarm', 1, 'executable', false],
     ['other', 1, 'executable', false],
   ]);
-  assert.equal(experimentAgentChoices(agents, false, [target]).find(item => item.name === 'history')?.disabled, false);
-  assert.equal(experimentAgentChoices(agents, true, [{ ...target, canPrepare: false }]).find(item => item.name === 'build')?.disabled, true);
+  assert.equal(normal.find(item => item.name === 'history')?.disabled, true);
+  assert.equal(experimentAgentChoices(agents, { kind: 'trace' }).find(item => item.name === 'history')?.disabled, false);
+  assert.equal(experimentAgentChoices(agents, { kind: 'benchmark', targets: [{ ...target, canPrepare: false }] }).find(item => item.name === 'build')?.disabled, true);
+});
+
+test('only offers compatible execution devices for reliability datasets, without losing historical trace filters', () => {
+  const device = { clientId: 'a', platform: 'opencode', agent: 'build', targetKey: 'device', models: [], supportsGenericTrace: true };
+  const agents = [{ name: 'build', frameworks: ['opencode'], executable: true, hasHistory: true, targets: [device] }];
+  const reliability = { kind: 'dataset', reliability: true } as const;
+  assert.deepEqual(experimentAgentChoices(agents, reliability).filter(item => !item.disabled), []);
+  const capable = { ...device, clientId: 'b', supportsFaultInjection: true };
+  const candidates = experimentAgentChoices([{ ...agents[0], targets: [device, capable] }], reliability);
+  assert.deepEqual(candidates.map(item => [item.name, item.count, item.disabled]), [['build', 1, false]]);
+  const offline = [{ ...agents[0], targets: [], executable: false }];
+  assert.equal(experimentAgentChoices(offline, { kind: 'dataset' })[0].disabled, true);
+  assert.equal(experimentAgentChoices(offline, { kind: 'trace' })[0].disabled, false);
 });
 
 test('keeps the same Agent identity in either selection order and scopes namesakes by harness', () => {
@@ -98,14 +159,14 @@ test('keeps the same Agent identity in either selection order and scopes namesak
   const target: BenchmarkTarget = { clientId: 'opencode', name: 'host', hostname: null, platform: 'opencode',
     agents: ['build'], models: [], ready: true, canPrepare: true, unavailableReasons: [], missingCapabilities: [], parameterDefinitions: [] };
   const identity = experimentAgentKey('opencode', 'build');
-  const firstAgent = matchExperimentAgent(experimentAgentChoices(agents, false), 'build', 'opencode');
-  const firstDataset = matchExperimentAgent(experimentAgentChoices(agents, true, [target]), 'build', 'opencode');
+  const firstAgent = matchExperimentAgent(experimentAgentChoices(agents, { kind: 'dataset' }), 'build', 'opencode');
+  const firstDataset = matchExperimentAgent(experimentAgentChoices(agents, { kind: 'benchmark', targets: [target] }), 'build', 'opencode');
   assert.equal(firstAgent?.id, identity);
   assert.deepEqual(firstDataset, firstAgent);
-  assert.equal(matchExperimentAgent(experimentAgentChoices(agents, true, [target]), 'build', 'xiaoo')?.disabled, true);
-  assert.equal(matchExperimentAgent(experimentAgentChoices(agents, false), 'build'), undefined);
+  assert.equal(matchExperimentAgent(experimentAgentChoices(agents, { kind: 'benchmark', targets: [target] }), 'build', 'xiaoo')?.disabled, true);
+  assert.equal(matchExperimentAgent(experimentAgentChoices(agents, { kind: 'dataset' }), 'build'), undefined);
   const legacy = { name: 'opencode', platform: 'opencode', frameworks: ['opencode'], executable: true, targets: [] };
-  const harbor = experimentAgentChoices([...agents, legacy], true, [{ ...target, agents: ['opencode', 'build', 'plan'] }], { harbor: true });
+  const harbor = experimentAgentChoices([...agents, legacy], { kind: 'benchmark', targets: [{ ...target, agents: ['opencode', 'build', 'plan'] }], harbor: true });
   assert.deepEqual(harbor.filter(item => item.harness === 'opencode').map(item => [item.name, item.count]), [['build', 1], ['plan', 1]]);
   assert.deepEqual(experimentTraceFilters({ agentName: 'xiaoo', agentHarness: 'xiaoo' }),
     { agentNames: ['xiaoo', 'defaultagent', 'xiaoO', 'main'], agentHarnesses: ['xiaoo'] });
@@ -147,6 +208,27 @@ test('advances with preparation proof only for the exact ready Benchmark configu
   assert.equal(benchmarkPreparationReference({ ...preparation, task: { ...preparation.task, state: 'preparing' } }, selection), undefined);
   assert.equal(benchmarkPreparationReference(preparation, { ...selection, caseIds: ['case-2'] }), undefined);
   assert.equal(benchmarkPreparationReference(preparation, { ...selection, model: 'different-model' }), undefined);
+});
+
+test('Harbor keeps the task columns readable and adds scroll width for every evaluator', () => {
+  for (const english of [false, true]) {
+    const baseline = harborCaseLayout(true, 0, english);
+    const mixed = harborCaseLayout(true, 6, english);
+    assert.ok(mixed.instruction.width >= 260);
+    assert.ok(mixed.evaluatorWidth >= 150);
+    assert.deepEqual(mixed.instruction, baseline.instruction);
+    assert.equal(mixed.minWidth, baseline.minWidth + 6 * mixed.evaluatorWidth);
+    assert.equal(mixed.minWidth, mixed.result.left + mixed.result.width + 6 * mixed.evaluatorWidth + mixed.actionsWidth);
+    const ordinary = harborCaseLayout(false, 1, english);
+    assert.equal(ordinary.instruction.left, ordinary.task.width);
+    assert.equal(ordinary.result.width, 0);
+    assert.ok(harborCaseLayout(false, 2, english).result.width > 0);
+    for (const layout of [ordinary, mixed]) {
+      assert.equal(layout.instruction.left, layout.task.width + layout.perturbation.width);
+      assert.equal(layout.progress.left, layout.instruction.left + layout.instruction.width);
+      assert.equal(layout.result.left, layout.progress.left + layout.progress.width);
+    }
+  }
 });
 
 test('uses scoped report, Case and artifact requests and presents official and supplementary scores', async () => {
@@ -262,6 +344,11 @@ test('uses scoped report, Case and artifact requests and presents official and s
   assert.equal(isNativeBenchmarkExperiment('benchmark-native-test'), true);
   assert.equal(isNativeBenchmarkExperiment('bexp_' + 'a'.repeat(32)), true);
   assert.equal(isNativeBenchmarkExperiment('af282644-ffff-4fd6-90c5-844fe1c949e0'), false);
+  assert.equal(usesBenchmarkCaseReport('benchmark-mock-experiment-example'), true);
+  assert.equal(isNativeBenchmarkExperiment('benchmark-mock-experiment-example'), false);
+  assert.equal(usesBenchmarkCaseReport('benchmark-native-test'), true);
+  assert.equal(usesBenchmarkCaseReport('bexp_' + 'a'.repeat(32)), true);
+  assert.equal(usesBenchmarkCaseReport('wb-native-exp-example'), false);
 });
 
 test('offers HTML inline previews only within the existing artifact size limit', () => {
@@ -272,14 +359,14 @@ test('offers HTML inline previews only within the existing artifact size limit',
   assert.equal(benchmarkArtifactPreview('application/pdf', 10), undefined);
 });
 test('ordinary experiments only list discovered or observed agents and keep genuine OpenCode history', () => {
-  assert.deepEqual(experimentAgentChoices([], false), []);
+  assert.deepEqual(experimentAgentChoices([], { kind: 'dataset' }), []);
   const device = { clientId: 'host', platform: 'opencode', targetKey: 'device', models: [], supportsGenericTrace: true };
   const agents = ['build', 'plan'].map(name => ({ name, frameworks: ['opencode'], executable: true, targets: [{ ...device, agent: name }] }));
-  assert.deepEqual(experimentAgentChoices(agents, false).map(item => item.name), ['build', 'plan']);
+  assert.deepEqual(experimentAgentChoices(agents, { kind: 'dataset' }).map(item => item.name), ['build', 'plan']);
   const history = { name: 'opencode', frameworks: ['opencode'], executable: false, targets: [], traces: 2 };
-  const choices = experimentAgentChoices([...agents, history], false);
+  const choices = experimentAgentChoices([...agents, history], { kind: 'dataset' });
   assert.deepEqual(choices.map(item => [item.name, item.status, item.disabled]), [
-    ['build', 'executable', false], ['opencode', 'historyOnly', false], ['plan', 'executable', false],
+    ['build', 'executable', false], ['opencode', 'historyOnly', true], ['plan', 'executable', false],
   ]);
 });
 
@@ -339,7 +426,7 @@ test('supports reliability plans, catalog, report filters, and target filtering 
     { clientId: 'c2', name: 'c2', hostname: null, platform: 'xiaoo', agents: ['defaultagent', 'other'], models: ['m'], ready: true, canPrepare: true, unavailableReasons: [], missingCapabilities: [], parameterDefinitions: [] },
     { clientId: 'c3', name: 'c3', hostname: null, platform: 'openjiuwen', agents: ['main_agent', 'jiuwenswarm-enterprise'], models: ['m'], ready: true, canPrepare: true, unavailableReasons: [], missingCapabilities: [], parameterDefinitions: [] },
   ];
-  const relChoices = experimentAgentChoices([], true, targets, { harbor: true, reliabilityOnly: true });
+  const relChoices = experimentAgentChoices([], { kind: 'benchmark', targets, harbor: true, reliabilityOnly: true });
   assert.deepEqual(relChoices.map(item => [item.harness, item.name]), [
     ['opencode', 'build'],
     ['openjiuwen', 'jiuwenswarm'],

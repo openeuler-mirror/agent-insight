@@ -10,6 +10,7 @@ export interface SkillVersionSummary {
   version: number;
   createdAt: string;
   changeLog?: string;
+  optimizationVerification?: 'manual' | 'platform';
   externalVerification?: ExternalSkillVerification;
 }
 
@@ -111,16 +112,6 @@ export interface SkillCatalogService {
   parseFlow(context: CallContext, name: string, version: number): Promise<SkillFlow>;
 }
 
-export interface OptimizationPoint {
-  id: string;
-  summary: string;
-  severity: 'high' | 'medium' | 'low';
-  category: string;
-  improvementSuggestion: string;
-  evidence?: string;
-  resolvedAt?: string;
-}
-
 export interface SkillDraft {
   summary: string;
   files: SkillFiles;
@@ -186,15 +177,75 @@ export interface PlanItem {
 }
 export interface OptimizationPlan { id: string; status: 'draft' | 'applied'; items: PlanItem[] }
 export interface SkillPublication { skill: SkillSummary; version: SkillVersionSummary }
-export interface CandidateInput {
-  sessionId: string; summary: string; baseVersion: number; candidateFiles: SkillFiles;
-  sourceKind: 'evaluation' | 'experiment' | 'user';
-  staticEvaluationId?: string;
-  sourceExperimentId?: string;
+export type SourcePointRef = { diagnosisId: string; findingIndex: number };
+
+/** Existing workflows can still contain saved findings from before diagnosis references were required. */
+export interface SourceFinding {
+  experimentId?: string;
+  experimentName?: string;
+  diagnosisId?: string;
+  findingIndex?: number;
+  traceIds?: string[];
+  basis?: string;
+  reviewedAt?: string;
+  traceSource?: 'existing' | 'generate';
+  id: string;
+  title: string;
+  caseIds: string[];
+  change: string;
+  category: string;
+  digest: string;
 }
+export interface TraceVerificationTarget {
+  sourceExperimentId: string;
+  agent: string;
+  executionTarget: string;
+  model?: string;
+  agentTimeoutSeconds: number;
+}
+export interface VerificationSettings {
+  sources: string[];
+  traceTargets?: TraceVerificationTarget[];
+  maxRounds: number;
+  /** Inclusive minimum per evaluator. New requests default to 80. Only legacy saved plans omit it. */
+  scoreThreshold?: number;
+  goal: number;
+  early: boolean;
+  patience: number;
+  protect: boolean;
+}
+export interface VerificationScore {
+  failedCaseIds?: string[];
+  /** Cases with lost evaluator passes or lower qualifying scores. May overlap with regressed. */
+  protectedDrops?: number;
+  total: number;
+  initial: number;
+  passed: number;
+  regressed: number;
+  improved: number;
+}
+export interface VerificationRound extends VerificationScore {
+  summary: string;
+  round: number;
+  experiments: (VerificationScore & { sourceExperimentId: string; experimentId: string; protectedCaseIds?: string[] })[];
+}
+export interface ExperimentOptimization {
+  points: SourceFinding[];
+  settings?: VerificationSettings;
+  rounds: VerificationRound[];
+  bestRound?: number;
+  stop?: 'limit' | 'goal' | 'stalled';
+  current?: { round: number; ids: string[] };
+}
+
 export interface SkillCandidate {
+  workflow?: ExperimentOptimization;
+  verificationMode?: 'manual' | 'platform';
+  manuallyVerifiedAt?: string;
+  canConfirmManually?: boolean;
+  canRetryVerification?: boolean;
   id: string; baseVersion: number; candidateVersionLabel: string; summary: string;
-  status: 'pending_retest' | 'retesting' | 'retest_passed' | 'retest_failed' | 'published' | 'abandoned' | 'optimization_failed';
+  status: 'pending_retest' | 'retesting' | 'retest_passed' | 'retest_failed' | 'manual_verified' | 'published' | 'abandoned' | 'optimization_failed';
   createdAt?: string;
   hasRetestableSource: boolean;
   requiresTeamRetest?: boolean;
@@ -207,12 +258,6 @@ export interface SkillCandidate {
   diff: { path: string; before?: string; after?: string }[];
 }
 export interface CandidateRetest { experimentId: string | null; sourceScore: number; candidateScore: number; passed: boolean }
-
-export interface DiagnosisPlanRequest {
-  diagnosisId: string;
-  skill: SkillReference;
-  selection: DiagnosisFindingSelection;
-}
 
 export interface DiagnosisFindingSelection {
   readonly findings: readonly number[];
@@ -227,36 +272,33 @@ export type SkillRetestPlan = {
   | { mode: 'execute_then_score'; executionTarget: string }
 );
 
+export interface TeamOptimizationPlan {
+  id: string;
+  name: string;
+  version: number;
+  skill: SkillReference;
+  selection: DiagnosisFindingSelection;
+  updatedAt: string;
+}
+
 export interface SkillOptimizationService {
+  saveTeamPlan?(context: CallContext, diagnosisId: string, skill: SkillReference, selection: DiagnosisFindingSelection): Promise<{ id: string }>;
+  listTeamPlans?(context: CallContext, diagnosisId: string): Promise<TeamOptimizationPlan[]>;
+  proposeFromExperiments?(context: WorkspaceContext, asset: SkillReference, points: SourcePointRef[],
+    constraints: string | undefined, key: string, verificationMode?: SkillCandidate['verificationMode']): Promise<{ id: string }>;
+  confirmManualVerification?(context: CallContext, name: string, id: string): Promise<SkillCandidate>;
+  verifyFromExperiments?(context: WorkspaceContext, id: string, settings: VerificationSettings, key: string, files?: SkillFiles): Promise<{ id: string }>;
   proposeFromDiagnosis(context: CallContext, diagnosisId: string, asset: SkillReference, key: string,
     selection?: DiagnosisFindingSelection): Promise<{ id: string }>;
   retestWithPlan(context: CallContext, candidateId: string, plan: SkillRetestPlan, key: string): Promise<{ id: string }>;
 
-  listSessions(context: CallContext, name: string, version: number): Promise<OptimizationSessionSummary[]>;
-  /** A scoped key replays creation; a changed baseline conflicts and a closed session is never recreated. */
-  openSession(context: CallContext, name: string, version: number, key?: string): Promise<OptimizationSession>;
-  getSession(context: CallContext, id: string): Promise<OptimizationSession>;
-  renameSession(context: CallContext, id: string, title: string): Promise<OptimizationSession>;
-  closeSession(context: CallContext, id: string): Promise<void>;
-  getPlan(context: CallContext, id: string): Promise<OptimizationPlan | null>;
-  createPlan(context: CallContext, id: string, name: string, version: number): Promise<OptimizationPlan>;
-  editPlanItem(context: CallContext, id: string, change: PlanItemUpdate): Promise<PlanItem>;
-  chat(context: CallContext, input: { threadId: string; skillName: string; baseVersion: number; userFeedback: string; planId?: string }):
-    Promise<{ text: string; draft: SkillDraft & { verification?: SkillDraftVerification } }>;
-  saveIteration(context: CallContext, id: string, draft: SkillDraft): Promise<SkillIteration>;
-  applyIteration(context: CallContext, id: string, draftNumber: number): Promise<SkillPublication>;
-  listPoints(context: CallContext, name: string, version: number, includeResolved: boolean): Promise<OptimizationPoint[]>;
-  resolvePoints(context: CallContext, name: string, id: string, pointIds: readonly string[]): Promise<number>;
-  downloadDraft(context: CallContext, name: string, version: number, sessionId: string, draftNumber: number): Promise<Uint8Array>;
   downloadCandidate(context: CallContext, name: string, version: number, id: string): Promise<Uint8Array>;
-  listCandidates(context: CallContext, name: string, version: number, sessionId?: string, diagnosisId?: string): Promise<SkillCandidate[]>;
-  createCandidate(context: CallContext, name: string, input: CandidateInput): Promise<SkillCandidate>;
+  listCandidates(context: CallContext, name: string, version: number, diagnosisId?: string): Promise<SkillCandidate[]>;
+  listDiagnosisPoints?(context: WorkspaceContext, name: string, version: number, cursor?: string):
+    Promise<{ points: SourceFinding[]; nextCursor?: string }>;
   retestCandidate(context: CallContext, name: string, id: string): Promise<CandidateRetest>;
   publishCandidate(context: CallContext, name: string, id: string): Promise<SkillPublication>;
   abandonCandidate(context: CallContext, name: string, id: string): Promise<SkillCandidate>;
 }
 
 export type SkillOptimizationWorkspace = SkillCatalogService & SkillOptimizationService;
-export type SkillOptimizationSessions = Pick<SkillOptimizationService,
-  'listSessions' | 'openSession' | 'getSession' | 'renameSession' | 'closeSession' | 'getPlan' | 'createPlan' | 'editPlanItem' |
-  'chat' | 'saveIteration' | 'applyIteration' | 'listPoints' | 'resolvePoints'>;
