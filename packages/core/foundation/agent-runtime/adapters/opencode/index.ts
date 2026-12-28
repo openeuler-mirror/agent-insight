@@ -342,13 +342,6 @@ interface OpenCodeInstance {
   readonly config: ReturnType<typeof isolatedConfig>;
 }
 
-function tlsEnvironment(): NodeJS.ProcessEnv {
-  const ca = process.env.NODE_EXTRA_CA_CERTS;
-  // Even an empty or unusable CA setting must not select the legacy bypass.
-  if (ca !== undefined) return ca.trim() ? { NODE_EXTRA_CA_CERTS: resolve(ca) } : {};
-  return process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0' ? { NODE_TLS_REJECT_UNAUTHORIZED: '0' } : {};
-}
-
 async function executeCli(instance: OpenCodeInstance, context: CallContext, input: AgentRuntimeInput,
   workspace?: RuntimeWorkspace, bridge?: NativeToolBridge) {
   const { config, options, environment: { root, cwd, deadline } } = instance;
@@ -363,6 +356,7 @@ async function executeCli(instance: OpenCodeInstance, context: CallContext, inpu
   ] : denyAll;
   const executionConfig = workspace ? { ...baseConfig, permissions, agents: { build: { permissions } } } : baseConfig;
   const configDirectory = join(root, 'config');
+  const extraCA = process.env.NODE_EXTRA_CA_CERTS;
   const temporary = join(root, 'tmp');
   const configPath = join(configDirectory, 'opencode.json');
   await writeFile(configPath, JSON.stringify(executionConfig), { mode: 0o600 });
@@ -375,7 +369,7 @@ async function executeCli(instance: OpenCodeInstance, context: CallContext, inpu
       USERPROFILE: root,
       PWD: cwd,
       TMPDIR: temporary,
-      ...tlsEnvironment(),
+      ...(extraCA?.trim() && { NODE_EXTRA_CA_CERTS: resolve(extraCA) }),
       XDG_CONFIG_HOME: configDirectory,
       XDG_DATA_HOME: join(root, 'data'),
       XDG_STATE_HOME: join(root, 'state'),

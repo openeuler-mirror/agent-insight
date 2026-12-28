@@ -113,18 +113,19 @@ test('runs a standalone process with isolated config and preserves the assistant
   await assert.rejects(readdir(cwd), { code: 'ENOENT' });
 });
 
-test('OpenCode prefers the configured CA and honors an explicit TLS override only when the CA is unset', async t => {
+test('OpenCode forwards only the extra CA path and never inherits TLS verification overrides', async t => {
   const options = await fixture(t);
   const binary = join(options.root, 'opencode');
   await writeFile(binary, `#!${process.execPath}
 const assert = require('node:assert/strict');
 assert.equal(process.env.INSIGHT_RUNTIME_PLATFORM_SECRET, undefined);
+assert.equal(process.env.NODE_TLS_REJECT_UNAUTHORIZED, undefined);
 if (process.argv[2] === 'api') {
   console.log(JSON.stringify([{ type: 'document', path: process.env.OPENCODE_CONFIG }]));
 } else {
   console.log(JSON.stringify({ type: 'text', sessionID: 'session', part: {
     messageID: 'msg', type: 'text', time: { end: 1 },
-    text: JSON.stringify({ ca: process.env.NODE_EXTRA_CA_CERTS, tls: process.env.NODE_TLS_REJECT_UNAUTHORIZED }),
+    text: JSON.stringify({ ca: process.env.NODE_EXTRA_CA_CERTS }),
   } }));
 }
 `, { mode: 0o700 });
@@ -140,17 +141,19 @@ if (process.argv[2] === 'api') {
   const settings = async (result: Promise<{ text: string }>) => JSON.parse((await result).text);
   assert.deepEqual(await settings(optimize()), {});
   process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-  assert.deepEqual(await settings(optimize()), { tls: '0' });
-  assert.deepEqual(await settings(ordinary()), { tls: '0' });
-  assert.deepEqual(await settings(runtime.runWorkspace(context, { ...workspace, writable: [] })), { tls: '0' });
+  assert.deepEqual(await settings(optimize()), {});
+  assert.deepEqual(await settings(ordinary()), {});
+  assert.deepEqual(await settings(runtime.runWorkspace(context, { ...workspace, writable: [] })), {});
 
   const ca = 'certs/enterprise.pem';
   process.env.NODE_EXTRA_CA_CERTS = ca;
   assert.deepEqual(await settings(optimize()), { ca: resolve(ca) });
   assert.deepEqual(await settings(ordinary()), { ca: resolve(ca) });
   assert.equal(process.env.NODE_TLS_REJECT_UNAUTHORIZED, '0');
-  process.env.NODE_EXTRA_CA_CERTS = '';
-  assert.deepEqual(await settings(optimize()), {});
+  for (const value of ['', '  ']) {
+    process.env.NODE_EXTRA_CA_CERTS = value;
+    assert.deepEqual(await settings(optimize()), {});
+  }
   delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
   process.env.NODE_EXTRA_CA_CERTS = join(options.root, 'ca.pem');
   assert.deepEqual(await settings(optimize()), { ca: process.env.NODE_EXTRA_CA_CERTS });
@@ -325,7 +328,7 @@ test('diagnosis tool sessions reach the CLI at one hour and reject larger budget
   const marker = join(options.root, 'started');
   const binary = join(options.root, 'opencode');
   await writeFile(binary, `#!${process.execPath}
-require('node:assert/strict').equal(process.env.NODE_TLS_REJECT_UNAUTHORIZED, '0');
+require('node:assert/strict').equal(process.env.NODE_TLS_REJECT_UNAUTHORIZED, undefined);
 require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'started');
 process.exit(1);`, { mode: 0o700 });
   const runtime = configured({ ...options, binary });
