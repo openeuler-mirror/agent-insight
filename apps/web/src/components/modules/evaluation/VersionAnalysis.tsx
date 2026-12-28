@@ -405,7 +405,7 @@ export function VersionAnalysis({ projectId, agent, framework }: { projectId: st
       <VersionSelect label={t('traceFilter.scope')} value={scope} active={scope === 'subagent'}
         options={[{ value: 'main', label: t('traceFilter.rootOnly') }, { value: 'subagent', label: t('traceFilter.childOnly') }]}
         onChange={value => changeScope(() => { setScope(value === 'subagent' ? 'subagent' : 'main'); setAgent(''); })} />
-      <VersionSelect label="Agent" value={selectedAgent} active={!!selectedAgent}
+      <VersionSelect label={t('common.agent')} value={selectedAgent} active={!!selectedAgent}
         options={scopedOptions(selectedAgent, options?.agents ?? [], t('evaluation.versionAnalysis.allAgents'))}
         onChange={value => changeScope(() => setAgent(value))} />
       <VersionSelect label={t('evaluation.versionAnalysis.framework')} value={selectedFramework} active={!!selectedFramework}

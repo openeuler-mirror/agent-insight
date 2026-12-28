@@ -1,5 +1,6 @@
 'use client';
 
+import { ChoiceSelect } from '@/components/shared/ui/choice-select';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Upload } from 'lucide-react';
 import { useI18n } from '@/i18n/provider';
@@ -148,9 +149,9 @@ export function CaseEditor({ row, fields, generated, kind, modes, editing, busy,
       return <DatasetToolCatalog key={key} name={'value:' + key} label={label} value={value} />;
     }
     return <label key={key} className="block text-sm">{label}{required ? ' *' : ''}
-      {type === 'boolean' ? <select className={control} name={'value:' + key} defaultValue={text} required={required}>
+      {type === 'boolean' ? <ChoiceSelect label={label} className="mt-1 w-full" name={'value:' + key} defaultValue={text} required={required}>
         <option value="">{t('common.none')}</option><option value="true">{t('evaluation.datasetParity.yes')}</option><option value="false">{t('evaluation.datasetParity.no')}</option>
-      </select> : type === 'json' ? <textarea className={control + ' font-mono'} rows={3} name={'value:' + key} defaultValue={text} required={required} />
+      </ChoiceSelect> : type === 'json' ? <textarea className={control + ' font-mono'} rows={3} name={'value:' + key} defaultValue={text} required={required} />
         : <Input name={'value:' + key} type={type === 'number' ? 'number' : 'text'} min={min} max={max}
           step={type === 'number' ? 'any' : undefined} defaultValue={text} required={required} />}
     </label>;
@@ -173,27 +174,29 @@ export function CaseEditor({ row, fields, generated, kind, modes, editing, busy,
     </label>}
     {kind === 'reliability' && <>
       <label className="block text-sm">{t('evaluation.datasetWorkspace.faultMode')} *
-        <select className={control} value={faultId} required onChange={event => setFaultId(event.target.value)}>
+        <ChoiceSelect label={t('evaluation.datasetWorkspace.faultMode')} className="mt-1 w-full" value={faultId} required
+          onValueChange={setFaultId}>
         <option value="">{t('evaluation.datasetParity.chooseFaultMode')}</option>
           {faultId && !mode && <option value={faultId}>{faultId}</option>}
         {modes.map(option => <option key={option.id} value={option.id}>
           {locale === 'en' ? option.nameEn ?? option.name : option.name}
           {option.injectionMethodLabel ? ' · ' + option.injectionMethodLabel : ''}
         </option>)}
-        </select>
+        </ChoiceSelect>
       </label>
       {!!mode?.submodes.length && <label key={faultId} className="block text-sm">{t('evaluation.datasetParity.submode')}
-        <select className={control} name="submode" defaultValue={row.values.fault_injection_type === faultId ? String(row.values.submode ?? '') : ''}>
+        <ChoiceSelect label={t('evaluation.datasetParity.submode')} className="mt-1 w-full" name="submode"
+          defaultValue={row.values.fault_injection_type === faultId ? String(row.values.submode ?? '') : ''}>
           <option value="">{t('common.none')}</option>
           {mode.submodes.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
-        </select>
+        </ChoiceSelect>
       </label>}
       <div key={faultId} className="space-y-2">
         {mode?.parameters.map(parameter => controlFor(parameter.key, parameter.label, parameter.type === 'string' ? 'text' :
           parameter.type === 'integer' ? 'number' : parameter.type, parameter.required, parameter.min, parameter.max))}
       </div>
     </>}
-    {custom.map(field => controlFor(field.key, field.label, field.type))}
+    {custom.map(field => controlFor(field.key, field.key === 'should_trigger' ? t('evaluation.flow.should_trigger') : field.label, field.type))}
     {kind !== 'reliability' && <label className="flex items-center gap-2 text-sm">
       <input type="checkbox" className="accent-primary" checked={conversationEnabled} data-initial-focus={conversationEnabled ? '' : undefined}
         onChange={event => {
@@ -243,10 +246,11 @@ export function FieldEditor({ existing, busy, error, onClose, onSave }: {
         onChange={event => { setLabel(event.target.value); setLocalError(''); }} />
     </label>
     <label className="block text-sm">{t('evaluation.datasetParity.fieldType')}
-      <select className={control} name="type" value={catalogKey ? 'json' : type} disabled={Boolean(catalogKey)}
-        onChange={event => setType(event.target.value as DatasetField['type'])}>
+      <ChoiceSelect label={t('evaluation.datasetParity.fieldType')} className="mt-1 w-full" name="type" value={catalogKey ? 'json' : type}
+        disabled={Boolean(catalogKey)}
+        onValueChange={nextValue => setType(nextValue as DatasetField['type'])}>
       {(['text', 'number', 'boolean', 'json'] as const).map(type => <option key={type} value={type}>{t('evaluation.datasetParity.fieldType.' + type)}</option>)}
-    </select></label>
+    </ChoiceSelect></label>
     {catalogKey && <p className="text-xs text-foreground-secondary">{t('evaluation.datasetParity.catalogFieldRecognition', { key: catalogKey })}</p>}
   </ItemDialog>;
 }

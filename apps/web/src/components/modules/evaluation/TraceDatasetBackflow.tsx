@@ -16,6 +16,7 @@
 
 'use client';
 
+import { ChoiceSelect } from '@/components/shared/ui/choice-select';
 import Link from 'next/link';
 import { ChevronLeft, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -107,9 +108,11 @@ function caseValues(rows: PreviewRow[], fields: ConfiguredField[]) {
   });
 }
 
-export function TraceDatasetBackflow({ projectId, sources: requested, onClose, onSaved }: {
+export function TraceDatasetBackflow({ projectId, sources: requested, labels, initialName, onClose, onSaved }: {
   projectId: string;
   sources: readonly TraceCaseSource[];
+  labels?: ReadonlyMap<string, { input: string; output: string }>;
+  initialName?: string;
   onClose(): void;
   onSaved(result: BackflowResult): void;
 }) {
@@ -123,7 +126,7 @@ export function TraceDatasetBackflow({ projectId, sources: requested, onClose, o
   const [attempt, setAttempt] = useState(0);
   const [step, setStep] = useState<Step>('target');
   const [mode, setMode] = useState<Mode>('new');
-  const [name, setName] = useState(() => t(copy + 'defaultName'));
+  const [name, setName] = useState(() => initialName ?? t(copy + 'defaultName'));
   const [description, setDescription] = useState('');
   const [datasetId, setDatasetId] = useState('');
   const [list, setList] = useState<{ items: DatasetSummary[]; nextCursor?: string }>({ items: [] });
@@ -161,7 +164,7 @@ export function TraceDatasetBackflow({ projectId, sources: requested, onClose, o
         const items = writableRows(page.items);
         setList({ items, nextCursor: page.nextCursor });
         setDatasetId(items[0]?.id ?? '');
-        setMode(items.length ? 'existing' : 'new');
+        setMode(!initialName && items.length ? 'existing' : 'new');
         setDrafts(batch.drafts);
         setFailures(batch.failures);
         if (!batch.drafts.length) setError(t(copy + 'allDraftsFailed'));
@@ -173,7 +176,7 @@ export function TraceDatasetBackflow({ projectId, sources: requested, onClose, o
     }
     void prepare();
     return () => active.abort();
-  }, [projectId, pinnedSources, attempt, t]);
+  }, [projectId, pinnedSources, attempt, t, initialName]);
 
   useEffect(() => { dialog.current?.scrollTo({ top: 0 }); }, [step]);
 
@@ -258,11 +261,15 @@ export function TraceDatasetBackflow({ projectId, sources: requested, onClose, o
       return;
     }
     if (!fields.some(field => field.source !== 'none')) { setError(t(copy + 'mapAtLeastOneField')); return; }
-    setPreview(drafts.map(draft => ({
-      ...draft,
-      label: typeof draft.values.input === 'string' && draft.values.input.trim() ? draft.values.input : traceCaseSourceKey(draft.source),
-      values: Object.fromEntries(fields.map(field => [field.key, previewValue(field, draft)])),
-    })));
+    setPreview(drafts.map(original => {
+      const label = labels?.get(traceCaseSourceKey(original.source));
+      const draft = label ? { ...original, values: { ...original.values, ...label } } : original;
+      return {
+        ...draft,
+        label: typeof draft.values.input === 'string' && draft.values.input.trim() ? draft.values.input : traceCaseSourceKey(draft.source),
+        values: Object.fromEntries(fields.map(field => [field.key, previewValue(field, draft)])),
+      };
+    }));
     setActiveIndex(0);
     setError('');
     setStep('preview');
@@ -335,10 +342,11 @@ export function TraceDatasetBackflow({ projectId, sources: requested, onClose, o
       </div>
       {mode === 'existing' ? <div className="grid gap-2">
         <label className="grid gap-2 text-xs font-medium text-foreground-muted">{t(copy + 'datasets')}
-          <select className={control} value={datasetId} disabled={!!busy} onChange={event => { setDatasetId(event.target.value); setError(''); }}>
+          <ChoiceSelect label={t(copy + 'datasets')} className="w-full text-foreground" value={datasetId} disabled={!!busy}
+            onValueChange={nextValue => { setDatasetId(nextValue); setError(''); }}>
             <option value="">{t(copy + 'selectADataset')}</option>
             {list.items.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
+          </ChoiceSelect>
         </label>
         {!list.items.length && <p className="text-xs text-foreground-muted">{t(copy + 'noWritableDatasets')}</p>}
         {list.nextCursor && <Button type="button" variant="outline" size="sm" className="w-fit" disabled={!!busy} onClick={loadMoreDatasets}>
@@ -361,21 +369,21 @@ export function TraceDatasetBackflow({ projectId, sources: requested, onClose, o
       <div className="overflow-x-auto border-y border-border">
         <div className="min-w-[620px]">
           <div className={columns + ' bg-background-secondary text-xs font-medium text-foreground-muted'}>
-            <span>{t(copy + 'fieldName')}</span><span>{t(copy + 'fieldType')}</span><span>Trace source</span>
+            <span>{t(copy + 'fieldName')}</span><span>{t(copy + 'fieldType')}</span><span>{t(copy + 'source')}</span>
           </div>
           {fields.map((field, i) => <div key={field.key} className={cn(columns, 'items-center', i > 0 && 'border-t border-border')}>
             {field.existing ? <span className="truncate text-sm">{field.label}</span> :
               <Input aria-label={t(copy + 'fieldName')} value={field.label} maxLength={80}
                 onChange={event => updateField(field.key, { label: event.target.value })} />}
             {field.existing ? <span className="text-xs text-foreground-muted">{t(copy + 'type.' + field.type)}</span> :
-              <select className={control} aria-label={t(copy + 'typeForField', { label: field.label })} value={field.type}
-                onChange={event => updateField(field.key, { type: event.target.value as BackflowField['type'] })}>
+              <ChoiceSelect className="w-full" label={t(copy + 'typeForField', { label: field.label })} value={field.type}
+                onValueChange={nextValue => updateField(field.key, { type: nextValue as BackflowField['type'] })}>
                 {fieldTypes.map(type => <option key={type} value={type}>{t(copy + 'type.' + type)}</option>)}
-              </select>}
-            <select className={control} aria-label={field.label + ' Trace source'} value={field.source}
-              onChange={event => updateField(field.key, { source: event.target.value as Source })}>
+              </ChoiceSelect>}
+            <ChoiceSelect className="w-full" label={field.label + ' ' + t(copy + 'source')} value={field.source}
+              onValueChange={nextValue => updateField(field.key, { source: nextValue as Source })}>
               {sources.map(source => <option key={source} value={source}>{source}</option>)}
-            </select>
+            </ChoiceSelect>
             {!field.existing && <Button type="button" variant="ghost" size="icon" className="size-8 text-foreground-muted hover:text-error"
               aria-label={t(copy + 'removeField', { label: field.label })} onClick={() => {
                 setFields(current => current.filter(item => item.key !== field.key)); setError('');

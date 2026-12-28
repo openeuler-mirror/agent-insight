@@ -60,14 +60,12 @@ test('experiment feedback uses owned case and result IDs, persists in the manage
   }
 
   try {
-    const { sessions } = await call('/optimization/skill-sessions?kind=workbench');
-    const session = sessions[0];
-    const skill = '/evaluation/skill-workbench/skills/' + session.skillName;
+    const skill = '/evaluation/skill-workbench/skills/' + workbenchMockSkillName;
     const { dataset } = await call(skill + '/trigger-datasets', 201, 'POST', {});
     const stored = await call('/evaluation/datasets/' + dataset.id + '?revision=' + dataset.revision);
-    const { executionTargets } = await call(skill + '/experiments?version=' + session.workVersion);
+    const { executionTargets } = await call(skill + '/experiments?version=1');
     const created = await call(skill + '/experiments', 201, 'POST', {
-      version: session.workVersion, sessionId: session.id, preset: 'trigger', traceSource: 'generate',
+      version: 1, preset: 'trigger', traceSource: 'generate',
       dataset: { id: dataset.id, revision: dataset.revision, digest: dataset.digest },
       model: executionTargets[0].models[0], executionTarget: executionTargets[0].key,
       caseIds: stored.cases.map((row: { id: string }) => row.id),

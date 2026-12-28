@@ -51,7 +51,7 @@ Install Agent Insight locally and connect the agents I use. Run the commands you
 
 - 🧠Diagnose failures by correlating execution traces, runtime context, and anomaly events. Review the evidence behind each finding.
 
-- 🔁Optimize Skills by generating draft changes from diagnostic findings, reviewing file diffs, and validating improvements by rerunning test cases or running A/B tests.
+- 🔁Optimize Skills by generating draft changes from diagnostic findings, reviewing file diffs, and rerunning the original cases and comparing experiment results.
 
 - 🔌Connect JiuwenSwarm, xiaoO, OpenCode, DeepSeek Harness, and other agent frameworks and tools through plugins, hooks, or OTLP.
 
@@ -137,24 +137,19 @@ Open **Configuration → Model Registry → New Model**, choose a provider, ente
 
 ### Generate a Skill
 
-Under **Skill → New conversation**, choose **Generate a Skill**. Try “Create an order lookup Skill. Ask for a missing order ID and never invent a shipping status.” Review `SKILL.md` and scripts before saving and publishing. You can also upload an existing Skill.
-
-![Starting a Skill conversation](docs/images/skill-gen.en.png)
+Under **Configuration → Skill Management**, upload or generate a Skill. Try “Create an order lookup Skill. Ask for a missing order ID and never invent a shipping status.” Review `SKILL.md` and scripts before saving and publishing.
 
 ### Analyze a Skill
 
-1. Select the version under **Skill evaluation** and start the static check. Inspect the six scores, findings and supporting evidence.
-2. Under **Skill experiments**, choose **Trigger analysis**. Select or generate positive and negative cases, then confirm the trace source, model, expected answers and evaluator.
-3. Use **Case analysis** to check task results or **A/B test** to compare versions. See the [experiment guide](docs/en/how-to/evaluation/skill-experiments.md).
+1. Open [Static compliance analysis](docs/en/how-to/optimization/skills.md#create-and-inspect) for a version, select **Start scan** and review the criteria and evidence.
+2. Create a Skill trigger dataset and review the positive and negative cases. Run an experiment with this dataset.
+3. To compare two versions, copy the experiment and change only the Skill version. Select both experiments and a baseline, then [compare cases](docs/en/how-to/evaluation/skill-experiments.md).
 
-![Six dimensions of static analysis](docs/images/static.en.png)
-![Experiment types and history](docs/images/experiment-types.en.png)
+![Start scan and six analysis criteria for an order Skill](docs/images/static.en.png)
 
 ### Optimize a Skill
 
-Select a working version and describe the change in Skill Copilot. Inspect the modified files, download the draft ZIP, install it locally and score a new trace for the same case. Downloading leaves the active version unchanged. [Verification steps](docs/en/how-to/optimization/skills.md)
-
-![Download an optimization draft](docs/images/skill-optimization.en.png)
+Select **Open Skill optimization** in the root-cause report. Confirm the findings and configure a strategy. Dataset experiments reuse their settings. For trace experiments, select an execution target for replay. If no experiment can run again or dispatch fails, download the ZIP for manual verification. [Verification steps](docs/en/how-to/optimization/skills.md)
 
 ## Hands-On Tutorials: Trace → Diagnose → Fix → Evaluate → Optimize
 

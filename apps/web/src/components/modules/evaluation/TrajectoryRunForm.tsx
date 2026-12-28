@@ -1,5 +1,6 @@
 'use client';
 
+import { ChoiceSelect } from '@/components/shared/ui/choice-select';
 import { useCallback, useState, type FormEvent } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { Input } from '@/components/shared/ui/input';
@@ -8,7 +9,7 @@ import { createEvaluationClient, type DatasetSummary } from '@/lib/api/modules/e
 import { createFaultHistoryClient } from '@/lib/api/modules/observation/fault-history';
 import { caseAnalysisDefaults } from '@/lib/modules/evaluation/trajectory-analysis';
 import type { TrajectoryBackend, TrajectoryDatasetRef, TrajectoryDraft, TrajectoryInput, TrajectoryPair, TrajectoryRun } from '@/lib/api/modules/evaluation/trajectory-evaluation';
-import { InsightReadState, insightSelectClass, useInsightRead } from '../../shared/feedback/InsightReadState';
+import { InsightReadState, useInsightRead } from '../../shared/feedback/InsightReadState';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
 
@@ -142,13 +143,12 @@ export function TrajectoryRunForm({
       </div>}
       <div className="grid gap-2 text-sm">
         <label className="grid max-w-sm gap-1">{t('evaluation.trajectoryRunForm.inputMethod')}
-          <select className={insightSelectClass} value={mode} onChange={event => {
-            setMode(event.target.value as TrajectoryInput['mode']); setError('');
-          }}>
+          <ChoiceSelect label={t('evaluation.trajectoryRunForm.inputMethod')} className="w-full" value={mode}
+            onValueChange={nextValue => { setMode(nextValue as TrajectoryInput['mode']); setError(''); }}>
             <option value="traces">{t('evaluation.trajectoryRunForm.evaluateCompletedTasks')}</option>
             <option value="pairs">{t('evaluation.trajectoryRunForm.pairTracesWithDatasetCases')}</option>
             {!scoped && !chosenRun && <option value="empty">{t('evaluation.trajectoryRunForm.createBatchOnly')}</option>}
-          </select>
+          </ChoiceSelect>
         </label>
         {mode === 'traces' && <label className="grid gap-1">{t('evaluation.trajectoryRunForm.taskIdsOnePerLine')}
           <textarea className="min-h-24 rounded-md border border-border bg-background p-2 font-mono"
@@ -204,25 +204,36 @@ export function TrajectoryRunForm({
           {!!selectedDatasets.length && <p className="text-xs text-foreground-muted">{t('evaluation.trajectoryRunForm.pinnedVersionsSelected', { length: selectedDatasets.length })}</p>}
         </>}
         {mode === 'pairs' && <>
-          <label className="grid max-w-lg gap-1 text-sm">{t('evaluation.trajectoryRunForm.datasetVersion')}<select required className={insightSelectClass} value={datasetId}
-            onChange={event => { setDatasetId(event.target.value); setPairs(previous => previous.map(pair => ({ ...pair, caseId: '' }))); }}>
-            <option value="">{t('evaluation.trajectoryRunForm.selectAnOption')}</option>
-            {datasetPage?.data?.items.map(item => <option key={item.id} value={item.id}>{item.name} · {item.revision}</option>)}
-          </select></label>
+          <label className="grid max-w-lg gap-1 text-sm">{t('evaluation.trajectoryRunForm.datasetVersion')}
+            <ChoiceSelect label={t('evaluation.trajectoryRunForm.datasetVersion')} required className="w-full" value={datasetId}
+              onValueChange={nextValue => {
+                setDatasetId(nextValue);
+                setPairs(previous => previous.map(pair => ({ ...pair, caseId: '' })));
+              }}>
+              <option value="">{t('evaluation.trajectoryRunForm.selectAnOption')}</option>
+              {datasetPage?.data?.items.map(item => <option key={item.id} value={item.id}>{item.name} · {item.revision}</option>)}
+            </ChoiceSelect>
+          </label>
           {!!dataset && <InsightReadState state={cases} loading={t('evaluation.trajectoryRunForm.loadingCasesForTheSelectedVersion')} />}
           {cases?.data && <>
             {pairs.map((pair, index) => <div key={index} className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
-              <label className="grid gap-1 text-sm">{t('evaluation.trajectoryRunForm.datasetCase')}<select required className={insightSelectClass} value={pair.caseId}
-                onChange={event => setPairs(previous => previous.map((item, i) => i === index ? { ...item, caseId: event.target.value } : item))}>
-                <option value="">{t('evaluation.trajectoryRunForm.selectAnOption')}</option>
-                {cases.data.cases.map(item => <option key={item.id} value={item.id}>{item.input || item.id}</option>)}
-              </select></label>
+              <label className="grid gap-1 text-sm">{t('evaluation.trajectoryRunForm.datasetCase')}
+                <ChoiceSelect label={t('evaluation.trajectoryRunForm.datasetCase')} required className="w-full" value={pair.caseId}
+                  onValueChange={nextValue => setPairs(previous => previous.map((item, i) => i === index ? { ...item, caseId: nextValue } : item))}>
+                  <option value="">{t('evaluation.trajectoryRunForm.selectAnOption')}</option>
+                  {cases.data.cases.map(item => <option key={item.id} value={item.id}>{item.input || item.id}</option>)}
+                </ChoiceSelect>
+              </label>
               <div className="space-y-1">
                 {backend === 'independent' && <label className="grid gap-1 text-sm">{t('evaluation.trajectoryRunForm.identifierType')}
-                  <select className={insightSelectClass} value={pair.key} onChange={event => {
-                    const key = event.target.value === 'executionId' ? 'executionId' : 'taskId';
-                    setPairs(previous => previous.map((item, i) => i === index ? { ...item, key, identifier: '' } : item));
-                  }}><option value="taskId">{t('evaluation.trajectoryRunForm.executionTaskId')}</option><option value="executionId">{t('evaluation.trajectoryRunForm.executionRecordId')}</option></select>
+                  <ChoiceSelect label={t('evaluation.trajectoryRunForm.identifierType')} className="w-full" value={pair.key}
+                    onValueChange={nextValue => {
+                      const key = nextValue === 'executionId' ? 'executionId' : 'taskId';
+                      setPairs(previous => previous.map((item, i) => i === index ? { ...item, key, identifier: '' } : item));
+                    }}>
+                    <option value="taskId">{t('evaluation.trajectoryRunForm.executionTaskId')}</option>
+                    <option value="executionId">{t('evaluation.trajectoryRunForm.executionRecordId')}</option>
+                  </ChoiceSelect>
                 </label>}
                 <label className="grid gap-1 text-sm">{pair.key === 'taskId' ? t('evaluation.trajectoryRunForm.executionTaskId') : t('evaluation.trajectoryRunForm.executionRecordId')}
                   <Input required value={pair.identifier}

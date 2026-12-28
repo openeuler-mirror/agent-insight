@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createBenchmarkRecords } from '../../../../packages/core/evaluation/adapters/benchmark-native-postgresql';
+import { createExperimentListIndex } from '../../../../packages/core/evaluation/adapters/experiment-list-postgresql';
 import { createNativeBenchmark } from '../../../../packages/core/evaluation/application/benchmark-native';
+import { createExperimentCatalog } from '../../../../packages/core/evaluation/application/experiment-catalog';
 import type { BenchmarkExecutionCompletion } from '../../../../packages/core/evaluation/interfaces/benchmark-service';
 import { createFilesystemArtifactStore } from '../../../../packages/core/foundation/storage/adapters/artifacts/filesystem';
 import { migrateSqlite } from '../../../../packages/core/foundation/storage/adapters/transactional/sqlite/maintenance';
@@ -64,6 +66,15 @@ test('Benchmark socket fences owner, device, attempt and upload receipts across 
   const experiment = await a.create(owner, { name: 'Test case', plan: { ...selection, mode: 'benchmark',
     adapterKey: manifest.adapterKey, evaluatorKey: manifest.evaluatorKey, dataset: { id: asset.id, revision: asset.revision, digest: asset.digest },
     environment: { taskId: preparation.taskId, contextDigest: preparation.contextDigest } } }, 'create');
+  for (const index of [undefined, createExperimentListIndex(first, true)]) {
+    const catalog = createExperimentCatalog({ list: async () => [] }, a, index);
+    const page = { limit: 1, offset: 0 };
+    const datasets = await catalog.listExperiments(owner, { ...page, kind: 'dataset' });
+    assert.deepEqual(datasets.items.map(item => item.id), [experiment.id]);
+    assert.equal(datasets.items[0].plan.mode, 'benchmark');
+    assert.equal((await catalog.listExperiments(owner, { ...page, kind: 'trace' })).total, 0);
+    assert.equal((await catalog.listExperiments(owner, { ...page, kind: 'benchmark' })).total, 1);
+  }
   assert.deepEqual((await b.listExperiments(owner)).map(item => item.id), [experiment.id]);
   const skill = { name: 'triage', version: 2 };
   assert.deepEqual(await b.listExperiments(owner, undefined, skill), []);
@@ -118,7 +129,11 @@ test('Benchmark socket fences owner, device, attempt and upload receipts across 
   assert.deepEqual(await peer.complete(owner, 'device-1', sent.messageId, { attempt: retried.attempt, result }), { state: 'processed' });
   assert.deepEqual(await device.complete(owner, 'device-1', sent.messageId, { attempt: retried.attempt, result }), { state: 'processed' });
   assert.deepEqual(await peer.acknowledge(owner, 'device-1', sent.messageId, ack), { state: 'processed' });
-  assert.equal((await b.report(owner, experiment.id, {})).cases[0].runStatus, 'submitted');
+  const submitted = (await b.report(owner, experiment.id, {})).cases[0];
+  assert.equal(submitted.runStatus, 'submitted');
+  assert.equal(submitted.instruction, manifest.cases[0].input);
+  assert.equal('executionPayload' in submitted || 'evaluationPayload' in submitted, false);
+  assert.doesNotMatch(JSON.stringify(submitted), /shipped/);
   assert.deepEqual((await a.artifact(owner, saved.artifactId)).bytes, bytes);
   assert(notified.includes('benchmark'));
 

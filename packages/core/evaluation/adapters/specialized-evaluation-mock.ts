@@ -141,9 +141,9 @@ export function createSpecializedEvaluationMock({
       return once(context, 'trigger-upload:' + name, key, [items, note], () => storeSet(context, name,
         { items, note, versionSource: 'user-upload' }));
     },
-    async draftTriggerSet(context, name, modelConfigId, key) {
-      await readSkill(context, name);
-      return once(context, 'trigger-draft:' + name, key, modelConfigId, () => storeSet(context, name,
+    async draftTriggerSet(context, name, modelConfigId, key, skillVersion) {
+      await readSkill(context, name, skillVersion);
+      return once(context, 'trigger-draft:' + name, key, { modelConfigId, skillVersion }, () => storeSet(context, name,
         { versionSource: 'llm-draft', items: [
           { query: 'Run ' + name + ' with the example supplied in the Skill instructions.', shouldTrigger: true, source: 'llm-draft' },
           { query: 'Convert five kilometers to miles.', shouldTrigger: false, source: 'llm-draft' },

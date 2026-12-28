@@ -7,6 +7,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createWorkbenchRecords } from '../../../../packages/core/evaluation/adapters/workbench-native-postgresql';
+import { createAgentEvaluationVersionStorage } from '../../../../packages/core/evaluation/adapters/agent-evaluation-version-storage';
+import { workbenchExperimentCommand } from '../../../../packages/core/evaluation/validation/workbench-evaluation-input';
 import { readSchemaPlan } from '../../../../packages/core/foundation/storage/schema/schema-plan';
 import { migrateSqlite } from '../../../../packages/core/foundation/storage/adapters/transactional/sqlite/maintenance';
 import { createSqliteRunner } from '../../../../packages/core/foundation/storage/adapters/transactional/sqlite/session';
@@ -54,6 +56,9 @@ test('Workbench A/B scores only the selected case using both pinned Skill versio
   let judgement = '{"score":0.85,"reason":"Checked"}';
   let judgeFailure = false;
   let judgeCalls = 0;
+  const agentVersions = createAgentEvaluationVersionStorage(runner);
+  let dispatchFailed = false;
+  let skillFilePrefix = 'Pinned version ';
   let traceCalls = 0;
   const evaluators = createBuiltinEvaluatorRegistry();
   async function verifyReplay<R>(invoke: () => Promise<R>, differentTarget?: () => Promise<R>) {
@@ -78,6 +83,9 @@ test('Workbench A/B scores only the selected case using both pinned Skill versio
     }
   }
   const app = createNativeWorkbench({
+    reporter: { capture: () => ({ response: { code: 'EXPERIMENT_SKILL_DISPATCH_FAILED', message: 'Dispatch failed', error_id: 'error-1' } }) },
+    triggerActivity: { listConfigurations: async () => ['llm'], selectConfiguration: async () => 'llm', detect: async () => true },
+    agentVersions,
     records: createWorkbenchRecords(runner),
     benchmark: {
       async listDatasets() {
@@ -94,11 +102,13 @@ test('Workbench A/B scores only the selected case using both pinned Skill versio
     },
     catalog: {
       async getSkill() { return { versions: [{ version: 2 }, { version: 3 }] }; },
-      async getVersion(_context, _name, version) { return { fileContents: { 'SKILL.md': 'Pinned version ' + version } }; },
+      async getVersion(_context, name, version) {
+        return { name, version, content: skillFilePrefix + version, skill: { digest: 'sha256:' + 'a'.repeat(64) }, fileContents: { 'SKILL.md': skillFilePrefix + version } };
+      },
     },
     datasets: {
       async list() { return { items: [] }; },
-      async get() { return { ...dataset, datasetKind: 'ideal_output', cases: [reference, { ...reference, id: 'unselected' }] }; },
+      async get() { return { ...dataset, datasetKind: 'ideal_output', cases: [{ ...reference, values: { should_trigger: true } }, { ...reference, id: 'unselected', values: { should_trigger: false } }] }; },
     },
     evaluators,
     customEvaluators: {
@@ -125,6 +135,7 @@ test('Workbench A/B scores only the selected case using both pinned Skill versio
     device: {
       async targets() { return [target]; },
       async execute(_context, input) {
+        if (dispatchFailed) throw new Error('delivery');
         assert.equal(input.timeoutMs, 300_000);
         assert.equal(input.deviceSelection.model, 'local/main');
         assert.ok(input.skillExecution.skill);
@@ -195,13 +206,15 @@ test('Workbench A/B scores only the selected case using both pinned Skill versio
   assert.notEqual(runs[2].caseId, runs[1].caseId);
   const archived = await app.service.createExperiment(context, asset, {
     preset: 'use-case', traceSource: 'existing', dataset, evaluators: draft.evaluators,
-    evidence: [{ caseId: reference.id, traceId, revision, spanId: '2'.repeat(16) }],
+    evidence: [{ caseId: reference.id, traceId, revision, spanId: '2'.repeat(16), executionSpanId: '1'.repeat(16) }],
   }, 'selected-recorded-trace');
   await app.service.startExperiment(context, archived.experiment.id, 'score-recorded-trace');
   assert.equal(await app.workOnce(context), true);
   const recorded = await app.service.reportExperiment(context, archived.experiment.id);
   assert.equal(recorded.results[0].score, 100);
   assert.equal(recorded.results[1].reason, 'EXPERIMENT_CUSTOM_DATASET_INPUT_MISMATCH');
+  const scoped = await app.readCaseEvidence(context, archived.experiment.id, reference.id);
+  assert.equal(scoped.detail.cases[0].executionSpanId, '1'.repeat(16));
 
   const direct = {
     preset: 'use-case', traceSource: 'existing', evidence: [{ caseId: traceId, traceId, revision, spanId: '2'.repeat(16) }],
@@ -220,6 +233,12 @@ test('Workbench A/B scores only the selected case using both pinned Skill versio
   assert.equal(history.cases[0].traceId, traceId);
   assert.equal(history.cases[0].executionSpanId, '2'.repeat(16));
   assert.equal(history.results[0].traceId, traceId);
+  const prior = await app.readCaseEvidence(context, noDataset.experiment.id, traceId);
+  assert.equal(prior.pinned?.revision, revision);
+  assert.equal(prior.pinned?.traceId, traceId);
+  assert.equal(prior.detail.cases[0].executionSpanId, undefined, 'diagnose the frozen Trace, not just the output span');
+  assert.equal((await app.service.experimentCases(context, noDataset.experiment.id)).cases[0].executionSpanId, '2'.repeat(16));
+  assert.equal(prior.skill, undefined, 'a selected Trace does not prove this Skill was executed');
   assert.match(history.results[0].evaluationTraceId!, /^[a-f0-9]{32}$/);
   judgeFailure = true;
   const failedJudge = await app.service.createExperiment(context, asset, { ...direct, evaluators: [custom] }, 'failed-judge-trace');
@@ -242,6 +261,101 @@ test('Workbench A/B scores only the selected case using both pinned Skill versio
   assert.equal(fromTrace.experiment.plan.evidence[0].referenceOutput, 'Shipped');
   assert.equal(fromTrace.results[0].score, 100);
   assert.equal(runs.length, 3);
+
+  await t.test('trigger scoring keeps the fixed evaluator and also runs selected built-ins', async () => {
+    const created = await app.service.createExperiment(context, asset, {
+      preset: 'trigger', traceSource: 'generate', dataset, caseIds: ['order', 'unselected'],
+      executionTarget: 'model-trigger', model: 'llm', evaluators: [draft.evaluators[0]],
+    }, 'trigger-plus');
+    await app.service.startExperiment(context, created.experiment.id, 'start-trigger');
+    for (let i = 0; i < 2; i++) assert.equal(await app.workOnce(context), true);
+    const scored = await app.service.experimentCases(context, created.experiment.id);
+    assert.deepEqual(scored.results.map(row => [row.evaluator.key, row.score]), [
+      ['preset-skill-trigger', 100], ['preset-text-exact-match', 100],
+      ['preset-skill-trigger', 0], ['preset-text-exact-match', 0],
+    ]);
+    const evidence = await app.readCaseEvidence(context, created.experiment.id, 'unselected');
+    assert.equal(evidence.trigger?.description, 'Pinned version 2');
+    assert.deepEqual(evidence.skill, { ...asset, digest: 'sha256:' + 'a'.repeat(64) });
+    assert.equal(evidence.detail.cases[0].traceId, undefined);
+    assert.equal(evidence.detail.cases[0].actualOutput, 'trigger');
+    skillFilePrefix = 'Different description ';
+    const changed = await app.readCaseEvidence(context, created.experiment.id, 'unselected');
+    skillFilePrefix = 'Pinned version ';
+    assert.equal(changed.skill, undefined);
+    assert.deepEqual(changed.trigger, evidence.trigger);
+
+    const records = createWorkbenchRecords(runner);
+    const round = { taskId: 'task', round: 1, maxRounds: 1, sourceExperimentId: 'base' };
+    for (const replay of [false, true]) {
+      await records.changeExperiment(context, created.experiment.id, undefined, current => ({ experiment: {
+        ...current, optimization: replay ? undefined : round, replayedDraft: replay ? round : undefined,
+      }, result: null }));
+      const candidate = await app.readCaseEvidence(context, created.experiment.id, 'unselected');
+      assert.deepEqual(candidate.trigger, evidence.trigger);
+      assert.equal(candidate.skill, undefined);
+    }
+  });
+
+  await t.test('case diagnosis uses the saved result IDs and only the exact delivered Skill files', async () => {
+    const { experiment } = await app.service.createExperiment(context, asset, { preset: 'use-case', traceSource: 'generate',
+      dataset, caseIds: [reference.id], executionTarget: target.key, model: 'local/main', agentTimeoutSeconds: 300,
+      evaluators: [draft.evaluators[0]] }, 'diagnosis');
+    await app.service.startExperiment(context, experiment.id, 'start-diagnosis');
+    assert.equal(await app.workOnce(context), true);
+    const evidence = await app.readCaseEvidence(context, experiment.id, reference.id);
+    assert.equal(evidence.detail.cases[0].traceId, traceFor(asset.version));
+    assert.match(evidence.detail.results[0].id, /^[a-f0-9]{64}$/);
+    assert.deepEqual(evidence.detail, await app.service.experimentCases(context, experiment.id, reference.id));
+    assert.deepEqual(evidence.skill, { ...asset, digest: 'sha256:' + 'a'.repeat(64) });
+    assert.equal(JSON.stringify(evidence).includes('Pinned version'), false);
+    skillFilePrefix = 'Changed version ';
+    assert.equal((await app.readCaseEvidence(context, experiment.id, reference.id)).skill, undefined);
+    skillFilePrefix = 'Pinned version ';
+  });
+
+  await t.test('failed Skill delivery exposes the execution error and leaves every score empty', async () => {
+    dispatchFailed = true;
+    const created = await app.service.createExperiment(context, asset, { preset: 'use-case', traceSource: 'generate',
+      dataset, caseIds: [reference.id], executionTarget: target.key, model: 'local/main', evaluators: draft.evaluators }, 'dispatch');
+    await app.service.startExperiment(context, created.experiment.id, 'start-dispatch');
+    assert.equal(await app.workOnce(context), true);
+    const failed = await app.service.experimentCases(context, created.experiment.id);
+    assert.equal(failed.cases[0].state, 'failed');
+    assert.deepEqual(failed.cases[0].failure, { code: 'EXPERIMENT_SKILL_DISPATCH_FAILED', message: 'Dispatch failed', errorId: 'error-1' });
+    assert.deepEqual(failed.results.map(row => row.status), ['unscored', 'unscored']);
+    dispatchFailed = false;
+  });
+
+  await t.test('a device run keeps the selected Agent version independently of the pinned Skill', async () => {
+    const versions = await agentVersions.listVersions(context, { platform: 'opencode', agentName: 'build' });
+    const { id, revision, digest } = versions.versions[0];
+    const agentVersion = { id, revision, digest };
+    const payload = { preset: 'use-case', traceSource: 'generate', version: asset.version, dataset, caseIds: [reference.id],
+      executionTarget: target.key, model: 'local/main', evaluators: [draft.evaluators[0]], agentVersion };
+    const parse = (changes: Record<string, unknown>) => workbenchExperimentCommand(asset.name, { ...payload, ...changes }).draft;
+    const selected = parse({});
+    assert(selected.traceSource === 'generate');
+    assert.deepEqual(selected.agentVersion, agentVersion);
+    assert.throws(() => parse({ agentVersion: { ...agentVersion, digest: 'invalid' } }));
+    assert.throws(() => parse({ preset: 'trigger' }));
+    assert.throws(() => parse({ traceSource: 'existing', evidence: [{ caseId: reference.id, traceId, revision, spanId: 'span' }] }));
+    const other = await agentVersions.listVersions(context, { platform: 'opencode', agentName: 'other' });
+    await assert.rejects(app.service.createExperiment(context, asset, parse({ agentVersion: other.versions[0] }), 'wrong-agent'),
+      /unavailable for this Agent/);
+    const pinned = await app.service.createExperiment(context, asset, selected, 'pinned');
+    const copy = await app.service.copyExperiment(context, pinned.experiment.id, 'rerun');
+    for (const experimentId of [pinned.experiment.id, copy.id]) {
+      const { experiment } = await app.service.reportExperiment(context, experimentId);
+      assert.equal(experiment.skill?.version, asset.version);
+      assert(experiment.plan.mode === 'device_execute_then_score');
+      assert.deepEqual(experiment.plan.agentVersion, agentVersion);
+    }
+    const unrecorded = await app.service.createExperiment(context, asset, parse({ agentVersion: undefined }), 'unrecorded');
+    const { experiment } = await app.service.reportExperiment(context, unrecorded.experiment.id);
+    assert(experiment.plan.mode === 'device_execute_then_score');
+    assert.equal(experiment.plan.agentVersion, undefined);
+  });
 });
 
 for (const preset of ['use-case', 'skill-ab', 'trigger'] as const) {

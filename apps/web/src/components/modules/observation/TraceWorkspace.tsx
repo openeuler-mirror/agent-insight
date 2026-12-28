@@ -292,7 +292,7 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
             <Link href={spanHref(parentAgent)}><ArrowLeft className="size-3.5" aria-hidden />{translate('traceDetail.parent')}</Link>
           </Button>}
           <span className="h-5 w-px bg-border" aria-hidden />
-          {childAgent && <span className="rounded border border-primary-border bg-primary-subtle px-1.5 text-[10px] font-medium text-primary">SUB-AGENT</span>}
+          {childAgent && <span className="rounded border border-primary-border bg-primary-subtle px-1.5 text-[10px] font-medium text-primary">{translate('common.childAgent')}</span>}
           <span className="inline-flex items-center gap-1 font-mono text-xs text-foreground tabular-nums" title={initialTraceId}>
             <code aria-label="Trace ID">{initialTraceId.length > 15 ? initialTraceId.slice(0, 8) + '…' + initialTraceId.slice(-6) : initialTraceId}</code>
             <TraceCopy key={initialTraceId} value={initialTraceId} label={translate('traceDetail.copyId')} />

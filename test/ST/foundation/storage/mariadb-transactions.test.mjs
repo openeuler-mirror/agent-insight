@@ -120,8 +120,23 @@ test('MariaDB adopts the shared schema and preserves existing diagnosis jobs and
   assert.equal((await old.query('SELECT pending FROM agent_insight_schema_guard WHERE id=1'))[0].pending, null);
   assert.equal((await old.query("SELECT project_id FROM diagnosis_native_heads WHERE subject_id='s'"))[0].project_id, '旧项目');
   await old.query("DELETE FROM diagnosis_native_heads WHERE project_id='旧项目'");
+  // A truncated model comment can end halfway through a UTF-16 pair.
+  const snapshot = { status: 'queued', baselineFiles: { 'SKILL.md': '订单🟢' }, issues: [{ message: 'text\\u0000\0\ud83d' }] };
+  await old.query(`INSERT INTO workbench_quality_records
+    (project_id, workspace_id, owner_id, record_id, record_kind, asset_name, asset_version, session_id,
+     content_digest, status, state_json, lease_token, lease_until)
+    VALUES ('p','w','user','r','repair','orders',1,'s','digest','running',?,'old-worker',UTC_TIMESTAMP() + INTERVAL 1 HOUR)`,
+    [JSON.stringify(snapshot)]);
   await migrateMaria(url, shared, plan);
   await migrateMaria(url, shared, plan);
+  const [repair] = await old.query("SELECT * FROM workbench_quality_records WHERE record_id='r'");
+  assert.equal(repair.status, 'optimization_cancelled');
+  assert.equal(repair.lease_token, null);
+  assert.equal(repair.lease_until, null);
+  assert.deepEqual(JSON.parse(repair.state_json), {
+    ...snapshot, status: repair.status,
+    cancellationReason: 'WORKBENCH_REPAIR_RETIRED', updatedAt: repair.updated_at.toISOString(),
+  });
   const upgraded = createMariaRunner(url, shared);
   try {
     const { createRasEventRecords } = require('../../../../packages/core/observation/adapters/ras-event-records.ts');

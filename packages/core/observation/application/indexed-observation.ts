@@ -170,6 +170,7 @@ export function indexedExecutions(trace: ObservationTraceDetail): ObservedExecut
       input: text(a.query, a.input, selected?.input) ?? (!isSubagent ? harborOpenCodeInput(span, framework, children) : undefined) ?? text(span.name),
       output: text(a.finalResult, a.output, selected?.output, !isSubagent ? reportedOutput?.attributes['agent_insight.framework.output'] : undefined),
       sourceKind: text(a.sourceKind, a['agent_insight.source'], trace.sourceKind),
+      traceHost: text(a['host.name'], a['hostname'], a['hostName'], a['hostIp'], a['host.ip'], a['device.id'], a['deviceId']),
       traceUser: text(a.traceUser, a.user, a['enduser.id']),
       ownership: a.ownership === 'system' || a.agentOwnership === 'system' ? 'system' : 'user',
       isSubagent,

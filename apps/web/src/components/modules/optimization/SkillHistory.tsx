@@ -62,10 +62,10 @@ export function SkillHistory({ projectId, initialName, initialExecution }: {
     <WorkspaceTopBar title={name ? t('nav.skillHistory') + ' · ' + name : t('nav.skillHistory')} />
     <div style={{ flex: 1, overflowY: 'auto', padding: '18px 20px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
-        <Link href="/skills" className="ai-btn-s" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 8px' }}>
+        <Link href="/config/skills" className="ai-btn-s" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 8px' }}>
           <svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
             <path d="M9 11L4 7l5-4" />
-          </svg>{t('optimization.parity.backToHub')}
+          </svg>{t('skills.skillLibrary.backToSkillManagement')}
         </Link>
         <div style={{ height: 14, width: 1, background: 'var(--border)' }} />
         <h2 style={{ fontSize: 14, fontWeight: 600, color: 'var(--foreground)' }}>{name || '(' + t('optimization.parity.noSkill') + ')'}</h2>

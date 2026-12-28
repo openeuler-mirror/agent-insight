@@ -5,7 +5,7 @@ import { ApplicationError } from '../../foundation/common/errors/runtime';
 import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { defineStatement as sql } from '../../foundation/storage/runtime/statements';
 import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
-import { readMarkdownSkillFlow } from '../application/skill-markdown-flow';
+import { optionalMarkdownSkillFlow, readMarkdownSkillFlow } from '../application/skill-markdown-flow';
 import type { SkillCatalogRecords } from '../interfaces/internal/skill-catalog-records';
 import type { SkillUsageReader } from '../interfaces/internal/skill-usage-reader';
 import { filePath, filesDigest, invalid, missing, skillFiles, skillName, skillWorkspaceError } from '../validation/skill-workspace-input';
@@ -42,6 +42,7 @@ interface VersionRow {
   version: number;
   created_at: string;
   change_log: string | null;
+  optimization_verification: 'manual' | 'platform' | null;
   verification_status: 'not_required' | 'pending' | ExternalVerificationResult;
   verified_at: string | null;
   verified_by: string | null;
@@ -90,7 +91,7 @@ const countThrough = sql<'read', Filter & { cursor: string }, { total: string }>
   'read', 'optimization.count-skills-through', 'SELECT count(*)::varchar AS total FROM optimization_skills WHERE ' + filter + ' AND name<=$7',
   input => [...filterValues(input), input.cursor],
 );
-const versionColumns = 'skill_id, version, created_at, change_log, verification_status, verified_at, verified_by, verification_note';
+const versionColumns = 'skill_id, version, created_at, change_log, optimization_verification, verification_status, verified_at, verified_by, verification_note';
 const readVersions = sql<'read', { ids: readonly string[] }, VersionRow>(
   'read', 'optimization.list-skill-versions', 'SELECT ' + versionColumns +
   ' FROM optimization_skill_versions WHERE skill_id=ANY($1::varchar[]) ORDER BY version DESC',
@@ -117,11 +118,14 @@ const createSkill = sql<'write', SkillKey & { id: string; description: string; c
 );
 type InsertVersion = VersionKey & {
   files: SkillFiles; changeLog?: string; status: 'not_required' | 'pending'; timestamp: string;
+  optimizationVerification?: SkillVersionSummary['optimizationVerification'];
 };
 const insertVersion = sql<'write', InsertVersion, never>(
   'write', 'optimization.insert-skill-version', `INSERT INTO optimization_skill_versions
-    (skill_id, version, content_digest, files_json, change_log, verification_status, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-  input => [...versionValues(input), filesDigest(input.files), JSON.stringify(input.files), input.changeLog ?? null, input.status, input.timestamp], { utcParams: [7] },
+    (skill_id, version, content_digest, files_json, change_log, verification_status, created_at, optimization_verification)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+  input => [...versionValues(input), filesDigest(input.files), JSON.stringify(input.files), input.changeLog ?? null,
+    input.status, input.timestamp, input.optimizationVerification ?? null], { utcParams: [7] },
 );
 const updateHead = sql<'write', { id: string; timestamp: string; active: number; latest: number; description: string; category: string }, never>(
   'write', 'optimization.update-skill-head', `UPDATE optimization_skills
@@ -168,6 +172,7 @@ function iso(timestamp: string) {
 
 function versionSummary(row: VersionRow): SkillVersionSummary {
   const summary: SkillVersionSummary = { version: row.version, createdAt: iso(row.created_at), ...(row.change_log && { changeLog: row.change_log }) };
+  if (row.optimization_verification) summary.optimizationVerification = row.optimization_verification;
   if (row.verification_status === 'pending') summary.externalVerification = { status: 'pending' };
   if (row.verification_status === 'passed' || row.verification_status === 'failed') {
     if (!row.verified_at || !row.verified_by) throw new Error('The verified Skill version has incomplete persistence data.');
@@ -320,17 +325,19 @@ export function createSkillCatalogRecords(runner: TransactionRunner<WorkspaceCon
   }
 
   async function appendVersion(db: WriteSession, skill: SkillRow, files: SkillFiles,
-    activate: boolean, status: InsertVersion['status'], changeLog?: string): Promise<SkillVersionSummary> {
+    activate: boolean, status: InsertVersion['status'], changeLog?: string,
+    optimizationVerification?: SkillVersionSummary['optimizationVerification']): Promise<SkillVersionSummary> {
     const version = skill.latest_version + 1;
     if (version > 2_147_483_647) throw conflict('The Skill has reached its version limit.');
     const time = timestamp();
     const id = skill.skill_id;
-    await db.execute(insertVersion, { id, version, files, status, changeLog, timestamp: time });
+    await db.execute(insertVersion, { id, version, files, status, changeLog, optimizationVerification, timestamp: time });
     const nextMetadata = activate ? metadata(skill.name, files) : { description: skill.description, category: skill.category };
     await db.execute(updateHead, {
       id, active: activate ? version : skill.active_version, latest: version, ...nextMetadata, timestamp: time,
     });
-    return { version, createdAt: time, ...(changeLog && { changeLog }), ...(status === 'pending' && { externalVerification: { status } }) };
+    return { version, createdAt: time, ...(changeLog && { changeLog }), ...(optimizationVerification && { optimizationVerification }),
+      ...(status === 'pending' && { externalVerification: { status } }) };
   }
 
   async function saveAsset(input: CallContext, name: string, args: AssetWrite) {
@@ -453,16 +460,23 @@ export function createSkillCatalogRecords(runner: TransactionRunner<WorkspaceCon
       if (!Number.isSafeInteger(version) || version < 1) throw missing();
       return runResolveVersion(context, reference, version);
     },
-    async publishOptimizationDraft(db, input, name, base, files, changeLog, requireExternalVerification = false) {
+    async publishOptimizationDraft(db, input, name, base, files, changeLog, requireExternalVerification = false, manuallyVerifiedAt) {
       const [head] = await db.lockRows(lockSkill, { ...scope(contextOf(input)), name: skillName(name) }, 'exclusive');
       if (!head || head.skill_id !== base.id) throw missing();
       const baseRow = await versionById(db, base.id, Number(base.revision.replace(/^v/, '')));
       if (baseRow.content_digest !== base.digest) throw conflict('The base Skill version has changed.');
       const draft = skillFiles(files);
-      const version = await appendVersion(db, head, draft, !requireExternalVerification,
-        requireExternalVerification ? 'pending' : 'not_required', changeLog);
-      const flow = readMarkdownSkillFlow(draft['SKILL.md'], version.createdAt);
-      await db.execute(saveFlow, { id: head.skill_id, version: version.version, flow });
+      let version = await appendVersion(db, head, draft, !requireExternalVerification,
+        requireExternalVerification ? 'pending' : 'not_required', changeLog,
+        requireExternalVerification ? (manuallyVerifiedAt ? 'manual' : 'platform') : undefined);
+      if (requireExternalVerification && manuallyVerifiedAt) {
+        const { rows: [updated] } = await db.execute(verifyVersion, {
+          id: head.skill_id, version: version.version, status: 'passed', operator: input.principalId, timestamp: manuallyVerifiedAt,
+        });
+        version = versionSummary(updated);
+      }
+      const flow = optionalMarkdownSkillFlow(draft['SKILL.md'], version.createdAt);
+      if (flow.parsed) await db.execute(saveFlow, { id: head.skill_id, version: version.version, flow });
       const versions = await db.query(readVersions, { ids: [head.skill_id] });
       const active = requireExternalVerification ? head : { ...head, ...metadata(head.name, draft), active_version: version.version };
       return { skill: summary(active, versions), version };

@@ -1,4 +1,8 @@
 import { strict as assert } from 'node:assert';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
@@ -6,6 +10,11 @@ import type { WorkbenchStaticReviewModel } from '../../../../packages/core/evalu
 import { checkModelFinish } from '../../../../packages/core/foundation/model-config/model-configuration-input';
 import { scanWorkbenchStatic } from '../../../../packages/core/evaluation/application/workbench-static-check';
 import { reviewWorkbenchStatic } from '../../../../packages/core/evaluation/application/workbench-static-review';
+import { createNativeWorkbenchQuality } from '../../../../packages/core/evaluation/application/workbench-quality-native';
+import { createWorkbenchQualityRecords } from '../../../../packages/core/evaluation/adapters/workbench-quality-postgresql';
+import { readSchemaPlan } from '../../../../packages/core/foundation/storage/schema/schema-plan';
+import { migrateSqlite } from '../../../../packages/core/foundation/storage/adapters/transactional/sqlite/maintenance';
+import { createSqliteRunner } from '../../../../packages/core/foundation/storage/adapters/transactional/sqlite/session';
 
 const context = { projectId: 'default', workspaceId: 'default', principalId: 'fixture', requestId: 'static-review' };
 const sampleFiles = { 'SKILL.md': '---\nname: order-helper\ndescription: Report the order status.\n---\n# Status\n' };
@@ -15,6 +24,44 @@ function completeScores(prompt: string) {
     dimension, score: 5, justification: 'Checked the input.', issues: [],
   })) });
 }
+
+test('published Skill checks reuse persisted scores without reading old drafts or repair records', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'skill-static-'));
+  const database = join(directory, 'platform.sqlite');
+  const schema = readSchemaPlan('packages/core/foundation/storage/schema/transactional/sqlite/upgrades');
+  await migrateSqlite(database, schema);
+  const fixture = new DatabaseSync(database);
+  try {
+    const insert = fixture.prepare(`INSERT INTO workbench_quality_records
+      (project_id, workspace_id, owner_id, record_id, record_kind, asset_name, asset_version,
+       session_id, content_digest, status, state_json)
+      VALUES ('default', 'default', 'fixture', ?, ?, 'order-helper', 1, ?, 'old', 'completed', ?)`);
+    insert.run('legacy-draft', 'static', 'retired', '{"kind":"static","id":"legacy-draft"}');
+    insert.run('legacy-repair', 'repair', 'retired', '{"kind":"repair","id":"legacy-repair"}');
+  } finally {
+    fixture.close();
+  }
+  const runner = createSqliteRunner(database, schema);
+  t.after(async () => { await runner.close(); await rm(directory, { recursive: true, force: true }); });
+  const records = createWorkbenchQualityRecords(runner);
+  const asset = { name: 'order-helper', version: 1 };
+  const service = createNativeWorkbenchQuality({
+    records,
+    getSkillVersion: async () => ({ skill: { id: asset.name, revision: '1', digest: 'v1' },
+      content: sampleFiles['SKILL.md'], files: Object.keys(sampleFiles), fileContents: sampleFiles }),
+    staticReviewModel: async () => undefined,
+  });
+  assert.equal((await service.getStaticEvaluation(context, asset)).gate.state, 'not_started');
+  await assert.rejects(records.get(context, 'legacy-repair'),
+    error => error instanceof ApplicationError && error.definition.code === 'WORKBENCH_QUALITY_NOT_FOUND');
+  const result = await service.runStaticEvaluation(context, asset, false, 'check');
+  const replay = await service.runStaticEvaluation(context, asset, false, 'check');
+  assert.equal(replay.reused, true);
+  assert.equal(replay.task.resultId, result.task.resultId);
+  assert.equal((await service.getStaticEvaluation(context, asset)).evaluation?.id, result.task.resultId);
+  const history = await records.list(context, { kind: 'static', asset, limit: 10 });
+  assert.deepEqual(history.map(row => row.id), [result.task.resultId]);
+});
 
 test('a truncation after 116 seconds still permits one full retry without modifying the input', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });

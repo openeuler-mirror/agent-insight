@@ -5,11 +5,11 @@ import type { Translate } from '@/i18n/messages';
 import Link from 'next/link';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { ChevronDown, Clock, Globe2, Loader2, PanelRightClose, PanelRightOpen, Pencil, Plus, Send, Square, Trash2 } from 'lucide-react';
+import { ChevronDown, Clock, PanelRightClose, PanelRightOpen, Pencil, Plus, Send, Square, Trash2 } from 'lucide-react';
 import { SkillWorkspaceTabs } from '@/components/shared/layout/SkillWorkspaceTabs';
 import { composeSkillGeneratorMessage, skillGeneratorMessageLimit } from '@/lib/modules/optimization/skill-file-references';
 import './skill-generator-workspace.css';
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { AgentInteractionCard } from '@/components/modules/diagnosis/AgentInteractionCard';
 import type { AgentInteraction } from '@/lib/api/modules/foundation/agent-runtime/agent-runtime';
 import { WorkspaceTopBar } from '@/components/shared/layout/WorkspaceShell';
@@ -21,7 +21,6 @@ import { createModelConfigClient } from '@/lib/api/modules/foundation/model-conf
 import { ApiRequestError } from '@/lib/shared/errors/api-request';
 import { createSkillLibraryClient } from '@/lib/api/modules/optimization/skill-library';
 import { SkillGeneratorAttachments } from './SkillGeneratorAttachments';
-import { CopilotMessage, copilotTranscriptClass, matchSubmittedPrompt, retryableConversationRead, type SubmittedMessage } from '@/components/modules/optimization/CopilotTranscript';
 import { SkillGeneratorControls } from './SkillGeneratorControls';
 import { SkillGeneratorFiles } from './SkillGeneratorFiles';
 import { SkillGeneratorResizeHandle } from './SkillGeneratorResizeHandle';
@@ -41,15 +40,9 @@ function requestKey(t: Translate) {
   return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-export function SkillGenerator({ projectId, initialSessionId, workbenchSessionId, embedded = false, onCommitted, onRunningChange, quickActions, workbenchHistory }: {
+export function SkillGenerator({ projectId, initialSessionId }: {
   projectId: string;
   initialSessionId?: string;
-  workbenchSessionId?: string;
-  embedded?: boolean;
-  onCommitted?: () => Promise<void>;
-  onRunningChange?: (running: boolean) => void;
-  quickActions?: (feedback: string, busy: boolean) => ReactNode;
-  workbenchHistory?: ReactNode;
 }) {
   const { localeTag, t } = useI18n();
   const [id, setId] = useState(initialSessionId || undefined);
@@ -61,16 +54,10 @@ export function SkillGenerator({ projectId, initialSessionId, workbenchSessionId
   const workspace = useRef<HTMLDivElement>(null);
   const [titleInput, setTitleInput] = useState<string>();
   const [error, setError] = useState<{ error: unknown }>();
-  const [message, setMessage] = useState('');
-  const [submittedMessage, setSubmittedMessage] = useState<SubmittedMessage>();
-  const [richDraft, setRichDraft] = useState<SkillGeneratorDraft>(emptyDraft);
+  const [draft, setRichDraft] = useState<SkillGeneratorDraft>(emptyDraft);
   const richInput = useRef<SkillGeneratorRichInputHandle>(null);
   const [streamText, setStreamText] = useState('');
   const [streaming, setStreaming] = useState(false);
-  useEffect(() => {
-    onRunningChange?.(streaming);
-    return () => { if (streaming) onRunningChange?.(false); };
-  }, [streaming, onRunningChange]);
   const [interactions, setInteractions] = useState<AgentInteraction[]>([]);
   const [stopping, setStopping] = useState(false);
   const [stopMessage, setStopMessage] = useState('');
@@ -93,14 +80,13 @@ export function SkillGenerator({ projectId, initialSessionId, workbenchSessionId
   }, []);
 
   const readSessions = useCallback((signal: AbortSignal) => api.sessions(projectId, signal), [projectId, refresh]);
-  const sessions = useInsightRead(readSessions, !embedded);
+  const sessions = useInsightRead(readSessions);
   const listedSessions = sessions?.data?.sessions;
   const firstListed = listedSessions?.[0]?.id;
   const selected = id ?? firstListed ?? '';
   useEffect(() => {
     if (id === undefined && firstListed) setId(firstListed);
   }, [id, firstListed]);
-  const draft = embedded ? { body: message.trim(), references: [] } : richDraft;
   const messageTooLong = composeSkillGeneratorMessage(draft.body, draft.references, t).length > skillGeneratorMessageLimit;
 
   const readModels = useCallback((signal: AbortSignal) => modelConfig.getSettings(projectId, signal), [projectId]);
@@ -109,21 +95,13 @@ export function SkillGenerator({ projectId, initialSessionId, workbenchSessionId
   const searchAvailable = modelSettings?.data?.searchProvider === 'tavily' && modelSettings.data.searchCredentialConfigured;
   const readSession = useCallback((signal: AbortSignal) => api.getSession(projectId, selected, signal), [projectId, selected, refresh]);
   const detail = useInsightRead(readSession, Boolean(selected));
-  const session = detail?.data?.session ?? ((!detail || (embedded && retryableConversationRead(detail.error))) &&
-    lastSession?.id === selected ? lastSession : undefined);
-  const submission = session && submittedMessage?.sessionId === selected ? submittedMessage : undefined;
-  const { messages, hasSavedReply, showSubmittedMessage } = matchSubmittedPrompt(session?.messages, submission);
-  const awaitingHistory = Boolean(submission?.complete && !hasSavedReply);
-  const canSend = Boolean(draft.body || draft.references.length) && !busy && !awaitingHistory &&
-    !showSubmittedMessage && !messageTooLong;
+  const session = detail?.data?.session ?? (!detail && lastSession?.id === selected ? lastSession : undefined);
+  const messages = session?.messages ?? [];
+  const canSend = Boolean(draft.body || draft.references.length) && !busy && !messageTooLong;
   const hasFiles = Boolean(session?.files.length);
-  const showFiles = !embedded && (previewOverride ?? hasFiles);
+  const showFiles = previewOverride ?? hasFiles;
   const settings: GeneratorSettings = pendingSettings?.sessionId === selected
     ? pendingSettings.settings : session?.settings ?? defaultSettings;
-  const workbenchDefaultModel = availableModels.find(model => model.id === modelSettings?.data?.activeConfigId);
-  const workbenchModelId = availableModels.some(model => model.id === settings.modelConfigId)
-    ? settings.modelConfigId ?? '' : workbenchDefaultModel?.id ?? '';
-  const searchEnabled = Boolean(searchAvailable && settings.webSearchEnabled);
   function updateSettings(change: Partial<GeneratorSettings>) {
     setPendingSettings({ sessionId: selected, settings: { ...settings, ...change } });
   }
@@ -135,13 +113,8 @@ export function SkillGenerator({ projectId, initialSessionId, workbenchSessionId
 
   useEffect(() => {
     if (detail?.data) setLastSession(detail.data.session);
-    if (detail?.error && !retryableConversationRead(detail.error)) {
-      setLastSession(undefined);
-      setSubmittedMessage(undefined);
-    } else if (submission && (hasSavedReply || (detail?.data && !submission.complete && submission.refresh !== refresh))) {
-      setSubmittedMessage(current => current === submission ? undefined : current);
-    }
-  }, [detail, hasSavedReply, refresh, submission]);
+    else if (detail?.error) setLastSession(undefined);
+  }, [detail]);
 
   useEffect(() => {
     if (!historyOpen) return;
@@ -177,8 +150,6 @@ export function SkillGenerator({ projectId, initialSessionId, workbenchSessionId
   function openSession(nextId: string) {
     richInput.current?.clear();
     setId(nextId);
-    setMessage('');
-    setSubmittedMessage(undefined);
     setStreamText('');
     setStopMessage('');
     setTitleInput(undefined);
@@ -225,12 +196,11 @@ export function SkillGenerator({ projectId, initialSessionId, workbenchSessionId
 
   function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const submitted = embedded ? draft : richInput.current?.read() ?? emptyDraft;
+    const submitted = richInput.current?.read() ?? emptyDraft;
     const text = composeSkillGeneratorMessage(submitted.body, submitted.references, t);
-    if (busy || showSubmittedMessage || awaitingHistory || !session || !text || text.length > skillGeneratorMessageLimit) return;
+    if (busy || !session || !text || text.length > skillGeneratorMessageLimit) return;
     const submittedSettings: GeneratorSettings = {
-      modelConfigId: embedded ? workbenchModelId || null
-        : availableModels.some(config => config.id === settings.modelConfigId) ? settings.modelConfigId : null,
+      modelConfigId: availableModels.some(config => config.id === settings.modelConfigId) ? settings.modelConfigId : null,
       scenario: settings.scenario,
       webSearchEnabled: searchAvailable && settings.webSearchEnabled,
     };
@@ -240,13 +210,10 @@ export function SkillGenerator({ projectId, initialSessionId, workbenchSessionId
       if (!controller) return;
       const running = { controller, threadId: session.id };
       generation.current = running;
-      if (embedded) setSubmittedMessage({ sessionId: session.id, content: text, refresh,
-        previousIds: new Set(session.messages.map(item => item.id)) });
       setStreaming(true);
       setStopMessage('');
       setStreamText('');
       setInteractions([]);
-      let completed = false;
       try {
         if (!chatKey.current || chatKey.current.id !== selected || chatKey.current.fingerprint !== fingerprint) {
           chatKey.current = { id: selected, fingerprint, key: requestKey(t) };
@@ -261,21 +228,11 @@ export function SkillGenerator({ projectId, initialSessionId, workbenchSessionId
         chatKey.current = undefined;
         if (signal.aborted) return;
         setPendingSettings(undefined);
-        if (embedded) setRefresh(value => value + 1);
         if (terminal === 'cancelled') {
           setStopMessage(t('optimization.skillGenerator.generationStopped'));
         } else {
-          completed = true;
-          setMessage('');
           richInput.current?.clear();
           setPreviewOverride(undefined);
-          if (embedded) {
-            setSubmittedMessage(current => current && { ...current, complete: true });
-            setStreaming(false);
-            setStreamText('');
-            setInteractions([]);
-          }
-          await onCommitted?.();
         }
         setStreamText('');
       } catch (error) {
@@ -283,7 +240,6 @@ export function SkillGenerator({ projectId, initialSessionId, workbenchSessionId
         if (!signal.aborted && error instanceof ApiRequestError && error.details.code === 'MODEL_COMPLETION_TRUNCATED') {
           chatKey.current = undefined;
         }
-        if (!signal.aborted && !completed) setSubmittedMessage(undefined);
         throw error;
       } finally {
         if (generation.current === running) {
@@ -291,7 +247,7 @@ export function SkillGenerator({ projectId, initialSessionId, workbenchSessionId
           if (!signal.aborted) { setStreaming(false); setInteractions([]); }
         }
       }
-    }, !embedded);
+    });
   }
 
   function clearRequest(id: string) { setInteractions(value => value.filter(item => item.requestId !== id)); }
@@ -329,10 +285,7 @@ export function SkillGenerator({ projectId, initialSessionId, workbenchSessionId
 
   return (
     <>
-      {!embedded && <WorkspaceTopBar title={t('nav.skillGenerator')} actions={<>
-        {workbenchSessionId && <Button asChild variant="outline" size="sm">
-          <Link href={`/skill-workbench?${new URLSearchParams({ sessionId: workbenchSessionId })}`}>{t('optimization.skillGenerator.backToWorkbench')}</Link>
-        </Button>}
+      <WorkspaceTopBar title={t('nav.skillGenerator')} actions={<>
         <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
           <Button ref={previewButton} variant="outline" size="sm" disabled={!showFiles && !hasFiles} aria-pressed={showFiles}
             title={t(!showFiles && !hasFiles ? 'optimization.skillGenerator.noFilesToPreview' : showFiles ? 'optimization.skillGenerator.closePreview' : 'optimization.skillGenerator.openPreview')}
@@ -377,21 +330,17 @@ export function SkillGenerator({ projectId, initialSessionId, workbenchSessionId
             </div>
           </div>
         </div>
-      </>} />}
-      {!embedded && <SkillWorkspaceTabs />}
-      <div className={embedded ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'flex min-w-0 flex-1 flex-col gap-3'}>
-      {!embedded && <InsightReadState state={sessions} loading={t('optimization.skillGenerator.loadingGenerationSessions')} />}
+      </>} />
+      <SkillWorkspaceTabs />
+      <div className={'flex min-w-0 flex-1 flex-col gap-3'}>
+      <InsightReadState state={sessions} loading={t('optimization.skillGenerator.loadingGenerationSessions')} />
       {error && <InsightReadState state={error} loading="" />}
       {sessions?.data && !selected && <p className="p-4 text-sm text-foreground-muted">{t('optimization.skillGenerator.noGenerationSessionsYet')}</p>}
-      {selected && (!embedded || !session || Boolean(detail?.error)) && <InsightReadState state={detail} loading={t('optimization.skillGenerator.loadingSessionContent')} />}
-      {embedded && (retryableConversationRead(detail?.error) || (awaitingHistory && detail?.data)) &&
-        <Button type="button" variant="outline" size="sm" className="self-start" onClick={() => setRefresh(value => value + 1)}>
-          {t('optimization.skillGenerator.reloadConversation')}
-        </Button>}
+      {selected && <InsightReadState state={detail} loading={t('optimization.skillGenerator.loadingSessionContent')} />}
       {session && <>
-        <div ref={workspace} className={embedded ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'skill-generator-container ' + (showFiles ? 'ide-open' : 'ide-closed')}>
-          <section className={embedded ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'skill-generator-panel chat-panel'}>
-            {!embedded && <header className="panel-header min-h-12 px-4 text-sm">
+        <div ref={workspace} className={'skill-generator-container ' + (showFiles ? 'ide-open' : 'ide-closed')}>
+          <section className={'skill-generator-panel chat-panel'}>
+            <header className="panel-header min-h-12 px-4 text-sm">
               {titleInput !== undefined ? <form className="min-w-0 flex-1" onSubmit={event => { event.preventDefault(); rename(); }}>
                   <Input autoFocus aria-label={t('optimization.skillGenerator.sessionName')} value={titleInput} maxLength={120}
                     onChange={event => setTitleInput(event.target.value)} onBlur={rename} onKeyDown={event => {
@@ -404,95 +353,42 @@ export function SkillGenerator({ projectId, initialSessionId, workbenchSessionId
                     <Pencil className="shrink-0 text-foreground-muted group-hover:text-primary" size={12} aria-hidden />
                   </button>
                 </h2>}
-            </header>}
-            <ol className={embedded ? copilotTranscriptClass : 'chat-messages max-h-[55dvh]'}
+            </header>
+            <ol className={'chat-messages max-h-[55dvh]'}
               ref={chatMessages} aria-label={t('optimization.skillGenerator.conversation')}>
-              {embedded && workbenchHistory && <li>{workbenchHistory}</li>}
-              {messages.length ? messages.map(item => embedded
-                ? <CopilotMessage key={item.id} role={item.role} content={item.content}
-                    agentLabel={t('optimization.skillGenerator.skillGenerationAssistant')} />
-                : <li key={item.id} className={'message-bubble ' + (item.role === 'user' ? 'message-user whitespace-pre-wrap' : 'message-agent')}
+              {messages.length ? messages.map(item =>
+                <li key={item.id} className={'message-bubble ' + (item.role === 'user' ? 'message-user whitespace-pre-wrap' : 'message-agent')}
                     aria-label={t(item.role === 'user' ? 'optimization.skillGenerator.you' : 'optimization.skillGenerator.skillGenerationAssistant')}>
                     {item.role === 'user' ? <SkillGeneratorUserMessage content={item.content} /> :
                       <ReactMarkdown remarkPlugins={[remarkGfm]}>{item.content}</ReactMarkdown>}
-                  </li>) : embedded ? <li className="rounded-lg bg-background-secondary px-3 py-3 text-xs leading-5 text-foreground-secondary">
-                <b className="text-foreground">{t('optimization.skillGenerator.workbenchGreeting')}</b>
-                <br />{t('optimization.skillGenerator.workbenchGreetingHelp')}
-              </li> : <li className="text-sm text-foreground-muted">{t('optimization.skillGenerator.sendAMessageToStartGenerating')}</li>}
-              {embedded && streaming ? <CopilotMessage role="agent" content={streamText} streaming /> : streamText && <li className="message-bubble message-agent"><ReactMarkdown remarkPlugins={[remarkGfm]}>{streamText}</ReactMarkdown></li>}
-              {embedded && interactions.map(item => <li key={item.requestId}>
-                <AgentInteractionCard projectId={projectId} scope={{ kind: 'generator', sessionId: session.id }}
-                  interaction={item} onSent={clearRequest} />
-              </li>)}
+                  </li>) : <li className="text-sm text-foreground-muted">{t('optimization.skillGenerator.sendAMessageToStartGenerating')}</li>}
+              {streamText && <li className="message-bubble message-agent"><ReactMarkdown remarkPlugins={[remarkGfm]}>{streamText}</ReactMarkdown></li>}
             </ol>
-            <div className={embedded ? 'shrink-0 space-y-2' : 'chat-input-area space-y-2'}>
-              {!embedded && interactions.map(item => <AgentInteractionCard key={item.requestId} projectId={projectId}
+            <div className={'chat-input-area space-y-2'}>
+              {interactions.map(item => <AgentInteractionCard key={item.requestId} projectId={projectId}
                 scope={{ kind: 'generator', sessionId: session.id }} interaction={item} onSent={clearRequest} />)}
               {stopMessage && <p className="text-sm text-foreground-muted" role="status">{stopMessage}</p>}
-              {awaitingHistory && <p className="text-sm text-foreground-muted" role="status">{t('optimization.skillGenerator.awaitingConversation')}</p>}
-              {quickActions?.(message, busy)}
               <form onSubmit={send} className="space-y-2">
-                {embedded ? <SkillGeneratorAttachments key={session.id} projectId={projectId} threadId={session.id} busy={busy} act={act}
-                  workbenchToolbar={<>
-                    <select aria-label={t('optimization.skillGenerator.modelLabel')} title={t('optimization.skillGenerator.modelLabel')}
-                      value={workbenchModelId} disabled={busy}
-                      className="h-7 min-w-0 max-w-28 rounded border border-border bg-background px-1 text-[10px] text-foreground"
-                      onChange={event => updateSettings({ modelConfigId: event.target.value || null })}>
-                      {!workbenchDefaultModel && <option value="">{t('optimization.skillGenerator.defaultModelLabel')}</option>}
-                      {availableModels.map(config => <option key={config.id} value={config.id}>{config.name}</option>)}
-                    </select>
-                    <select aria-label={t('optimization.skillGenerator.scenarioLabel')} title={t('optimization.skillGenerator.scenarioLabel')}
-                      value={settings.scenario} disabled={busy} className="h-7 rounded border border-border bg-background px-1 text-[10px] text-foreground"
-                      onChange={event => updateSettings({ scenario: event.target.value === 'ops' ? 'ops' : 'general' })}>
-                      <option value="general">{t('optimization.skillGenerator.workbenchGeneral')}</option>
-                      <option value="ops">{t('optimization.skillGenerator.workbenchOps')}</option>
-                    </select>
-                    <Button type="button" size="icon" variant="outline" className="size-7 shrink-0 rounded aria-pressed:border-primary aria-pressed:bg-primary-subtle aria-pressed:text-primary"
-                      aria-label={t('optimization.skillGenerator.webSearch')} aria-pressed={searchEnabled}
-                      title={t(!searchAvailable ? 'optimization.skillGenerator.configureTavily' : searchEnabled ? 'optimization.skillGenerator.disableSearch' : 'optimization.skillGenerator.enableSearch')}
-                      disabled={busy || !searchAvailable} onClick={() => updateSettings({ webSearchEnabled: !searchEnabled })}>
-                      <Globe2 className="size-3.5" aria-hidden />
-                    </Button>
-                    <span className="flex-1" />
-                    {streaming ? <>
-                      <span role="status" className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2 text-[10px] text-foreground-muted">
-                        <Loader2 className="size-3.5 animate-spin" aria-hidden />{t('optimization.skillGenerator.generating')}
-                      </span>
-                      <Button type="button" size="icon" variant="outline" className="size-8" disabled={stopping}
-                        title={t('optimization.skillGenerator.stopGeneration')} onClick={() => void stop()}>
-                        <Square className="size-3.5 fill-current" aria-hidden />
-                        <span className="sr-only">{t('optimization.skillGenerator.stopGeneration')}</span>
-                      </Button>
-                    </> : <Button type="submit" size="icon" className="size-8" title={t('optimization.skillGenerator.send')} disabled={!canSend}>
-                      <Send className="size-3.5" aria-hidden /><span className="sr-only">{t('optimization.skillGenerator.send')}</span>
-                    </Button>}
-                  </>}>
-                  <textarea rows={3} placeholder={t('optimization.skillGenerator.workbenchPlaceholder')}
-                    aria-label={t('optimization.skillGenerator.message')} maxLength={skillGeneratorMessageLimit}
-                    className="w-full resize-none bg-transparent px-1 text-xs leading-5 text-foreground outline-none placeholder:text-foreground-muted disabled:opacity-60"
-                    onChange={event => setMessage(event.target.value)} disabled={busy} value={streaming ? '' : message} aria-invalid={messageTooLong} />
-                </SkillGeneratorAttachments> : <>
-                  <SkillGeneratorResizeHandle workspace={workspace} panel="chatInputHeight" label={t('optimization.skillGenerator.resizeMessageInput')} />
-                  <SkillGeneratorControls models={availableModels} settings={settings} searchAvailable={searchAvailable} busy={busy} onChange={updateSettings} />
-                  <SkillGeneratorAttachments key={session.id} projectId={projectId} threadId={session.id} busy={busy} act={act}>
-                    <SkillGeneratorRichInput ref={richInput} disabled={busy} invalid={messageTooLong} onChange={setRichDraft} />
-                    {streaming ? <Button type="button" size="icon" variant="ghost" disabled={stopping}
-                      className="size-8 shrink-0 text-primary" title={t('optimization.skillGenerator.stopGeneration')}
-                      onClick={() => void stop()}><Square className="size-4 fill-current" aria-hidden />
-                      <span className="sr-only">{t('optimization.skillGenerator.stopGeneration')}</span>
-                    </Button> : <Button type="submit" size="icon" variant="ghost"
-                      className="size-8 shrink-0 text-primary" title={t('optimization.skillGenerator.send')}
-                      disabled={!canSend}>
-                      <Send className="size-4" aria-hidden /><span className="sr-only">{t('optimization.skillGenerator.send')}</span>
-                    </Button>}
-                  </SkillGeneratorAttachments>
-                </>}
+                <SkillGeneratorResizeHandle workspace={workspace} panel="chatInputHeight" label={t('optimization.skillGenerator.resizeMessageInput')} />
+                <SkillGeneratorControls models={availableModels} settings={settings} searchAvailable={searchAvailable} busy={busy} onChange={updateSettings} />
+                <SkillGeneratorAttachments key={session.id} projectId={projectId} threadId={session.id} busy={busy} act={act}>
+                  <SkillGeneratorRichInput ref={richInput} disabled={busy} invalid={messageTooLong} onChange={setRichDraft} />
+                  {streaming ? <Button type="button" size="icon" variant="ghost" disabled={stopping}
+                    className="size-8 shrink-0 text-primary" title={t('optimization.skillGenerator.stopGeneration')}
+                    onClick={() => void stop()}><Square className="size-4 fill-current" aria-hidden />
+                    <span className="sr-only">{t('optimization.skillGenerator.stopGeneration')}</span>
+                  </Button> : <Button type="submit" size="icon" variant="ghost"
+                    className="size-8 shrink-0 text-primary" title={t('optimization.skillGenerator.send')}
+                    disabled={!canSend}>
+                    <Send className="size-4" aria-hidden /><span className="sr-only">{t('optimization.skillGenerator.send')}</span>
+                  </Button>}
+                </SkillGeneratorAttachments>
                 {messageTooLong && <p role="alert" className="text-xs text-error">{t('optimization.parity.referenceMessageTooLong')}</p>}
               </form>
             </div>
           </section>
           {showFiles && <SkillGeneratorResizeHandle workspace={workspace} panel="chatPanelWidth" label={t('optimization.skillGenerator.resizeChat')} />}
-          {!embedded && (hasFiles || showFiles) && <section hidden={!showFiles} className="skill-generator-panel skill-generator-ide-box" aria-label={t('optimization.skillGenerator.generatedFiles')} style={showFiles ? undefined : { display: 'none' }}>
+          {(hasFiles || showFiles) && <section hidden={!showFiles} className="skill-generator-panel skill-generator-ide-box" aria-label={t('optimization.skillGenerator.generatedFiles')} style={showFiles ? undefined : { display: 'none' }}>
             <SkillGeneratorFiles key={session.id} projectId={projectId} threadId={session.id}
               title={session.title} files={session.files} previewRequest={previewRequest} busy={busy} act={act}
               onPublish={async signal => {

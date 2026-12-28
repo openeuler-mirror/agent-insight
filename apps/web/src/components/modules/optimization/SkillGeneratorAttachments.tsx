@@ -11,17 +11,15 @@ import type { ApiError } from '@/lib/shared/errors/api-request';
 
 const api = createSkillWorkflowApi();
 
-export function SkillGeneratorAttachments({ projectId, threadId, busy, act, children, workbenchToolbar }: {
+export function SkillGeneratorAttachments({ projectId, threadId, busy, act, children }: {
   projectId: string;
   threadId: string;
   busy: boolean;
   act: (run: (signal: AbortSignal) => Promise<void>, refreshSession?: boolean) => Promise<void>;
   children: ReactNode;
-  workbenchToolbar?: ReactNode;
 }) {
   const { localeTag, t } = useI18n();
   const input = useRef<HTMLInputElement>(null);
-  const workbench = workbenchToolbar !== undefined;
   const [changedItems, setChangedItems] = useState<GeneratorAttachment[]>();
   const [rejections, setRejections] = useState<{ name: string; error: ApiError }[]>([]);
   const [error, setError] = useState<{ error: unknown }>();
@@ -74,16 +72,14 @@ export function SkillGeneratorAttachments({ projectId, threadId, busy, act, chil
   const list = !!items?.length && <ul className="flex flex-wrap gap-1.5">{items.map(item => {
     const summary = item.size.toLocaleString(localeTag) + ' ' + t('optimization.skillGeneratorAttachments.bytes');
     return <li key={item.name} title={item.relPath + ' · ' + summary}
-      className={workbench
-        ? 'generator-reference-attachment inline-flex max-w-full items-center gap-1 rounded bg-background-secondary px-1.5 py-1 text-[10px] text-foreground-secondary'
-        : 'generator-reference-attachment inline-flex max-w-full items-center gap-1 rounded-md border border-border bg-card px-1.5 py-0.5 text-xs'}>
+      className={'generator-reference-attachment inline-flex max-w-full items-center gap-1 rounded-md border border-border bg-card px-1.5 py-0.5 text-xs'}>
       <Paperclip className="size-3 shrink-0 text-foreground-muted" aria-hidden />
-      <span className={workbench ? 'min-w-0 max-w-44 truncate' : 'min-w-0 truncate'}>{item.name}</span>
-      {!workbench && item.textRelPath && <span className="text-foreground-muted">txt</span>}
-      <Button type="button" variant="ghost" size="icon" className={workbench ? 'size-4 shrink-0 hover:text-error' : 'size-5 shrink-0 hover:text-error'}
+      <span className={'min-w-0 truncate'}>{item.name}</span>
+      {item.textRelPath && <span className="text-foreground-muted">txt</span>}
+      <Button type="button" variant="ghost" size="icon" className={'size-5 shrink-0 hover:text-error'}
         aria-label={t('optimization.skillGeneratorAttachments.removeNamedAttachment', { name: item.name })}
         disabled={busy} onClick={() => {
-          if (!workbench && !window.confirm(t('optimization.skillGeneratorAttachments.deleteReferenceAttachment', { name: item.name }))) return;
+          if (!window.confirm(t('optimization.skillGeneratorAttachments.deleteReferenceAttachment', { name: item.name }))) return;
           changeAttachments(async signal => {
             const result = await api.removeAttachment(projectId, threadId, item.name, signal);
             if (!signal.aborted) setChangedItems(result.items);
@@ -93,23 +89,11 @@ export function SkillGeneratorAttachments({ projectId, threadId, busy, act, chil
   })}</ul>;
 
   const uploadLabel = t('optimization.skillGeneratorAttachments.uploadReferenceFiles');
-  const upload = workbench
-    ? <Button type="button" variant="outline" size="icon"
-        className="size-7 shrink-0 rounded text-foreground-secondary" aria-label={uploadLabel} title={uploadLabel}
-        disabled={busy} onClick={() => input.current?.click()}><Paperclip className="size-3.5" aria-hidden /></Button>
-    : <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0 text-foreground-muted"
+  const upload = <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0 text-foreground-muted"
         aria-label={uploadLabel} title={t('optimization.skillGeneratorAttachments.uploadTextLimit')}
         disabled={busy} onClick={() => input.current?.click()}><Upload className="size-4" aria-hidden /></Button>;
   const showAttachments = (changedItems === undefined && initial?.data === undefined) || uploading || error ||
     rejections.length > 0 || Boolean(items?.length);
-
-  if (workbench) return <section aria-label={t('optimization.skillGeneratorAttachments.sessionAttachments')}
-    className="rounded-lg border border-border bg-card p-2">
-    {picker}
-    {showAttachments && <div className="mb-2 space-y-1.5">{status}{list}</div>}
-    {children}
-    <div className="flex flex-wrap items-center gap-1.5">{upload}{workbenchToolbar}</div>
-  </section>;
 
   return <div className="generator-composer">
     {picker}

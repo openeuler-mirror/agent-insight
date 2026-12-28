@@ -1,7 +1,30 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { diagnosisWorkspaceHref, diagnosisReportHref, safeDiagnosisReturnTo, diagnosisSearchValue } from '../../../../../apps/web/src/lib/modules/diagnosis/diagnosis-navigation';
+import { diagnosisWorkspaceHref, diagnosisReportHref, safeDiagnosisReturnTo, diagnosisSearchValue, diagnosisSkillGroups } from '../../../../../apps/web/src/lib/modules/diagnosis/diagnosis-navigation';
+import type { DiagnosisRun } from '../../../../../apps/web/src/lib/api/modules/diagnosis/diagnosis';
 const trace='0123456789abcdef0123456789abcdef';
+test('a report links only eligible suggestions to the executed Skill version and diagnosis', () => {
+  const skill = { name: 'Order lookup', version: 1, digest: 'original' };
+  const finding = { code: 'error', explanation: 'Missing status\n[step 2] evidence', correctionGuidance: 'Return unknown',
+    skill, evidence: [{ artifact: { id: 'proof', revision: '1', digest: 'data' } }] };
+  const run: DiagnosisRun = { id: 'run&1', state: 'completed',
+    capabilities: { skillOptimization: { available: true, eligibleFindings: [0, 2, 3, 4, 5, 6, 7] } },
+    findings: [finding, { ...finding, explanation: 'not eligible' },
+      { ...finding, explanation: 'Retry', correctionGuidance: undefined },
+      { ...finding, skill: { ...skill, version: 2, digest: 'second' } },
+      { ...finding, skill: { ...skill, name: 'delivery' } },
+      { ...finding, skill: { ...skill, version: 0 } }, { ...finding, skill: { ...skill, digest: undefined } },
+      { ...finding, explanation: ' ' }] };
+  const groups = diagnosisSkillGroups(run);
+  assert.deepEqual(groups.map(g => g.href), ['/skill-opt/Order%20lookup/1?diagnosis=run%261',
+    '/skill-opt/Order%20lookup/2?diagnosis=run%261', '/skill-opt/delivery/1?diagnosis=run%261']);
+  assert.deepEqual(groups[0].suggestions, [{ findingIndex: 0, title: 'Missing status', guidance: 'Return unknown' },
+    { findingIndex: 2, title: 'Retry' }]);
+  assert.deepEqual(groups.map(group => group.suggestions.map(item => item.findingIndex)), [[0, 2], [3], [4]]);
+  assert.deepEqual(diagnosisSkillGroups({ ...run, state: 'running' }), []);
+  assert.deepEqual(diagnosisSkillGroups({ ...run, capabilities: undefined }), []);
+  assert.deepEqual(diagnosisSkillGroups({ ...run, findings: [] }), []);
+});
 test('all new diagnosis links use the current workspace and preserve their execution',()=>{
  const href=new URL(diagnosisWorkspaceHref(trace,'/trace'),'https://example.test');
  assert.equal(href.pathname,'/diagnosis');assert.equal(href.searchParams.get('executionId'),trace);

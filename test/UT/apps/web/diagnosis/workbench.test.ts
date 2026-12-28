@@ -26,8 +26,32 @@ test('PR711 data maps into shared trace, candidates and finding blocks without l
  const report=snapshot.panels.find(p=>p.kind==='findings');assert.ok(report?.kind==='findings');
  const item=report.report.findings[0];assert.equal(item.name,'Omitted rows');
  assert.deepEqual(item.sections.map(s=>s.block.kind),['breadcrumbs','timeline','fix']);
- const repair=item.sections[2].block;assert.ok(repair.kind==='fix');assert.equal(repair.actions?.[0].text,'Read all pages');assert.equal(repair.verification,'Expect three rows');
+ const repair=item.sections[2].block;assert.ok(repair.kind==='fix');assert.equal(repair.actions?.[0].text,'Read all pages');assert.equal('verification' in repair,false);
+ assert.equal(finding.fix.verification,'Expect three rows');
+ const noActions={...finding,fix:{...finding.fix,actions:[]}};
+ const withoutActions=buildDiagnosisWorkbench(legacy(),{...artifacts,output:[{step_index:2,fm_list:[noActions]}]},{},'/runs/legacy',text);
+ const noRepairs=withoutActions.panels.find(p=>p.kind==='findings');assert.ok(noRepairs?.kind==='findings');
+ assert.deepEqual(noRepairs.report.findings[0].sections.map(s=>s.block.kind),['breadcrumbs','timeline']);
  const evidence=item.more[0].block;assert.ok(evidence.kind==='evidence');assert.deepEqual(evidence.quotes,[{quote:'Use first page',explanation:'The recorded decision',step:1}]);
+ assert.equal(item.skillGroup, undefined);
+
+ // The presentation order is independent of the diagnostic indices, even with identical titles.
+ const run = legacy();
+ run.findings = ['orders', 'delivery', 'orders'].map((name, i) => ({
+   code: '2:exec.logic_error', explanation: finding.name, evidence: [],
+   skill: { name, version: i + 1, digest: 'digest-' + i },
+ }));
+ run.capabilities = { skillOptimization: { available: true, eligibleFindings: [0, 1] } };
+ const fix = { ...finding.fix, actions: [...finding.fix.actions,
+   { dimension: 'tool', action: 'Check count' }, { dimension: 'skill', action: 'Join results' }] };
+ const output = [{ step_index: 2, fm_list: [{ ...finding, level: '低' }, { ...finding, fix }, { ...finding, level: '中' }] }];
+ const sorted = buildDiagnosisWorkbench(run, { ...artifacts, output }, {}, '/runs/legacy', text).panels[2];
+ assert.ok(sorted.kind === 'findings');
+ assert.deepEqual(sorted.report.findings.map(f => [f.index, f.skillGroup?.name, f.skillGroup?.version]),
+   [[1, 'delivery', 2], [2, undefined, undefined], [0, 'orders', 1]]);
+ const multiple = sorted.report.findings[0].sections[2].block;
+ assert.ok(multiple.kind === 'fix');
+ assert.deepEqual(multiple.actions?.filter(action => action.dimension === 'skill').map(action => action.text), ['Read all pages', 'Join results']);
 });
 test('one and five stage methods use the shared panels while keeping their own report content',()=>{
  for(const count of [1,5]){const snapshot=buildDiagnosisWorkbench(generic(count),{methodSpecificArtifact:{format:'other-format',items:[1,2]}}, {},'/runs/example',text);

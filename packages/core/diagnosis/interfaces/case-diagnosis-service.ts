@@ -3,6 +3,9 @@ import type { DiagnosisRun } from './diagnosis-service';
 
 export interface CaseDiagnosisTarget {
   experimentName?: string;
+  /** Verified against the device files or the exact description sent to the routing model. */
+  skill?: { name: string; version: number; digest: string };
+  trigger?: { description: string };
   input: string;
   actualOutput: string;
   referenceOutput: string | null;
@@ -27,6 +30,7 @@ export interface CaseDiagnosisResult {
 
 export interface CaseRun {
   id: string;
+  inputHash?: string;
   state: DiagnosisRun['state'];
   createdAt: string;
 }

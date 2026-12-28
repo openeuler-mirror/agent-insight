@@ -18,9 +18,9 @@
       "get": {
         "operationId": "listSkillSessions",
         "x-implementation-status": "implemented",
-        "x-native-scope": "独立优化、工作台和生成三种会话均支持持久化查询。独立优化列表包含同版本的工作台静态修复会话。",
-        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；支持 kind=workbench 和指定样例 Skill 及版本的 kind=opt。 OPTIMIZATION_WORKSPACE_MOCK=1 提供独立优化和生成会话。",
-        "summary": "查询指定类型的 Skill 会话",
+        "x-native-scope": "按调用者查询 Skill 生成会话。",
+        "x-mock-scope": "OPTIMIZATION_WORKSPACE_MOCK=1 提供模拟生成会话。",
+        "summary": "查询 Skill 生成会话",
         "description": "只列出按已验证身份有权访问的项目内会话。按更新时间降序排列。",
         "parameters": [
           {
@@ -33,39 +33,8 @@
             "schema": {
               "type": "string",
               "enum": [
-                "generator",
-                "opt",
-                "workbench"
+                "generator"
               ]
-            }
-          },
-          {
-            "name": "skillName",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 256
-            }
-          },
-          {
-            "name": "baseVersion",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0
-            }
-          },
-          {
-            "name": "diagnosisId",
-            "in": "query",
-            "required": false,
-            "description": "kind=workbench 时按来源诊断过滤会话。",
-            "schema": {
-              "type": "string",
-              "minLength": 1
             }
           }
         ],
@@ -733,128 +702,25 @@
         }
       },
       "SkillSessions": {
-        "oneOf": [
-          {
-            "type": "object",
-            "required": [
-              "kind",
-              "sessions"
-            ],
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "generator"
-                ]
-              },
-              "sessions": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/GeneratorSessionSummary"
-                }
-              }
-            }
+        "type": "object",
+        "required": [
+          "kind",
+          "sessions"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "generator"
+            ]
           },
-          {
-            "type": "object",
-            "required": [
-              "kind",
-              "sessions"
-            ],
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "opt"
-                ]
-              },
-              "sessions": {
-                "type": "array",
-                "items": {
-                  "$ref": "./skill-optimization-session.openapi.json#/components/schemas/OptimizationSessionSummary"
-                }
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "kind",
-              "sessions"
-            ],
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "workbench"
-                ]
-              },
-              "sessions": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "required": [
-                    "id",
-                    "title",
-                    "updatedAt",
-                    "skillName",
-                    "workVersion",
-                    "source",
-                    "stage"
-                  ],
-                  "properties": {
-                    "id": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 256
-                    },
-                    "title": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 120
-                    },
-                    "diagnosisId": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "updatedAt": {
-                      "type": "string",
-                      "format": "date-time"
-                    },
-                    "skillName": {
-                      "type": "string",
-                      "nullable": true
-                    },
-                    "workVersion": {
-                      "type": "integer",
-                      "minimum": 1,
-                      "nullable": true
-                    },
-                    "source": {
-                      "type": "string",
-                      "enum": [
-                        "generated",
-                        "uploaded",
-                        "management",
-                        null
-                      ],
-                      "nullable": true
-                    },
-                    "stage": {
-                      "type": "string",
-                      "enum": [
-                        "empty",
-                        "preparing",
-                        "ready",
-                        "busy"
-                      ]
-                    }
-                  }
-                }
-              }
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GeneratorSessionSummary"
             }
           }
-        ]
+        }
       }
     }
   }

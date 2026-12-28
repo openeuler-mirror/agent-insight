@@ -870,6 +870,30 @@
         "operationId": "listExperiments",
         "summary": "按创建时间读取当前调用人的实验。未传分页参数时使用默认列表。",
         "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {"type": "string", "maxLength": 128},
+            "description": "按实验名称、优化任务编号或 Skill 名称筛选。"
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {"type": "string", "enum": ["dataset", "trace", "benchmark", "skill", "optimization"]},
+            "description": "dataset 为数据集实验（含基准测试），trace 为执行轨迹实验。兼容按基准测试、关联 Skill 或优化任务筛选的旧参数值。"
+          },
+          {
+            "name": "group",
+            "in": "query",
+            "schema": {"type": "string", "enum": ["task"]},
+            "description": "按优化任务折叠后分页。不能与 taskId 同时传入。"
+          },
+          {
+            "name": "taskId",
+            "in": "query",
+            "schema": {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,128}$"},
+            "description": "展开指定优化任务中的实验。不能与 group 同时传入。"
+          },
           { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100 } },
           { "name": "offset", "in": "query", "schema": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 } }
         ],
@@ -884,7 +908,7 @@
                     "items"
                   ],
                   "properties": {
-                    "total": { "type": "integer", "minimum": 0, "description": "分页查询时返回的当前调用人实验总数" },
+                    "total": { "type": "integer", "minimum": 0, "description": "当前调用人可见且符合筛选条件的总数，折叠时同一优化任务只计一次" },
                     "items": {
                       "type": "array",
                       "items": {
@@ -1242,6 +1266,16 @@
       }
     },
     "schemas": {
+      "OptimizationRound": {
+        "type": "object",
+        "required": ["taskId", "round", "maxRounds", "sourceExperimentId"],
+        "properties": {
+          "taskId": {"type": "string", "minLength": 1},
+          "round": {"type": "integer", "minimum": 1, "maximum": 10},
+          "maxRounds": {"type": "integer", "minimum": 1, "maximum": 10},
+          "sourceExperimentId": {"type": "string", "minLength": 1}
+        }
+      },
       "DatasetDraftView": {
         "type": "object",
         "required": [
@@ -1656,6 +1690,22 @@
           }
         }
       },
+      "ExperimentCaseSource": {
+        "type": "object",
+        "required": ["dataset", "caseId"],
+        "properties": {
+          "dataset": {
+            "type": "object",
+            "required": ["id", "revision", "digest"],
+            "properties": {
+              "id": { "type": "string", "format": "uuid" },
+              "revision": { "type": "string", "pattern": "^[1-9][0-9]{0,18}$" },
+              "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+            }
+          },
+          "caseId": { "type": "string", "minLength": 1, "maxLength": 128 }
+        }
+      },
       "ExperimentPlan": {
         "oneOf": [
           {
@@ -1728,13 +1778,25 @@
               },
               "watch": {
                 "type": "object",
-                "description": "选择一个 Agent，可从零条 Trace 启动。仅监听当前调用者的新完成主 Trace。不能与评测集或模型对比一起使用。",
-                "required": ["agentName"],
-                "properties": {
-                  "agentName": { "type": "string", "minLength": 1, "maxLength": 128 },
-                  "agentHarness": { "type": "string", "maxLength": 128 },
-                  "traceAgentName": { "type": "string", "maxLength": 128 }
-                }
+                "description": "监听当前调用者在实验启动后开始、成功完成且有输出的主轨迹。指定 allAgents 为 true 监听全部智能体，或按 agentName 指定智能体。首批 evidence 可为空，也可含其他智能体和子轨迹。不能与计划级 dataset、sourceAgent 或 comparison 一起使用。",
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": ["allAgents"],
+                    "additionalProperties": false,
+                    "properties": { "allAgents": { "type": "boolean", "enum": [true] } }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["agentName"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "agentName": { "type": "string", "minLength": 1, "maxLength": 128 },
+                      "agentHarness": { "type": "string", "maxLength": 128 },
+                      "traceAgentName": { "type": "string", "minLength": 1, "maxLength": 128 }
+                    }
+                  }
+                ]
               },
               "comparison": {
                 "type": "object",
@@ -1801,22 +1863,13 @@
                       "maxLength": 200000,
                       "description": "本次实验使用的参考答案。"
                     },
+                    "inputSource": {
+                      "description": "从评测集的指定版本读取该用例的输入。持续监听时可为首批轨迹单独保留输入来源，参考答案通过 referenceOutput 传入。",
+                      "allOf": [{ "$ref": "#/components/schemas/ExperimentCaseSource" }]
+                    },
                     "contextSource": {
-                      "type": "object",
                       "description": "当目标用例没有 Tool/Skill 目录时，从指定来源用例读取目录并随实验保存。",
-                      "required": ["dataset", "caseId"],
-                      "properties": {
-                        "dataset": {
-                          "type": "object",
-                          "required": ["id", "revision", "digest"],
-                          "properties": {
-                            "id": { "type": "string", "format": "uuid" },
-                            "revision": { "type": "string", "pattern": "^[1-9][0-9]{0,18}$" },
-                            "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
-                          }
-                        },
-                        "caseId": { "type": "string", "minLength": 1, "maxLength": 128 }
-                      }
+                      "allOf": [{ "$ref": "#/components/schemas/ExperimentCaseSource" }]
                     }
                   }
                 },
@@ -2050,6 +2103,20 @@
           "state"
         ],
         "properties": {
+          "skill": {
+            "type": "object",
+            "required": ["name", "version", "preset"],
+            "properties": {
+              "name": {"type": "string", "minLength": 1},
+              "version": {"type": "integer", "minimum": 0},
+              "preset": {"type": "string", "enum": ["use-case", "trigger", "skill-ab"]},
+              "disabled": {"type": "boolean"},
+              "model": {"type": "string"},
+              "failedCases": {"type": "integer", "minimum": 0},
+              "draft": {"$ref": "#/components/schemas/OptimizationRound"}
+            }
+          },
+          "optimization": {"$ref": "#/components/schemas/OptimizationRound"},
           "name": {
             "type": "string",
             "minLength": 1,
@@ -2082,8 +2149,9 @@
             "required": ["caseCount", "overallScore", "partial"],
             "properties": {
               "caseCount": { "type": "integer", "minimum": 0 },
-              "overallScore": { "type": "number", "nullable": true },
+              "overallScore": { "type": "number", "nullable": true, "description": "Harbor 可靠性实验展示总体可靠性百分数（0–100），其他实验展示综合分。无可用结果时为 null。" },
               "partial": { "type": "boolean" },
+              "belowMaxCaseCount": { "type": "integer", "minimum": 0, "description": "已完成轨迹实验中，至少一项有效评分低于满分的去重用例数，含人工改分。" },
               "cancellationPending": { "type": "boolean" },
               "watchMode": { "type": "boolean", "description": "Whether the ordinary experiment is currently watching for new Traces." },
               "agentName": { "type": "string" }
@@ -2410,7 +2478,8 @@
                         "maxLength": 256
                       },
                       "host": {
-                        "type": "string"
+                        "type": "string",
+                        "description": "主机名缺失时用于展示的设备名称。"
                       },
                       "hostname": {
                         "type": "string",
@@ -2457,9 +2526,6 @@
                         "type": "boolean"
                       },
                       "supportsTriggerRouting": {
-                        "type": "boolean"
-                      },
-                      "supportsMultiTurn": {
                         "type": "boolean"
                       },
                       "supportsFaultInjection": {

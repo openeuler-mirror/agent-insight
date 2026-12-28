@@ -26,7 +26,7 @@ export default async function SkillEvaluationPage({ searchParams }: {
     redirect('/skill-eval/grayscale' + (scope.size ? '?' + scope : ''));
   }
 
-  if (!scope.has('skill')) redirect('/skill-workbench');
+  if (!scope.has('skill')) redirect('/experiments');
 
   const projectId = getDeploymentProjectId();
   return (

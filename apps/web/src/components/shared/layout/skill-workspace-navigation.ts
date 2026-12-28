@@ -26,9 +26,9 @@ export interface SkillWorkspaceTab {
 export const SKILL_WORKSPACE_TABS: SkillWorkspaceTab[] = [
     {
         key: 'hub',
-        href: '/skills',
-        labelKey: 'nav.skillWorkspaceHub',
-        matchPrefixes: ['/skills', '/skill-history', '/skill-detail'],
+        href: '/config/skills',
+        labelKey: 'nav.skillManagement',
+        matchPrefixes: ['/config/skills', '/skills', '/skill-history', '/skill-detail'],
     },
     {
         key: 'generate',

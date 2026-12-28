@@ -4,6 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
+import { candidateReply, loadDiagnosisCandidate, serveMonaco, summaryOmissionActions } from '../../support/core-e2e/harness.mjs';
 import { messageFacts, messageLog } from '../../support/core-e2e/messages-fixture.mjs';
 
 const execute = promisify(execFile);
@@ -11,7 +12,6 @@ const project = '/v1/projects/default';
 const optimization = project + '/optimization';
 const evaluation = project + '/evaluation';
 const observation = project + '/observation';
-const workbench = optimization + '/skill-workbench/sessions';
 const tests = evaluation + '/experiments';
 const datasets = evaluation + '/datasets';
 const scriptPath = 'scripts/count_root_ssh.py';
@@ -33,33 +33,26 @@ async function writeFiles(directory, files) {
   }
 }
 
-async function newWorkbench({ page, origin }) {
-  await page.goto(origin + '/skill-workbench');
-  const posted = expectResponse(page, '/optimization/skill-workbench/sessions');
-  await page.getByRole('button', { name: /^(新对话|New conversation)$/i }).click();
-  const response = await posted;
-  assert.equal(response.status(), 201, await response.text());
-  const { session } = await response.json();
-  await page.waitForURL(url => url.searchParams.get('sessionId') === session.id);
-  return session.id;
-}
-
-async function uploadSkill(ctx, sid, name, files) {
+async function uploadSkill(ctx, name, files) {
   const directory = join(ctx.root, 'skill-uploads', name);
   await writeFiles(directory, files);
   const { page } = ctx;
-  const posted = expectResponse(page, '/sessions/' + sid + '/upload');
+  await page.goto(ctx.origin + '/config/skills');
+  await page.getByRole('button', { name: '新建 Skill', exact: true }).click();
+  const posted = expectResponse(page, '/optimization/skills/upload');
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: /^(上传已有 Skill|Upload an existing Skill)$/i }).click();
+  await page.getByRole('button', { name: '选择文件夹并上传', exact: true }).click();
   await (await chooser).setFiles(directory);
   const response = await posted;
-  assert.equal(response.status(), 200, await response.text());
-  const { session } = await response.json();
-  assert.equal(session.skillName, name);
-  assert.deepEqual(session.files, files);
+  assert.equal(response.status(), 201, await response.text());
+  const saved = await response.json();
+  assert.equal(saved.name, name);
+  assert.equal(saved.version, 1);
+  await page.getByRole('link', { name: name + ' · v1', exact: true }).waitFor();
   await page.reload();
-  assert.deepEqual((await ctx.request(workbench + '/' + sid)).session.files, files);
-  return session;
+  const pinned = await ctx.request(optimization + '/skills/' + name + '/versions/1?includeFiles=true');
+  assert.deepEqual(pinned.fileContents, files);
+  return saved;
 }
 
 function logFacts({ root_ssh_failures, top_source, top_source_failures }) {
@@ -97,9 +90,8 @@ function runModelReply(body, run) {
   const results = body.messages.filter(message => message.role === 'tool');
   const tools = Object.fromEntries((body.tools ?? []).map(entry => [entry.function.name, entry.function.parameters?.properties ?? {}]));
   if (!results.length) {
-    assert.ok(tools.read, 'OpenCode must expose its native read tool');
-    const pathField = Object.hasOwn(tools.read, 'filePath') ? 'filePath' : 'path';
-    return toolCall('read', { [pathField]: join(run.directory, 'SKILL.md') }, 'read_skill_003');
+    assert.ok(tools.skill, 'OpenCode must expose its native Skill tool');
+    return toolCall('skill', { id: run.skillName }, 'load_skill_003');
   }
   assert.match(JSON.stringify(results[0]), /Offline root SSH authentication/);
   assert.equal(JSON.stringify(results[0]).includes('Append an E2E-SUMMARY'), run.optimized);
@@ -107,6 +99,8 @@ function runModelReply(body, run) {
     const shell = tools.shell ? 'shell' : 'bash';
     assert.ok(tools[shell], 'OpenCode must expose its native shell tool');
     return toolCall(shell, {
+      ...(Object.hasOwn(tools[shell], 'workdir') ? { workdir: run.workspace } : {}),
+      ...(Object.hasOwn(tools[shell], 'timeout') ? { timeout: 15000 } : {}),
       command: ['python3', quoted(join(run.directory, scriptPath)), quoted(run.logFile)].join(' '),
       ...(Object.hasOwn(tools[shell], 'description') ? { description: 'Run the audited offline log script' } : {}),
     }, 'execute_counter_003');
@@ -118,14 +112,14 @@ function runModelReply(body, run) {
 }
 
 async function actualRun(ctx, options) {
-  const { directory, files, env, input, logFile, expected, optimized, name } = options;
+  const { directory, workspace, skillName, files, env, input, logFile, expected, optimized, name } = options;
   await writeFiles(directory, files);
-  const run = { directory, logFile, expected, optimized, completed: false };
+  const run = { directory, workspace, skillName, logFile, expected, optimized, completed: false };
   ctx.setModelHandler(body => runModelReply(body, run));
   const result = await ctx.runOpenCode([
     'run', '--standalone', '--auto', '--model', ctx.modelId, '--agent', 'build',
     '--format', 'json', '--title', name, input,
-  ], { cwd: ctx.root, env, timeoutMs: 75_000 });
+  ], { cwd: workspace, env, timeoutMs: 75_000 });
   assert.equal(result.code, 0, result.stderr + '\n' + result.stdout);
   const events = result.stdout.split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line));
   assert.ok(run.completed, 'The model must receive the output of the actual Python tool execution');
@@ -143,6 +137,8 @@ async function actualRun(ctx, options) {
   const proof = trace.spans.find(span => span.attributes?.output === output.trim());
   assert.ok(trace.spans.some(span => ['bash', 'shell'].includes(span.attributes?.['gen_ai.tool.name'])),
     'The uploaded OpenCode Trace must preserve the actual shell tool operation');
+  assert.ok(trace.spans.some(span => span.attributes?.['gen_ai.tool.name'] === 'skill'),
+    'The native Skill load must be captured in the same Trace as the result');
   await ctx.evidence(name, { sessionId, traceId: trace.traceId, revision: trace.revision, spanId: proof.spanId, output });
   return { sessionId, trace, spanId: proof.spanId, output: output.trim() };
 }
@@ -153,11 +149,13 @@ async function importDataset(ctx, name, input, expectedOutput) {
   await writeFile(file, JSON.stringify([{ input, expected_output: expectedOutput }]));
   await page.goto(origin + '/dataset');
   await page.getByRole('button', { name: /^(新建评测集|Create dataset)$/i }).click();
-  const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('menuitem', { name: /^(导入本地文件|Import local file)$/i }).click();
-  await (await chooser).setFiles(file);
+  await page.getByRole('menuitem', { name: '导入文件', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('input[type=file]').setInputFiles(file);
+  assert.equal(await dialog.getByRole('combobox', { name: '用户输入', exact: true }).innerText(), 'input');
+  assert.equal(await dialog.getByRole('combobox', { name: '预期输出', exact: true }).innerText(), 'expected_output');
   const posted = expectResponse(page, '/evaluation/datasets');
-  await page.getByRole('button', { name: /^(保存评测集|Save dataset)$/i }).click();
+  await dialog.getByRole('button', { name: '保存', exact: true }).click();
   const response = await posted;
   assert.equal(response.status(), 201, await response.text());
   const created = await response.json();
@@ -257,9 +255,8 @@ export async function scenario003(ctx) {
     const files = Object.fromEntries(bundle.files.map(file => [file, (file === 'SKILL.md' ? bundle.content :
       bundle.assets[file]).replaceAll(bundle.name, uploadedName)]));
     assert.equal(Object.keys(files).length, 13);
-    const uploaded = await uploadSkill(ctx, await newWorkbench(ctx), uploadedName, files);
-    await page.getByRole('button', { name: 'scripts/analyze_logs.py', exact: true }).click();
-    return { sessionId: uploaded.id, fileCount: Object.keys(files).length };
+    const uploaded = await uploadSkill(ctx, uploadedName, files);
+    return { skill: uploaded.name, version: uploaded.version, fileCount: Object.keys(files).length };
   });
 
   const generated = await stage('skill-generation', async () => {
@@ -270,18 +267,23 @@ export async function scenario003(ctx) {
       },
     }, 200));
     assert.equal(config.configs.find(item => item.id === config.activeConfigId)?.model, 'fixture-model');
-    const id = await newWorkbench(ctx);
-    const binding = expectResponse(page, '/sessions/' + id + '/generation');
-    await page.getByRole('button', { name: /^(生成一个 Skill|Generate a Skill)$/i }).click();
-    const bound = await binding;
-    assert.ok(bound.ok(), await bound.text());
-    const { generatorSessionId } = await bound.json();
+    await page.goto(origin + '/skill-generator');
+    const created = expectResponse(page, '/optimization/skill-generator/sessions');
+    await page.getByRole('button', { name: '新建对话', exact: true }).click();
+    const response = await created;
+    assert.equal(response.status(), 201, await response.text());
+    const { session: { id: generatorSessionId } } = await response.json();
     assert.ok(generatorSessionId);
-    await request(optimization + '/skill-generator/sessions/' + generatorSessionId, { method: 'PATCH', body: { title: generationTitle } });
+    const sessionPath = optimization + '/skill-generator/sessions/' + generatorSessionId;
+    await request(sessionPath, { method: 'PATCH', body: { title: generationTitle } });
+    await page.goto(origin + '/skill-generator?' + new URLSearchParams({ sessionId: generatorSessionId }));
+    await page.getByRole('button', { name: generationTitle, exact: true }).waitFor();
+    const stopServingMonaco = await serveMonaco(page);
     const name = generationTitle + '-' + generatorSessionId.slice(-8);
     const markdown = [
       '---', 'name: ' + name, 'description: Summarize root SSH authentication failures using a supplied offline messages file.',
-      '---', '', '# Offline root SSH authentication', '', '## Procedure', '',
+      'version: 1', '---', '', '# Offline root SSH authentication', '',
+      'The final report must include an E2E-SUMMARY JSON line.', '', '## Procedure', '',
       '1. Use only the user-supplied log file.',
       '2. Run python3 scripts/count_root_ssh.py LOG_FILE and read its JSON output.',
       '3. Report the total, most frequent address, its occurrence count, and the actual log evidence.', '',
@@ -299,34 +301,37 @@ export async function scenario003(ctx) {
     });
     const upload = expectResponse(page, '/optimization/skill-generator/attachments');
     const chooser = page.waitForEvent('filechooser');
-    await page.locator('button[title="上传参考资料"], button[title="Upload reference files"]').click();
+    await page.getByRole('button', { name: '上传参考资料', exact: true }).click();
     await (await chooser).setFiles(join(fixtureDirectory, 'count_root_ssh.py'));
     const attachments = await upload;
     assert.ok(attachments.ok(), await attachments.text());
     const { accepted, errors } = await attachments.json();
     assert.equal(errors.length, 0);
     assert.equal(accepted[0].name, 'count_root_ssh.py');
-    const field = page.locator('textarea').filter({ visible: true });
+    const field = page.getByRole('textbox', { name: '消息', exact: true });
     await field.fill('Generate ' + name + ' with SKILL.md and ' + scriptPath +
       '. Copy the audited count_root_ssh.py attachment byte for byte as the executable script.');
-    await page.locator('form').filter({ has: field }).locator('button[type=submit]').click();
-    const ready = await ctx.poll(async () => (await request(workbench + '/' + id)).session,
-      session => Boolean(session.files?.['SKILL.md']), { timeoutMs: 45_000 });
+    await page.getByRole('button', { name: '发送', exact: true }).click();
+    const persisted = await ctx.poll(async () => (await request(sessionPath)).session,
+      session => session.files?.some(file => file.path === '/workspace/SKILL.md'), { timeoutMs: 45_000 });
     assert.ok(modelSawAttachment, 'The user-uploaded reference must reach the configured model');
-    assert.deepEqual(ready.files, { 'SKILL.md': markdown, [scriptPath]: script });
-    assert.equal(ready.skillName, name);
-    assert.equal(ready.source, 'generated');
-    const persisted = (await request(optimization + '/skill-generator/sessions/' + generatorSessionId)).session;
-    assert.deepEqual(Object.fromEntries(persisted.files.map(file => [file.path, file.content])), {
-      '/workspace/SKILL.md': markdown, ['/workspace/' + scriptPath]: script,
-    });
-    await page.getByRole('button', { name: scriptPath, exact: true }).click();
-    const editor = page.locator('pre[aria-label="' + scriptPath + '"]');
-    assert.equal(await editor.textContent(), script);
+    const files = Object.fromEntries(persisted.files.map(file => [file.path.replace(/^\/workspace\//, ''), file.content]));
+    assert.deepEqual(files, { 'SKILL.md': markdown, [scriptPath]: script });
+    await page.locator('.skopt-fp-file').filter({ hasText: 'count_root_ssh.py' }).click();
+    await page.locator('.generator-source-editor .monaco-editor:visible').first().waitFor();
+    const publication = expectResponse(page, '/optimization/skills/publish');
+    await page.getByRole('button', { name: '保存并发布', exact: true }).click();
+    const published = await publication;
+    assert.ok(published.ok(), await published.text());
+    const saved = await published.json();
+    assert.equal(saved.skill.name, name);
+    assert.equal(saved.version.version, 1);
+    assert.equal(saved.isNewSkill, true);
+    await stopServingMonaco();
     await ctx.evidence('generation', {
-      generatorSessionId, generatedFiles: Object.keys(ready.files), scriptSha256: hash(script),
+      generatorSessionId, generatedFiles: Object.keys(files), scriptSha256: hash(script),
     });
-    return ready;
+    return { skillName: name, files, version: saved.version.version };
   });
 
   const name = generated.skillName;
@@ -348,30 +353,29 @@ export async function scenario003(ctx) {
         dimension, score: 5, justification: 'The Skill documents a reproducible offline procedure.', issues: [],
       })) }) };
     });
-    await page.getByRole('navigation', { name: /工作台视图|Workbench view/i })
-      .getByRole('button', { name: /^Skill (评估|evaluation)$/i }).click();
-    const assessment = expectResponse(page, '/versions/0/evaluations');
-    await page.getByRole('button', { name: /^(开始评估|Start evaluation)$/i }).click();
+    const version = generated.version;
+    const route = evaluation + '/skills/' + name + '/versions/' + version;
+    await page.goto(origin + '/skill-eval?' + new URLSearchParams({skill: name, version: String(version), view: 'static'}));
+    const assessment = expectResponse(page, route + '/evaluate');
+    await page.getByRole('button', { name: '重新分析', exact: true }).click();
     const response = await assessment;
     assert.ok(response.ok(), await response.text());
-    const assessed = await response.json();
-    assert.ok(assessed.overview.evaluation.id);
-    assert.equal(assessed.overview.evaluation.status, 'completed');
-    assert.equal(assessed.overview.gate.state, 'passed', JSON.stringify(assessed.overview.evaluation.issues));
-    const scoreCards = page.locator('[data-static-score-dimension]');
+    const { evaluationId } = await response.json();
+    assert.ok(evaluationId);
+    const assessed = await request(staticPath + version + '/evaluations');
+    assert.equal(assessed.evaluation.id, evaluationId);
+    assert.equal(assessed.evaluation.status, 'completed');
+    assert.equal(assessed.gate.state, 'passed', JSON.stringify(assessed.evaluation.issues));
+    const scoreCards = page.locator('dd:visible').filter({ hasText: /\/ 5/ });
     await scoreCards.nth(5).waitFor();
     assert.equal(await scoreCards.count(), 6);
-    assert.match(await scoreCards.first().textContent(), /\/ 5/);
-    const published = await request(workbench + '/' + generated.id + '/publish', post({ confirmed: true }, 200));
-    const version = published.skill?.version ?? published.version?.version ?? published.version;
-    assert.equal(version, 1);
-    const formal = await request(staticPath + version + '/evaluations',
-      post({ formalAsset: true }, 200, 'baseline-assessment-' + id));
-    assert.ok(formal.overview.evaluation.id);
-    assert.equal(formal.overview.gate.state, 'passed', JSON.stringify(formal.overview.evaluation.issues));
-    assert.deepEqual(formal.overview.evaluation.scores.scores, assessed.overview.evaluation.scores.scores);
+    await page.reload();
+    await scoreCards.nth(5).waitFor();
+    const { latest } = await request(route + '/evaluation-summary');
+    assert.equal(latest.evaluationId, evaluationId);
+    assert.deepEqual(latest.l2Scores.scores, assessed.evaluation.scores.scores);
     assert.ok(reviewedScript);
-    await ctx.evidence('static-assessment', { draftId: assessed.overview.evaluation.id, baselineId: formal.overview.evaluation.id });
+    await ctx.evidence('static-assessment', { baselineId: evaluationId, scores: latest.l2Scores.scores });
     const read = await request(optimization + '/skills/' + name + '/versions/' + version + '?includeFiles=true');
     assert.deepEqual(read.fileContents, baselineFiles);
     return read;
@@ -383,9 +387,14 @@ export async function scenario003(ctx) {
     runtime = await ctx.installOpenCode();
     return { installed: true };
   });
-  const run = (label, files, optimized) => actualRun(ctx, {
-    directory: join(root, label), files, env: runtime.env, input, logFile, expected, optimized, name: label + '-' + id,
-  });
+  const run = async (label, files, optimized) => {
+    const workspace = join(root, '003-native-' + label);
+    const directory = join(workspace, '.opencode', 'skills', name);
+    const config = JSON.parse(await readFile(runtime.configPath, 'utf8'));
+    config.skills = [join(workspace, '.opencode', 'skills')];
+    const env = { ...runtime.env, OPENCODE_CONFIG_CONTENT: JSON.stringify(config) };
+    return actualRun(ctx, { directory, workspace, skillName: name, files, env, input, logFile, expected, optimized, name: label + '-' + id });
+  };
   const baseline = await stage('baseline-opencode', () => run('baseline', baselineFiles, false));
   await stage('baseline-trace-ui', async () => {
     await page.goto(origin + '/trace/' + baseline.trace.traceId);
@@ -412,12 +421,11 @@ export async function scenario003(ctx) {
       assert.ok(chunks.length, 'Diagnosis must read its pinned Trace');
       const raw = chunks.map(chunk => chunk.content).join('');
       if (raw.length < chunks[0].totalCharacters) return invoke('platform_read', { path: 'trajectory.json', offset: raw.length, limit: 24000 });
-      assert.ok(JSON.parse(raw).events.length, 'Pinned Trace must contain the native execution evidence');
-      const actions = [
-        ['platform_write', { path: 'candidates.json', content: '[]' }],
-        ['platform_publish', { phase: 'scan' }],
-        ['platform_publish', { phase: 'verify' }],
-      ];
+      const events = JSON.parse(raw).events;
+      const actions = summaryOmissionActions(events, {
+        requirementQuote: 'The final report must include an E2E-SUMMARY JSON line.',
+        answerQuote: 'root 认证失败', summary: '三字段', step: 4,
+      });
       const next = actions[calls.filter(call => call.function.name !== 'platform_read').length];
       assert.ok(next, 'Diagnosis must complete through its verified publication gate');
       return invoke(...next);
@@ -433,6 +441,8 @@ export async function scenario003(ctx) {
       item => item.state === 'completed', { timeoutMs: 30_000 });
     assert.ok(report.protocol?.result?.report, 'Diagnosis must publish a validated protocol report');
     assert.equal(report.analyzer.key, 'diagnosis');
+    assert.deepEqual(report.capabilities.skillOptimization, { available: true, eligibleFindings: [0] });
+    assert.ok(report.skills.some(item => item.name === name && item.version === generated.version && item.digest === baselineVersion.skill.digest));
     const snapshot = report.contexts.find(context => context.schema.type === 'experiment-case' && context.schema.version === '1').value;
     assert.equal(snapshot.traceId, baseline.trace.traceId);
     assert.equal(snapshot.actualOutput, baseline.output);
@@ -443,47 +453,32 @@ export async function scenario003(ctx) {
     return report;
   });
 
-  const candidateFiles = { ...baselineFiles, 'SKILL.md': baselineFiles['SKILL.md'].trimEnd() + '\n4. ' + summaryInstruction + '\n' };
+  const expectedFiles = { ...baselineFiles, 'SKILL.md': baselineFiles['SKILL.md'].trimEnd() + '\n4. ' + summaryInstruction + '\n' };
   const candidates = optimization + '/skill-workbench/skills/' + name + '/optimizations';
-  const { record, recordsPath } = await stage('optimize-skill', async () => {
-    const { session } = await request(optimization + '/skill-opt/sessions', post({ skillName: name, baseVersion: 1 }, 201));
+  const { record, recordsPath, files: candidateFiles } = await stage('optimize-skill', async () => {
     const summary = 'Keep the audited counter and append the required machine-readable output.';
-    const feedback = summaryInstruction + ' Diagnosis report: ' + diagnosis.id;
-    let requests = 0;
-    ctx.setModelHandler(body => {
-      assert.match(JSON.stringify(body.messages), /E2E-SUMMARY/);
-      requests++;
-      const last = baselineFiles['SKILL.md'].trimEnd().split('\n').at(-1);
-      return { content: JSON.stringify({ summary, edits: [{ path: 'SKILL.md', operation: 'replace',
-        oldText: baselineFiles['SKILL.md'].slice(baselineFiles['SKILL.md'].trimEnd().length - last.length),
-        newText: last + '\n4. ' + summaryInstruction + '\n' }] }) };
+    ctx.setModelHandler(body => candidateReply(body.messages.at(-1).content, baselineFiles, summaryInstruction, expectedFiles, summary));
+    const proposal = await request(optimization + '/candidates', post({
+      diagnosisId: diagnosis.id, skill: asset(baselineVersion.skill),
+      selection: { findings: [0], constraints: summaryInstruction },
+    }, 201, 'propose-' + id));
+    const saved = await loadDiagnosisCandidate(ctx, {
+      name, version: generated.version, diagnosisId: diagnosis.id, id: proposal.id, baseFiles: baselineFiles, expectedFiles,
     });
-    const reply = await page.request.post(origin + optimization + '/skill-opt/chat', {
-      data: { threadId: session.id, skillName: name, baseVersion: 1, userFeedback: feedback }, headers: { Origin: origin },
-    });
-    const events = (await reply.text()).split('\n').filter(line => line.startsWith('data: ')).map(line => JSON.parse(line.slice(6)));
-    assert.ok(reply.ok() && requests > 0, JSON.stringify(events));
-    const done = events.find(event => event.mode === 'done');
-    assert.ok(done, JSON.stringify(events));
-    const draft = done.payload.draft;
-    assert.deepEqual(draft.files, candidateFiles);
-    await request(optimization + '/skill-opt/sessions/' + session.id + '/iterations', post(draft, 201));
-    const { record } = await request(candidates, post({
-      sessionId: session.id, summary, baseVersion: 1, candidateFiles: draft.files, sourceKind: 'user',
-    }, 201));
-    assert.ok(record.id);
-    return { record, recordsPath: candidates + '?version=1&sessionId=' + session.id };
+    assert.equal(saved.record.hasRetestableSource, true);
+    assert.equal(saved.record.sourceExperimentId, scored.id);
+    assert.equal(saved.record.summary, summary);
+    return saved;
   });
 
   const candidate = await stage('candidate-opencode', async () => {
-    const counter = join(root, 'candidate', scriptPath);
     const doubled = join(root, 'doubled-messages');
     await writeFile(doubled, Buffer.concat([logs, logs]));
-    await writeFiles(join(root, 'candidate'), candidateFiles);
+    const candidate = await run('candidate', candidateFiles, true);
+    const counter = join(root, '003-native-candidate', '.opencode', 'skills', name, scriptPath);
     const native = await execute('python3', [counter, doubled], { timeout: 15_000 });
     assert.deepEqual(logFacts(JSON.parse(native.stdout)),
       { root_ssh_failures: 702, top_source: facts.top_source, top_source_failures: 160 });
-    const candidate = await run('candidate', candidateFiles, true);
     assert.notEqual(candidate.sessionId, baseline.sessionId);
     return candidate;
   });

@@ -275,7 +275,9 @@ The following workflows use the bundled runtime.
 
 - Ordinary experiments, case retries, standalone evaluation jobs, batch execution and grayscale comparisons targeting platform OpenCode.
 - Default Trace and case diagnosis, artifact diagnosis, and single or A/B execution in Debug Workbench.
-- Skill snapshots targeting the platform runtime and optimization drafts from diagnosis. Experiments targeting an online device run on that device. See [manual candidate verification](../optimization/skills.md#deliver-a-change).
+- Skill snapshot tasks targeting the platform runtime.
+
+Experiments targeting an online device run on that device’s Agent. You can diagnose recorded Traces and generate a candidate. When the platform cannot dispatch the task, download the ZIP and verify the candidate in your own environment. See [Skill optimization](../optimization/skills.md).
 
 Scoring recorded traces reuses existing answers and still requires the [verifier image](#prepare-the-verifier-image). Connection tests call the model directly. Device dispatch, Benchmark sandboxes and the optional remote interactive service use their own execution environments.
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  adjacentSkillVersions, compareSkillVersions, skillCatalogVersionLabel, skillVersionFileChange, toggleSkillVersionSelection,
+  adjacentSkillVersions, compareSkillVersions, optimizationVerificationLabel, skillCatalogVersionLabel, skillVersionFileChange, toggleSkillVersionSelection,
 } from '../../../../../apps/web/src/lib/modules/optimization/skill-catalog-versions';
 
 test('version navigation follows catalog order without moving outside the ends', () => {
@@ -12,6 +12,16 @@ test('version navigation follows catalog order without moving outside the ends',
   assert.deepEqual(adjacentSkillVersions(versions, 3), { older: undefined, newer: undefined });
   assert.equal(skillCatalogVersionLabel({ version: 5, semanticVersion: '1.0.3' }), 'v1.0.3');
   assert.equal(skillCatalogVersionLabel({ version: 5 }), 'v5');
+});
+
+test('the optimization verification badge never infers a pass from an external activation check', () => {
+  const version = { version:5, createdAt:'2026-12-22T10:00:00Z' };
+  const external = { status:'passed' as const, verifiedBy:'qa', verifiedAt:version.createdAt };
+  assert.equal(optimizationVerificationLabel({ ...version, externalVerification:external }), undefined);
+  assert.equal(optimizationVerificationLabel({ ...version, optimizationVerification:'manual', externalVerification:external }),
+    'optimization.experiments.manualVerified');
+  assert.equal(optimizationVerificationLabel({ ...version, optimizationVerification:'platform', externalVerification:{ status:'pending' } }),
+    'optimization.experiments.platformVerified');
 });
 
 test('comparison selects two distinct versions and evicts the oldest selection', () => {

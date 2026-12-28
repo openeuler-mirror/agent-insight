@@ -22,6 +22,7 @@ export interface ExperimentAgentTarget extends DeviceSelection {
   host?: string;
   models: { id: string; label: string }[];
   supportsGenericTrace: boolean;
+  supportsSkillSnapshot?: boolean;
   supportsMultiTurn?: boolean;
   supportsFaultInjection?: boolean;
 }

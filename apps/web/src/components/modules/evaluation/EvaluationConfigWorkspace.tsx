@@ -1,5 +1,6 @@
 'use client';
 
+import { ChoiceSelect } from '@/components/shared/ui/choice-select';
 import Link from 'next/link';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { PageHeader } from '@/components/shared/layout/PageContainer';
@@ -9,7 +10,7 @@ import {
   createEvaluationConfigApi, type ConfigKind, type EvaluationConfig, type EvaluationConfigDraft,
   type EvaluationConfigInput, type ExpectedSkill, type RoutingBackfill,
 } from '@/lib/api/modules/evaluation/evaluation-config';
-import { InsightReadState, insightSelectClass, useInsightRead } from '../../shared/feedback/InsightReadState';
+import { InsightReadState, useInsightRead } from '../../shared/feedback/InsightReadState';
 import { useEvaluationMutation } from './useEvaluationMutation';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
@@ -68,9 +69,10 @@ function NewConfig({ projectId, onSaved }: { projectId: string; onSaved: (id: st
     <h2 className="font-medium">{t('evaluation.evaluationConfigWorkspace.newConfiguration')}</h2>
     <fieldset disabled={mutation.busy} className="space-y-3 text-sm">
       <label className="grid max-w-xs gap-1">{t('evaluation.evaluationConfigWorkspace.configurationType')}
-        <select className={insightSelectClass} value={datasetType} onChange={event => setDatasetType(event.target.value as ConfigKind)}>
+        <ChoiceSelect label={t('evaluation.evaluationConfigWorkspace.configurationType')} className="w-full" value={datasetType}
+          onValueChange={nextValue => setDatasetType(nextValue as ConfigKind)}>
           {Object.entries(kindNames(t)).map(([value, title]) => <option value={value} key={value}>{title}</option>)}
-        </select>
+        </ChoiceSelect>
       </label>
       <label className="grid gap-1">{t('evaluation.evaluationConfigWorkspace.query')}<textarea className={fieldClass} name="query" required={datasetType === 'routing'} /></label>
       <div className="grid gap-2 sm:grid-cols-2">
@@ -227,13 +229,14 @@ export function EvaluationConfigWorkspace({ projectId }: { projectId: string }) 
     {create && <NewConfig projectId={projectId} onSaved={value => { setSelectedId(value); setCreate(false); onChange(); }} />}
     <InsightReadState state={list} loading={t('evaluation.evaluationConfigWorkspace.loadingEvaluationConfigurations')} />
     <label className="grid max-w-lg gap-1 text-sm">{t('evaluation.evaluationConfigWorkspace.selectAnExistingConfiguration')}
-      <select className={insightSelectClass} value={id ?? ''} onChange={event => setSelectedId(event.target.value)}>
+      <ChoiceSelect label={t('evaluation.evaluationConfigWorkspace.selectAnExistingConfiguration')} className="w-full" value={id ?? ''}
+        onValueChange={setSelectedId}>
         {!id && <option value="">{t('evaluation.evaluationConfigWorkspace.noConfigurationsYet')}</option>}
         {id && !list?.data?.items.some(row => row.id === id) && <option value={id}>{id}</option>}
         {list?.data?.items.map(row => <option value={row.id} key={row.id}>
           {kindNames(t)[row.datasetType]} · {row.query || row.skill || row.id}
         </option>)}
-      </select>
+      </ChoiceSelect>
     </label>
     {id && <ConfigStatus key={id} projectId={projectId} id={id} onChange={onChange} />}
     <ConfigMaintenance projectId={projectId} ready={Boolean(list?.data)} canBackfillAll={Boolean(list?.data?.canBackfillAll)}

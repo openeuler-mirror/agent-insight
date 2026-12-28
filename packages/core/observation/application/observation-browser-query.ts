@@ -71,6 +71,7 @@ export function matchesExecution(row: ObservedExecution, q: ObservedExecutionQue
     (!q.traceId || row.traceId === q.traceId) && (!q.framework || row.framework === q.framework || row.platform === q.framework) &&
     (!q.agentNames || q.agentNames.includes(row.agentName ?? '')) && (!q.agentHarnesses || q.agentHarnesses.includes(harness)) &&
     (!q.agentName || row.agentName === q.agentName) && (!q.sourceKind || row.sourceKind === q.sourceKind) &&
+    (!q.traceHost || row.traceHost === q.traceHost) &&
     (!q.traceUser || row.traceUser === q.traceUser) && (!q.ownership || row.ownership === q.ownership) &&
     (!q.scope || q.scope === 'all' || row.isSubagent === (q.scope === 'subagent')) &&
     (!q.status || row.traceStatus === q.status || row.status === q.status) &&
@@ -115,6 +116,7 @@ export function summarizeTraceList(rows: readonly ObservedExecution[], includeFi
     sources: choices(rows.map(row => row.sourceKind)),
     agents: choices(rows.map(row => row.agentName)),
     users: choices(rows.map(row => row.traceUser)),
+    ...(rows.some(row => row.traceHost) && { hosts: choices(rows.map(row => row.traceHost)) }),
   } : undefined;
   let failedCount = 0;
   let latencyMs = 0;

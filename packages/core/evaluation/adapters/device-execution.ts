@@ -222,9 +222,16 @@ export function createDeviceEvaluation({ resumeDispatched, traceWaitMs = 120_000
       const input: DeviceEvaluationInput = { runId, caseId, prompt, timeoutMs, traceId, spanId, ...(parallelCases && { parallelCases }), ...(model && { model }),
         executionMode: 'harbor', ...(onAnswered && { reportAnswerSaved: true }), ...(conversation && { conversation }), ...(native && { runtime: native }), ...(skillExecution && { skillExecution }) };
       if (!previous) {
-        const payload = await put(context, input);
-        await commands.enqueue(context, target, { messageId, correlationId: runId, payload, type: deviceEvaluationKind,
-          version: harborDeviceEvaluationVersion }, messageId);
+        try {
+          const payload = await put(context, input);
+          await commands.enqueue(context, target, { messageId, correlationId: runId, payload, type: deviceEvaluationKind,
+            version: harborDeviceEvaluationVersion }, messageId);
+        } catch (error) {
+          context.signal?.throwIfAborted();
+          if (!skillExecution?.skill) throw error;
+          throw experimentError('EXPERIMENT_SKILL_DISPATCH_FAILED', 'upstream-failure',
+            'Skill 下发失败，请检查设备连接和任务服务后重跑。', true, error);
+        }
       }
       let deadline = performance.now() + timeoutMs + 150_000 + harborPreparationTimeoutMs;
       let awaitingTrace = false;
@@ -243,7 +250,8 @@ export function createDeviceEvaluation({ resumeDispatched, traceWaitMs = 120_000
           const code = delivery.error.code;
           const platform = native?.platform ?? 'opencode';
           if (Object.hasOwn(deviceExecutionFailures, code) &&
-              (code.startsWith('DEVICE_HARBOR_') || code === 'DEVICE_SKILL_NOT_VERIFIED' ||
+              ((platform === 'opencode' && skillExecution && code.startsWith('DEVICE_SKILL_')) ||
+               code.startsWith('DEVICE_HARBOR_') || code === 'DEVICE_SKILL_NOT_VERIFIED' ||
                (platform === 'opencode' && code.startsWith('DEVICE_OPENCODE_')) ||
                (platform === 'openjiuwen' && code.startsWith('DEVICE_JIUWEN_')) ||
                (['opencode', 'openjiuwen'].includes(platform) && code.startsWith('DEVICE_MODEL_')))) {

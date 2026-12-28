@@ -1,53 +1,9 @@
-import { createHash, randomUUID } from 'node:crypto';
-import type { CallContext, WorkspaceContext } from '../../foundation/common/context/call-context';
-import type { DiagnosisPlanRequest, DiagnosisOptimizationRun, PlanItem } from '../interfaces/skill-optimization-service';
 import { filesDigest, missing, skillFiles, skillWorkspaceError } from '../validation/skill-workspace-input';
-import type { DiagnosisCopilotOptions, DiagnosisPlanExecution, DiagnosisRunDraft, DiagnosisRunInput } from '../interfaces/internal/diagnosis-copilot';
-import type { StoredOptimizationSession } from '../interfaces/internal/skill-optimization-sessions';
-import { recordedDiagnosisFindings } from './skill-candidates';
-import { nativeOptimizationItemPrefix, nativeOptimizationSessionPrefix } from './skill-optimization-sessions';
+import type { DiagnosisPlanExecution, DiagnosisRunDraft } from '../interfaces/internal/diagnosis-copilot';
 import { verifyDraftFiles } from './skill-draft-verification';
 
 export const diagnosisOptimizationKind = 'diagnosis-skill-optimization';
-export const pendingDiagnosisItems = (items: readonly PlanItem[]) => items.filter(item => item.status === 'pending' && item.route !== 'backlog');
-export const diagnosisRunActive = (state?: DiagnosisOptimizationRun['state']) => state === 'queued' || state === 'running';
-
 const conflict = (message: string) => skillWorkspaceError('DIAGNOSIS_OPTIMIZATION_CONFLICT', 'conflict', message);
-
-export function createDiagnosisCopilot<Workbench>(options: DiagnosisCopilotOptions<Workbench>) {
-  return async (input: CallContext, request: DiagnosisPlanRequest) => {
-    if (input.projectId !== options.projectId || !input.principalId ||
-      ('workspaceId' in input && input.workspaceId !== options.projectId)) throw missing();
-    const context: WorkspaceContext = { ...input, workspaceId: options.projectId };
-    const { diagnosisId, skill, selection } = request;
-    const [diagnosis, base] = await Promise.all([options.diagnose(context, diagnosisId), options.resolveVersion(context, skill)]);
-    const findings = recordedDiagnosisFindings(diagnosis, { ...base, digest: skill.digest }, selection);
-    const hash = createHash('sha256').update(JSON.stringify([context.projectId, context.principalId,
-      diagnosisId, skill.id, skill.revision, skill.digest, findings.map(finding => finding.index), selection.constraints ?? ''])).digest('hex');
-    const suffix = [hash.slice(0, 8), hash.slice(8, 12), hash.slice(12, 16), hash.slice(16, 20), hash.slice(20, 32)].join('-');
-    const id = nativeOptimizationSessionPrefix + suffix;
-    const session: StoredOptimizationSession = {
-      id, title: (base.name + ' v' + base.version).slice(0, 120), skillName: base.name, baseVersion: base.version,
-      updatedAt: new Date().toISOString(), base: skill, revision: 0, messages: [], iterations: [], applied: {}, draftSequence: 0,
-      diagnosisSource: { id: diagnosisId, workbenchId: options.workbenchIdPrefix + suffix,
-        constraints: selection.constraints, experimentId: diagnosis.sourceExperimentId },
-      plan: { id: 'skill-opt-plan-' + randomUUID(), status: 'draft',
-        items: findings.map(({ index, code, evidence, explanation }, rank) => ({
-          id: nativeOptimizationItemPrefix + suffix + '-' + randomUUID(), rank: rank + 1,
-          title: explanation, route: 'core', status: 'pending', targetFile: 'SKILL.md', sourceFinding: { index, code, evidence },
-        })),
-      },
-    };
-    return options.insert(context, session, base.files);
-  };
-}
-
-export function confirmedDiagnosisPlan(row: StoredOptimizationSession, expectedId: string): DiagnosisRunInput {
-  if (!row.diagnosisSource || row.plan?.id !== expectedId) throw missing();
-  const items = pendingDiagnosisItems(row.plan.items);
-  if (row.plan.status !== 'draft' || !items.length) throw conflict('There are no selected changes to execute.');
-  return { sessionId: row.id, planId: row.plan.id, items, constraints: row.diagnosisSource.constraints };
-}
 
 export async function runDiagnosisPlan(options: DiagnosisPlanExecution): Promise<DiagnosisRunDraft> {
   const { context, row, input, original, inspect, append } = options;
