@@ -71,6 +71,26 @@ HTTP 直连 IP 时 `PLATFORM_PUBLIC_URL` 留空。请限制明文 HTTP 的访问
 
 迁移成功后，核对事务库 `agent_insight_schema_migrations` 中上述三条记录，启动新版 API 并确认 `/ready` 返回 200 后再恢复流量。若历史校验失败，保留备份并检查实际版本和校验和，禁止手工删除记录或跳过校验。回退旧版服务前先恢复升级前的备份。
 
+## 选择制品存储
+
+默认继续使用文件系统。新部署可以为所有 API 实例和迁移进程配置相同的 [S3 兼容存储](../../reference/platform/configuration.md#制品存储)。例如，使用 MinIO 时在部署环境文件中设置以下三项，并通过 Secret 注入 `OBS_ACCESS_KEY` 和 `OBS_SECRET_KEY`。
+
+```dotenv
+STORAGE_ARTIFACT_ADAPTER=s3
+OBS_URL=https://storage.example.com:9000
+OBS_BUCKET=agent-insight
+```
+
+使用独立的私有桶，授予检查桶、读写和删除对象及分段上传所需权限。桶不存在时还需建桶权限。每个存储实例在首次写入时检查桶，并发写入共享这次检查。检查成功后，后续写入直接上传。如果检查失败，或上传时服务端返回 `NoSuchBucket`，本次写入会报错，下一次写入会重新检查桶。
+
+上传前会在系统临时目录暂存完整制品，请为并发写入预留空间。部署后写入一份测试制品，再从另一个实例读取，确认桶权限和内容。就绪检查不验证对象存储连通性。
+
+并发写入相同制品时，每次分段上传使用独立的上传 ID。授予 `s3:AbortMultipartUpload` 权限，以便在请求失败时清理本次上传。建议配置桶的生命周期规则，定期清理进程意外退出后遗留的未完成上传。
+
+导入旧版数据时，`online_witty.py` 从选定的 API 容器读取制品配置。使用 S3 时，在线迁移将账号台账保存在该容器共享的 `/data` 卷中，以便重试时识别已导入的账号。使用 `--show-target` 核对 S3 端点和桶名，更换端点或桶后需重新确认目标。直连导入脚本 `direct_witty.py` 默认使用文件系统。若目标使用 S3，请在脚本的执行环境中设置 `STORAGE_ARTIFACT_ADAPTER=s3` 和相同的 `OBS_*` 变量。两种模式的迁移报告均记录 S3 端点和桶名，不记录密钥。
+
+切换适配器不会复制历史制品，也不会从另一后端补读。已有数据的部署应保留原配置，直至停写、备份、复制并核对全部对象。回退前同步切换后新增的制品。保留平台数据卷，SQLite、Harbor 等仍有独立的本地文件。客户端安装包目录不受此设置影响。
+
 ## 镜像安装
 
 准备本机 Docker Engine、Compose v2 和配套的 API、Web 镜像。使用 `AGENT_INSIGHT_API_IMAGE` 和 `AGENT_INSIGHT_WEB_IMAGE` 指定镜像，默认分别为 `agent-insight-api:local` 和 `agent-insight-web:local`。需要服务端评分时，请同时[准备评分镜像](#准备评分镜像)。
@@ -260,7 +280,7 @@ install -d -m 0750 -o 101 -g 101 "$data_root/clickhouse"
 | `x-platform-api.volumes`（API 和 `migrate` 共用） | `- platform-data:/data` | `- /data/agent-insight/container-database/platform:/data` |
 | `services.clickhouse.volumes`（配套 ClickHouse） | `- clickhouse-data:/var/lib/clickhouse` | `- /data/agent-insight/container-database/clickhouse:/var/lib/clickhouse` |
 
-Web 前端随镜像交付，`services.web` 无需数据挂载。页面访问的文件产物由 API 写入容器内的 `/data/artifacts`，在此示例中对应宿主机的 `/data/agent-insight/container-database/platform/artifacts`。执行 `direct_witty.py` 时，`--target-data-dir` 对应挂到 `/data` 的宿主机目录，本例正好是工具的默认值。使用外置 ClickHouse 时，其数据目录由该实例的部署配置决定。
+Web 前端随镜像交付，`services.web` 无需数据挂载。使用默认文件系统时，API 将页面访问的文件产物写入容器内的 `/data/artifacts`，在此示例中对应宿主机的 `/data/agent-insight/container-database/platform/artifacts`。执行 `direct_witty.py` 时，`--target-data-dir` 对应挂到 `/data` 的宿主机目录，本例正好是工具的默认值。使用外置 ClickHouse 时，其数据目录由该实例的部署配置决定。
 
 **3. 核对实际挂载。** 运行 `bash scripts/start-image.sh` 后，在宿主机执行以下命令。示例使用项目名 `agent-insight`；自定义部署请换成实际容器名。应看到表中的路径，Web 显示「无挂载」。
 

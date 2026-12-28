@@ -6,7 +6,7 @@ import { openLegacyHarborHistory } from '../packages/core/evaluation/adapters/le
 import { migrateLegacyHarborExperiment } from '../packages/core/evaluation/application/legacy-harbor-history';
 import { createPlatformStorage } from '../packages/core/foundation/storage/runtime/platform-runtime';
 import { readLegacyHarborSnapshots } from '../extensions/evaluation/benchmarks/harbor';
-import { databaseConfig, required, storageAdapters } from '../apps/server/src/bootstrap/config';
+import { artifactConfig, databaseConfig, required, storageAdapters } from '../apps/server/src/bootstrap/config';
 
 type Mapping = { legacyWorkspace: string; legacyOwner: string; projectId: string; workspaceId: string; principalId: string;
   clients?: Record<string, string> };
@@ -30,7 +30,7 @@ async function main() {
   const apply = mode === '--apply';
   const old = openLegacyHarborHistory(required('LEGACY_HARBOR_DATABASE_URL'), resolve(required('LEGACY_HARBOR_ARTIFACT_DIRECTORY')));
   const storage = apply ? createPlatformStorage({
-    ...databaseConfig(), artifactDirectory: required('PLATFORM_ARTIFACT_DIRECTORY'), adapters: storageAdapters(),
+    ...databaseConfig(), ...artifactConfig(), adapters: storageAdapters(),
   }) : undefined;
   const store = resolve(required('EVALUATION_HARBOR_STORE'));
   const records = storage ? createBenchmarkRecords(storage.transactional.runner) : undefined;

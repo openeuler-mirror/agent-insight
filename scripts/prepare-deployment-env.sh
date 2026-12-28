@@ -37,7 +37,15 @@ key_line() {
 
 is_current() {
   [[ -f "$target" && $(key_line "$target" "$key_name") == -1 && $(key_line "$target" "$signing_name") == -1 ]] &&
-    ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?(OBS_[A-Z_]+|WEB_BIND_HOST|PLATFORM_LOCAL_ACCOUNT_ORIGIN)[[:space:]]*=' "$target"
+    awk -F '[[:space:]]*=' '
+      {
+        name = $1
+        sub(/^[[:space:]]*(export[[:space:]]+)?/, "", name)
+        if (name ~ /^OBS_(URL|BUCKET|ACCESS_KEY|SECRET_KEY|REGION|SECURE|TLS_VERIFY)$/) next
+        if (NF > 1 && name ~ /^(OBS_[A-Z_]+|WEB_BIND_HOST|PLATFORM_LOCAL_ACCOUNT_ORIGIN)$/) legacy = 1
+      }
+      END { exit legacy ? 1 : 0 }
+    ' "$target"
 }
 
 if is_current; then exit 0; fi

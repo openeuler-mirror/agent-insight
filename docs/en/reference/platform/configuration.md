@@ -67,6 +67,20 @@ Split settings verify the TLS certificate and hostname. Use a full URL for optio
 
 Start with an empty database and support for 3072-byte InnoDB index keys. Grant the migration account permissions to read, write and manage tables, indexes and triggers. Grant `CREATE ROUTINE` and `EXECUTE` on the target database before migration 066. Use ROW or MIXED for binary logging. Certificate and hostname checks are enabled by default. Use `sslrootcert` for a private CA readable by both migration and API processes. Reserve `sslmode=disable` for isolated local tests.
 
+## Artifact storage
+
+| Variable | Meaning |
+| --- | --- |
+| `STORAGE_ARTIFACT_ADAPTER` | Empty or `filesystem` uses `PLATFORM_ARTIFACT_DIRECTORY`. Set `s3` to use an S3-compatible bucket |
+| `OBS_URL` | Required for S3. Endpoint such as `https://storage.example.com:9000` or `storage.example.com:9000`, without a path, credentials or query |
+| `OBS_BUCKET` | Required for S3. A dedicated bucket shared by all replicas of one deployment |
+| `OBS_ACCESS_KEY`, `OBS_SECRET_KEY` | Required for S3. Inject both through a secret manager |
+| `OBS_REGION` | Region for signing and bucket creation. Defaults to `default`. Follow the provider's region settings |
+| `OBS_SECURE` | Only used when the endpoint omits the scheme. `true`, `1` and `yes` select HTTPS. Other values select HTTP |
+| `OBS_TLS_VERIFY` | Verification is on by default. `false`, `0`, `no` and `off` disable it only for the artifact client. Reserve this for isolated tests |
+
+MinIO normally uses path-style requests. A Huawei Cloud OBS regional hostname may include a bucket prefix. Configuration validation fails if the prefix differs from `OBS_BUCKET`. The client removes that prefix before virtual-host addressing. Prefer bucket names without dots for HTTPS. Object keys use the same workspace hash and artifact ID as filesystem paths. The client has a five-second connection timeout, a 60-second idle timeout and no automatic retries. See [deployment steps](../../how-to/platform/deploy.md#select-artifact-storage).
+
 ## Files, images and logs
 
 | Variable | Default and purpose |

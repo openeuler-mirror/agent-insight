@@ -69,6 +69,26 @@ The canonical order is `073-account-session-deadlines.sql`, `074-device-result-s
 
 Verify these three entries in `agent_insight_schema_migrations`, start the new API and check that `/ready` returns 200 before restoring traffic. If history validation fails, keep the backup and check versions and checksums. Do not delete history entries or bypass validation. Restore the pre-upgrade backup before rolling back to the old service.
 
+## Select artifact storage
+
+The default is the filesystem. For a new deployment, configure the same [S3-compatible storage](../../reference/platform/configuration.md#artifact-storage) for every API replica and migration job. For example, set the following in the deployment environment file for MinIO and inject `OBS_ACCESS_KEY` and `OBS_SECRET_KEY` through a secret manager.
+
+```dotenv
+STORAGE_ARTIFACT_ADAPTER=s3
+OBS_URL=https://storage.example.com:9000
+OBS_BUCKET=agent-insight
+```
+
+Use a dedicated private bucket. Allow bucket checks, object reads, writes, deletes and multipart uploads. A missing bucket also requires creation permission. Each storage instance checks the bucket on its first write. Concurrent writers share that check. After it succeeds, subsequent writes upload directly. If the check fails or an upload returns `NoSuchBucket`, the write fails and the next write checks the bucket again.
+
+Each upload stages the entire artifact in the system temporary directory. Reserve space for concurrent uploads. Write a test artifact and read it from another replica to verify access and content. The readiness probe does not check object storage connectivity.
+
+Concurrent multipart uploads of the same artifact use independent upload IDs. Grant `s3:AbortMultipartUpload` to allow each writer to clean up its own failed upload. Configure a bucket lifecycle rule to remove incomplete uploads left behind by process crashes.
+
+For legacy imports, `online_witty.py` reads artifact settings from the selected API container. With S3, it keeps the account ledger on the container's shared `/data` volume so retries can identify previously imported accounts. Use `--show-target` to check the S3 endpoint and bucket. Confirm the target again after changing either. Direct imports with `direct_witty.py` default to the filesystem. For an S3 target, set `STORAGE_ARTIFACT_ADAPTER=s3` and the same `OBS_*` variables in the script's environment. Both migration reports record the S3 endpoint and bucket and exclude credentials.
+
+Changing adapters leaves existing artifacts in place and reads only from the selected backend. For an existing deployment, keep the original settings until you have stopped writers, backed up the data, copied all objects and verified them. Synchronize new artifacts before rolling back. Keep the platform volume for local files such as SQLite and Harbor data. The client installer directory is independent.
+
 ## Image installation
 
 Install local Docker Engine and Compose v2. Set `AGENT_INSIGHT_API_IMAGE` and `AGENT_INSIGHT_WEB_IMAGE` to matching images. The defaults are `agent-insight-api:local` and `agent-insight-web:local`. For server grading, [prepare the verifier image](#prepare-the-verifier-image).

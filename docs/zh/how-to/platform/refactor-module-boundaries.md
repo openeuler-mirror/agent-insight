@@ -194,7 +194,7 @@ tsc -p tsconfig.contracts.json
 
 链路追踪的 IP 列显示 API 接收 OTLP Trace 时观测到的公网地址。本机上报、私网连接和未采集到地址的历史记录显示为空。通过反向代理部署时，将 `AGENT_INSIGHT_TRUSTED_PROXY_HEADER` 设为 `x-forwarded-for`、`x-real-ip` 或 `cf-connecting-ip`，并在 `AGENT_INSIGHT_TRUSTED_PROXY_ADDRESSES` 中用逗号分隔 API 信任的代理 IP。代理需将实际连接地址追加到 `x-forwarded-for` 或覆盖单地址请求头。
 
-存储由 foundation 装配。默认提供 SQLite 事务库、ClickHouse 分析库、本地或共享目录文件产物，以及进程内有界缓存。可用 `STORAGE_TRANSACTIONAL_ADAPTER`、`STORAGE_ANALYTICAL_ADAPTER`、`STORAGE_ARTIFACT_ADAPTER`、`STORAGE_CACHE_ADAPTER` 选择已注册实现，当前可选择 SQLite、PostgreSQL、openGauss 或 MariaDB 事务库。分析库、文件产物和缓存使用 `clickhouse`、`filesystem`、`memory`。多实例共享数据库和制品目录。缓存可在各进程独立清空。
+存储由 foundation 装配。默认提供 SQLite 事务库、ClickHouse 分析库、本地或共享目录文件产物，以及进程内有界缓存。可用 `STORAGE_TRANSACTIONAL_ADAPTER`、`STORAGE_ANALYTICAL_ADAPTER`、`STORAGE_ARTIFACT_ADAPTER`、`STORAGE_CACHE_ADAPTER` 选择已注册实现，当前可选择 SQLite、PostgreSQL、openGauss 或 MariaDB 事务库。分析库与缓存使用 `clickhouse` 和 `memory`。制品默认使用 `filesystem`，也可选择 [`s3`](deploy.md#选择制品存储)。多实例共享数据库和同一个制品目录或桶。缓存可在各进程独立清空。
 
 ### 运行首轮观测验收
 

@@ -3,7 +3,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { Client } from 'pg';
 import { createConnection } from 'mariadb';
-import { databaseConfig } from '../../apps/server/src/bootstrap/config';
+import { type artifactConfig, databaseConfig } from '../../apps/server/src/bootstrap/config';
 import { mariaOptions } from '../../packages/core/foundation/storage/adapters/transactional/mariadb/database';
 import { createClickHouseHttp } from '../../packages/core/foundation/storage/adapters/analytical/clickhouse/http';
 
@@ -57,7 +57,7 @@ async function transactionTarget(config: ReturnType<typeof databaseConfig>, moun
   } finally { await client.end(); }
 }
 
-export async function inspectMigrationTarget() {
+export async function inspectMigrationTarget(s3?: ReturnType<typeof artifactConfig>['artifactS3']) {
   const deployment = JSON.parse(process.env.WITTY_DEPLOYMENT!);
   const config = databaseConfig();
   const transactional = await transactionTarget(config, deployment.sharedMounts);
@@ -67,7 +67,8 @@ export async function inspectMigrationTarget() {
   const url = new URL(config.clickhouseUrl);
   const clickhouse = { ...endpoint(config.clickhouseUrl, url.protocol === 'https:' ? '443' : '80'),
     database: row.db, server: row.server, spansTableId: row.tableId };
-  const identity = { deployment, transactional, clickhouse };
+  const artifacts = s3 && { bucket: s3.bucket, host: s3.endPoint, port: s3.port ?? (s3.useSSL ? 443 : 80), useSSL: s3.useSSL };
+  const identity = { deployment, transactional, clickhouse, artifacts };
   const confirmation = createHash('sha256').update(JSON.stringify(identity)).digest('hex').slice(0,32);
   return { ...identity, confirmation };
 }
