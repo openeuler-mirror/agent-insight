@@ -106,11 +106,17 @@ export async function findNativePython(directory: string, signal: AbortSignal, l
   if (!override && !configured) {
     for (const name of ['python3.12', 'python3', 'python', 'python3.13', 'python3.14']) candidates.add(name);
   }
+  // Native imports can take longer than a CLI probe under load. Bound the
+  // whole search so slow fallback interpreters cannot starve the heartbeat.
+  const deadline = performance.now() + 25_000;
   for (const candidate of candidates) {
     signal.throwIfAborted();
     const python = await findExecutable(candidate);
-    if (python && await probeCommand(python, ['-I', '-B', '-c', nativeProbe],
-      { signal, timeout: 5000, env: harborEnvironment() })) return python;
+    if (!python) continue;
+    const remaining = Math.floor(deadline - performance.now());
+    if (remaining <= 0) break;
+    if (await probeCommand(python, ['-I', '-B', '-c', nativeProbe],
+      { signal, timeout: Math.min(15_000, remaining), env: harborEnvironment() })) return python;
   }
   signal.throwIfAborted();
 }
