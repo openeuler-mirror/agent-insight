@@ -79,7 +79,8 @@ If no framework is selected, choose one in the terminal. The version choice carr
 **Model gateway**. Enable the gateway on the Client Installation page or with `--model-proxy enable`. This affects only the global configuration for the selected OpenCode version.
 
 - Quit OpenCode completely before installing, otherwise the rewrite may be overwritten.
-- The installer backs up original endpoints to `~/.agent-insight/inference-proxy/backups/`, rewrites the global OpenCode endpoint to the local gateway and starts it. Project endpoints stay unchanged. If only the project defines model endpoints, run the printed `model-proxy` command in the project directory instead of reinstalling.
+- When multiple global configurations define the same provider, the installer rewrites only the effective endpoint. It skips addresses that depend on environment variables and prints a warning.
+- The installer lists each configuration file alongside its backup. The default backup directory is `~/.agent-insight/inference-proxy/backups/`. For a custom directory, use the paths in the installation output. Project endpoints stay unchanged. If only the project defines model endpoints, run the printed `model-proxy` command in the project directory instead of reinstalling.
 - If activation fails, the installer prints a warning and keeps the collectors installed. Omitting the option preserves current endpoints, including existing gateway forwarding. To restore direct connections, restore the corresponding configuration backup as described in the [local gateway guide](../observability/inference-gateway.md).
 
 ### Files and other frameworks

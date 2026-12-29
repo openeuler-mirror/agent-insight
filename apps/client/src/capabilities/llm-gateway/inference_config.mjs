@@ -177,6 +177,38 @@ function candidates(document, agent) {
   })
 }
 
+// 全局配置按加载顺序覆盖。协议和地址可能分别来自不同文件。
+function globalCandidates(documents, env) {
+  const byDocument = new Map(documents.map(document => [document, []]))
+  const effective = new Map()
+  for (const document of documents) {
+    for (const group of ['provider', 'providers']) {
+      const providers = document.data[group]
+      if (providers === undefined) continue
+      if (!object(providers)) throw new Error(`Invalid provider object in configuration: ${document.file}`)
+      const options = group === 'providers' ? 'settings' : 'options'
+      for (const [id, provider] of Object.entries(providers)) {
+        const key = JSON.stringify([group, id])
+        const previous = effective.get(key)
+        const settings = provider?.[options]
+        if (!object(provider) || (settings !== undefined && !object(settings))) {
+          throw new Error(`Cannot determine effective OpenCode endpoint: ${document.file}`)
+        }
+        const merged = { ...previous?.provider, ...provider, [options]: { ...previous?.provider[options], ...settings } }
+        const source = Object.hasOwn(settings || {}, 'baseURL') ? document : previous?.source
+        effective.set(key, { group, id, provider: merged, source, document })
+      }
+    }
+  }
+  for (const { group, id, provider, source, document } of effective.values()) {
+    const owner = source || document
+    const [candidate] = candidates({ ...owner, data: { [group]: { [id]: provider } } }, 'opencode')
+    if (env.OPENCODE_CONFIG_CONTENT?.trim() || (source && !candidate.token)) candidate.reason = 'unknown_endpoint_source'
+    byDocument.get(owner).push(candidate)
+  }
+  return byDocument
+}
+
 function upstreamAddress(raw, env) {
   const variable = /^\{env:([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(raw)
   const address = variable ? env[variable[1]] : raw
@@ -188,7 +220,7 @@ function upstreamAddress(raw, env) {
   return { resolved: url.href.replace(/\/$/, '') }
 }
 
-export function syncConfigFiles({ insightDir, origin, files, env = process.env, onBackup }) {
+export function syncConfigFiles({ insightDir, origin, files, env = process.env, onBackup, globalOnly = false }) {
   const gateway = new URL(origin)
   if (!['http:', 'https:'].includes(gateway.protocol) || gateway.username || gateway.password || gateway.search || gateway.hash || gateway.pathname !== '/') throw new Error('Invalid inference gateway origin')
   const stateFile = stateLocation(insightDir)
@@ -203,6 +235,7 @@ export function syncConfigFiles({ insightDir, origin, files, env = process.env, 
     seen.add(document.file)
     documents.push(document)
   }
+  const global = globalOnly ? globalCandidates(documents, env) : null
   for (const document of documents) {
     const existing = state.files[document.file]
     if (existing && existing.agent !== document.agent) throw new Error('Configuration Agent ownership mismatch')
@@ -214,15 +247,21 @@ export function syncConfigFiles({ insightDir, origin, files, env = process.env, 
       const owned = token && [prior, ...(prior.aliases || [])].find(record => record.managed === token.value)
       if (owned) restoredTokens.push({ token, replacement: owned.originalToken || JSON.stringify(owned.original) })
     }
-    for (const candidate of candidates(document, document.agent)) {
+    for (const candidate of global?.get(document) ?? candidates(document, document.agent)) {
       const { field, protocol, token } = candidate
       const reject = reason => unsupported.push({ agent: document.agent, file: document.file, field, reason })
-      if (!protocol) { reject('unsupported_provider'); continue }
-      if (!token) { reject('missing_explicit_endpoint'); continue }
+      if (candidate.reason) { reject(candidate.reason); continue }
+      if (!token) { reject(protocol ? 'missing_explicit_endpoint' : 'unsupported_provider'); continue }
       const key = JSON.stringify(field)
       const prior = entry.fields[key]
       const owned = prior && [prior, ...(prior.aliases || [])].find(record => record.managed === token.value)
       const original = owned ? owned.original : token.value
+      if (globalOnly && original.includes('{env:')) {
+        if (owned) replacements.push({ token, replacement: owned.originalToken || JSON.stringify(original) })
+        reject('dynamic_environment_endpoint')
+        continue
+      }
+      if (!protocol) { reject('unsupported_provider'); continue }
       const upstream = upstreamAddress(original, env)
       if (upstream.reason) { reject(upstream.reason); continue }
       const basePath = `/managed/${document.agent}/${digest(JSON.stringify([document.file, field, upstream.resolved, protocol])).slice(0, 24)}`

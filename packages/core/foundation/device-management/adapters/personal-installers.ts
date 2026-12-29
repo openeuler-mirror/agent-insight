@@ -265,15 +265,23 @@ function enableGateway() {
       throw new Error((result.stderr || '').trim().split('\n').filter(Boolean).pop() || 'model proxy exited unsuccessfully');
     }
     const output = (result.stdout || '').trim().split(/\r?\n/).filter(Boolean).pop() || '{}';
-    const coverage = JSON.parse(output).coverage || [];
+    const { coverage = [], backups = [], unsupported = [] } = JSON.parse(output);
+    for (const { file, latest } of backups) {
+      process.stdout.write('Model configuration backup: ' + file + ' -> ' + latest + '\n');
+    }
+    if (unsupported.some(item => item.reason === 'dynamic_environment_endpoint')) {
+      process.stderr.write('Skipped environment-dependent model addresses to preserve runtime switching.\n');
+    }
+    if (unsupported.some(item => item.reason === 'unknown_endpoint_source')) {
+      process.stderr.write('Skipped model addresses whose effective configuration could not be determined.\n');
+    }
     const managed = coverage.reduce((total, item) => total + Number(item.managedEndpoints || 0), 0);
     if (managed < 1) {
       process.stderr.write('Model gateway started, but no global OpenCode model endpoints are forwarded. ' +
         'To enable project forwarding, run this in the project directory: ' + gatewayCommand(['opencode']) + '\n');
       return;
     }
-    process.stdout.write('Model gateway enabled: ' + managed + ' model endpoint(s) forward through the local gateway. ' +
-      'Original endpoints are backed up under ' + path.join(insight, 'inference-proxy', 'backups') + '.\n');
+    process.stdout.write('Model gateway enabled: ' + managed + ' model endpoint(s) forward through the local gateway.\n');
   } catch (error) {
     process.stderr.write('Model gateway could not be enabled: ' + error.message + ' Collectors remain installed. ' +
       'Quit OpenCode, then run the model-proxy launcher from the OpenCode configuration directory.\n');

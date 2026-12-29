@@ -657,7 +657,9 @@ function FrameworkPicker({
                         {t('platform.clientInstall.modelProxy')}
                     </label>
                     <p style={{ ...langfuseNote, flex: '1 1 260px', minWidth: 200 }}>
-                        {t('platform.clientInstall.modelProxyHint')}
+                        {t('platform.clientInstall.modelProxyHint', {
+                            backupPath: '~/.agent-insight/inference-proxy/backups/',
+                        })}
                     </p>
                 </div>
             </div>}

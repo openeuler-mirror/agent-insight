@@ -188,7 +188,7 @@ test('the installation enables the gateway for the OpenCode global configuration
   await mkdir(join(configDirectory, 'opencode config'));
   for (const file of [project, legacy, nested]) await writeFile(file, JSON.stringify(original));
   const env = { ...process.env, AGENT_INSIGHT_HOME: './insight', XDG_CONFIG_HOME: 'xdg-config',
-    OPENCODE_CONFIG_DIR: 'opencode config', OPENCODE_CONFIG: '', OPENCODE_DISABLE_PROJECT_CONFIG: '', AGENT_INSIGHT_API_KEY: 'fixture-only' };
+    OPENCODE_CONFIG_DIR: 'opencode config', OPENCODE_CONFIG: '', OPENCODE_CONFIG_CONTENT: '', OPENCODE_DISABLE_PROJECT_CONFIG: '', AGENT_INSIGHT_API_KEY: 'fixture-only' };
   await mkdir(insight);
   await writeFile(join(insight, 'opencode-release.json'), JSON.stringify({ major: '2' }));
   const script = join(directory, useWindows ? 'install.ps1' : 'install.sh');
@@ -205,6 +205,20 @@ test('the installation enables the gateway for the OpenCode global configuration
   assert.match(rewritten, /^http:\/\/127\.0\.0\.1:\d+\/managed\/opencode\//);
   assert.notEqual(rewritten, original.providers.test.settings.baseURL);
   assert.equal(JSON.parse(await readFile(runtimeFile, 'utf8')).policy, 'explicit-v1');
+  const second = join(configDirectory, 'opencode.jsonc');
+  const other = { providers: { other: { ...original.providers.test, settings: { baseURL: 'http://127.0.0.1:8/v1' } } } };
+  await writeFile(second, JSON.stringify(other));
+  const both = await execute();
+  assert.match(both.stdout, /Model gateway enabled: 2 model endpoint/, both.stderr);
+  for (const [file, contents] of [[config, original], [second, other]] as const) {
+    const source = await realpath(file);
+    const hash = createHash('sha256').update(source).digest('hex');
+    const latest = join(await realpath(insight), 'inference-proxy', 'backups', hash, 'latest.jsonc');
+    assert.ok(both.stdout.includes(`${source} -> ${latest}`));
+    assert.deepEqual(JSON.parse(await readFile(latest, 'utf8')), contents);
+  }
+  assert.doesNotMatch(both.stdout, /fixture-only|\/managed\/opencode\//);
+  await writeFile(second, '{}');
   const record = join(insight, 'inference-proxy', 'installation.json');
   const saved = JSON.parse(await readFile(record, 'utf8'));
   saved.files.push({ agent: 'opencode', file: project });
@@ -219,4 +233,76 @@ test('the installation enables the gateway for the OpenCode global configuration
   for (const file of [project, legacy, nested, join(defaults, 'opencode.json')]) {
     assert.equal(await readFile(file, 'utf8'), JSON.stringify(original));
   }
+
+  const credential = 'fixture-routing-only';
+  const seen: { upstream: string; marker: string; credentialMatches: boolean; url?: string; requestId?: string }[] = [];
+  const listen = async (upstream: string) => {
+    const server = createServer(async (req, res) => {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      seen.push({ upstream, marker: JSON.parse(body).model, url: req.url, requestId: req.headers['x-request-id'] as string | undefined,
+        credentialMatches: req.headers.authorization === 'Bearer ' + credential });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{}');
+    });
+    await new Promise<void>((resolve, reject) => server.listen(0, '127.0.0.1', resolve).once('error', reject));
+    t.after(async () => {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    });
+    const address = server.address();
+    assert(address && typeof address !== 'string');
+    return 'http://127.0.0.1:' + address.port + '/v1';
+  };
+  const a = await listen('A');
+  const b = await listen('B');
+  const routingDirectory = join(directory, 'routing config');
+  await mkdir(routingDirectory);
+  const routingConfig = join(routingDirectory, 'opencode.json');
+  const configure = () => {
+    Object.assign(env, { OPENCODE_CONFIG_DIR: routingDirectory, OPENCODE_CONFIG: '', OPENCODE_CONFIG_CONTENT: '', TEST_MODEL: a });
+    return execute();
+  };
+  const request = async (baseURL: string, marker: string) => {
+    const response = await fetch(baseURL + '/chat/completions', { method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + credential },
+      body: JSON.stringify({ model: marker }), signal: AbortSignal.timeout(5000) });
+    await response.text();
+    assert.equal(response.status, 200);
+    return response.headers.get('x-request-id');
+  };
+
+  await t.test('configure-global preserves the environment reference when OpenCode switches upstreams', async () => {
+    const dynamic = JSON.stringify(original).replace(original.providers.test.settings.baseURL, '{env:TEST_MODEL}');
+    await writeFile(routingConfig, dynamic);
+    const skipped = await configure();
+    assert.match(skipped.stderr, /Skipped environment-dependent model addresses to preserve runtime switching\./);
+    const installed = await readFile(routingConfig, 'utf8');
+    assert.equal(installed, dynamic);
+    const runtimeEnv = { TEST_MODEL: b };
+    const endpoint = JSON.parse(installed).providers.test.settings.baseURL as string;
+    await request(endpoint.replace('{env:TEST_MODEL}', runtimeEnv.TEST_MODEL), 'fixture-dynamic');
+    assert.deepEqual(seen, [{ upstream: 'B', credentialMatches: true, marker: 'fixture-dynamic', url: '/v1/chat/completions', requestId: undefined }]);
+  });
+
+  await t.test('configure-global inherits the package but rewrites only the overriding OpenCode endpoint', async () => {
+    seen.length = 0;
+    const base = JSON.stringify(original).replace(original.providers.test.settings.baseURL, a);
+    const override = join(routingDirectory, 'opencode.jsonc');
+    const source = JSON.stringify({ providers: { test: { settings: { baseURL: b } } } });
+    await writeFile(routingConfig, base);
+    await writeFile(override, source);
+    const configured = await configure();
+    assert.match(configured.stdout, /Model gateway enabled: 1 model endpoint/, configured.stderr);
+    assert.equal(await readFile(routingConfig, 'utf8'), base);
+    const installed = await readFile(override, 'utf8');
+    const endpoint = JSON.parse(installed).providers.test.settings.baseURL as string;
+    const { origin } = JSON.parse(await readFile(runtimeFile, 'utf8'));
+    assert.equal(new URL(endpoint).origin, origin);
+    assert.match(new URL(endpoint).pathname, /^\/managed\/opencode\//);
+    assert.equal(installed, source.replace(b, endpoint));
+    const requestId = await request(endpoint, 'fixture-override');
+    assert.match(requestId!, /^[0-9a-f-]{36}$/);
+    assert.deepEqual(seen, [{ upstream: 'B', credentialMatches: true, marker: 'fixture-override', url: '/v1/chat/completions', requestId }]);
+  });
 });

@@ -73,7 +73,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\ai-setup.ps1"
 **模型网关**。在 **配置 → 客户端安装** 勾选「安装时启用模型网关」，或使用 `--model-proxy enable`，只处理当前 OpenCode 版本的全局配置。
 
 - 执行前必须完全退出 OpenCode，否则改写会被回写覆盖。
-- 安装时备份原始模型地址到 `~/.agent-insight/inference-proxy/backups/`，把全局配置的模型地址改写到本机网关并启动网关。项目地址不变。若只有项目配置了模型地址，请在项目目录执行安装输出中的 `model-proxy` 命令，无需重装。
+- 同一模型服务有多份全局配置时，安装器只改写最终生效的地址。依赖环境变量的地址不接入网关，安装时会提示跳过。
+- 安装输出逐项列出原配置和对应的备份路径。默认备份目录为 `~/.agent-insight/inference-proxy/backups/`，自定义目录以安装输出为准。项目地址不变。若只有项目配置了模型地址，请在项目目录执行安装输出中的 `model-proxy` 命令，无需重装。
 - 启用失败只打印警告，不影响采集器安装。不勾选时保留当前模型地址，已启用的转发仍然生效。要恢复直连，请按[本地网关指南](../observability/inference-gateway.md)还原对应的配置备份。
 
 **Node.js 路径**。宿主的 PATH 中没有 Node.js 时，在宿主环境或 `~/.agent-insight/.env` 设置 `AGENT_INSIGHT_NODE_BIN` 为可执行文件绝对路径，例如 `C:\ucode\runtime\node.exe`。宿主环境优先，安装命令本身仍需 Node.js。支持改名的 Node.js 和 Bun。重启后检查 `~/.agent-insight/logs/opencode_plugin.log`：出现 `uploaderRuntime.fallback` 表示已尝试自动查找，`runtimeUnavailable=1` 表示需修正路径或权限。

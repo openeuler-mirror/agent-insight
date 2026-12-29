@@ -6294,7 +6294,7 @@
   "platform.clientInstall.agentIntegrations": "Agent integrations",
   "platform.clientInstall.pickFrameworkHint": "Select a framework to see its setup steps",
   "platform.clientInstall.modelProxy": "Enable the model gateway during installation",
-  "platform.clientInstall.modelProxyHint": "Rewrite the OpenCode model endpoint to the local gateway and start it so inference requests can be correlated. Quit OpenCode completely before running the command; original endpoints are backed up under ~/.agent-insight/inference-proxy/backups/. Only the global configuration is rewritten, so run model-proxy again in projects that set their own endpoint.",
+  "platform.clientInstall.modelProxyHint": "Rewrite the OpenCode model endpoint to the local gateway and start it so inference requests can be correlated. Quit OpenCode completely before running the command. Original endpoints are backed up under {{backupPath}} by default. If you use a custom directory, check the installation output for the actual backup path. Only the global configuration is rewritten, so run model-proxy again in projects that set their own endpoint.",
   "observation.version-management.bindings": "Bindings",
   "observation.version-management.ungrouped": "Ungrouped",
   "observation.version-management.new-tag": "New tag",
