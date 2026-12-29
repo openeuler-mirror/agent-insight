@@ -29,7 +29,7 @@ import { TraceRasBadge, TraceRasDetails } from './TraceRasDetails';
 const skillLibrary = createSkillLibraryClient();
 const slowMs = 60000;
 const typeLabel = {
-  agent: 'Agent', task: 'Task', model: 'LLM', tool: 'Tool', skill: 'Skill', message: 'Message', ras: 'RAS', span: 'Span',
+  task: 'Task', model: 'LLM', tool: 'Tool', skill: 'Skill', message: 'Message', ras: 'RAS', span: 'Span',
 } as const;
 type SpanIndex = ReturnType<typeof indexTraceSpans>;
 type SpanRow = SpanIndex['items'][number];

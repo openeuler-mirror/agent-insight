@@ -1,6 +1,5 @@
 import { Client } from 'pg';
-import type { SchemaMigration } from '../../../schema/schema-plan';
-import { assertSchemaHistory } from '../../../schema/schema-plan';
+import { transactionalUpgrade, type SchemaMigration } from '../../../schema/schema-plan';
 import { migrationTable, readSchemaHistory, schemaMigrationLock } from './schema-guard';
 
 export async function migratePostgres(
@@ -17,8 +16,13 @@ export async function migratePostgres(
         version varchar(160) PRIMARY KEY, checksum varchar(64) NOT NULL
       )`);
       const history = await readSchemaHistory(connection);
-      assertSchemaHistory(history, plan);
-      for (const migration of plan.slice(history.length)) {
+      const { renames, pending } = transactionalUpgrade(history, plan);
+      for (const { version, checksum, to } of renames) {
+        const result = await connection.query(`UPDATE ${migrationTable} SET version=$1 WHERE version=$2 AND checksum=$3`,
+          [to, version, checksum]);
+        if (result.rowCount !== 1) throw new Error('Migration history changed during upgrade');
+      }
+      for (const migration of pending) {
         await connection.query(migrationSql(migration.sql));
         await connection.query(`INSERT INTO ${migrationTable} (version, checksum) VALUES ($1,$2)`,
           [migration.version, migration.checksum]);

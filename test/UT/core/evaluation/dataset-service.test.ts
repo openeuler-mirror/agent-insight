@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import { createDatasetService } from '../../../../packages/core/evaluation/application/datasets';
+import { parseDatasetJsonl } from '../../../../packages/core/evaluation/validation/dataset-jsonl';
 import type { DatasetDraft } from '../../../../packages/core/evaluation/interfaces/dataset-service';
 import type { DatasetPersistence } from '../../../../packages/core/evaluation/interfaces/internal/dataset-persistence';
 
@@ -28,6 +29,19 @@ function storage(): DatasetPersistence {
     remove: async () => false,
   };
 }
+
+test('multi-turn JSONL requires a string type name for expected fields', () => {
+  const source = (type: unknown) => [
+    JSON.stringify({ type: 'dataset', schemaVersion: 1, name: 'Answers' }),
+    JSON.stringify({ type: 'case', turns: [
+      { input: 'Start' },
+      { input: 'Answer', expectation: { fields: [{ path: 'answer', type }] } },
+    ] }),
+  ].join('\n');
+  assert.doesNotThrow(() => parseDatasetJsonl(source('string')));
+  assert.doesNotThrow(() => parseDatasetJsonl(source('array')));
+  assert.throws(() => parseDatasetJsonl(source(['string'])), errorCode('DATASET_JSONL_INVALID'));
+});
 
 test('manual datasets preserve typed fields and normalize name and tags', async () => {
   const datasets = createDatasetService(storage());

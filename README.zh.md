@@ -59,7 +59,7 @@
 
 - 🧠 **诊断**：关联执行轨迹、运行上下文和异常事件，定位失败环节并查看诊断依据。
 
-- 🔁 **优化**：根据诊断结论生成 Skill 优化草稿，检查文件差异，通过用例复测或 A/B 测试验证改进效果。
+- 🔁 **优化**：根据诊断结论生成 Skill 优化草稿，检查文件差异，复测原用例并逐条对比实验结果。
 
 - 🔌**生态**：通过插件、Hook 或 OTLP 接入 JiuwenSwarm、xiaoO、OpenCode、DeepSeek Harness 等 Agent 框架和工具。
 
@@ -100,18 +100,23 @@ Agent Insight 采用前后端分离架构。Web 前端提供控制台，并将�
 
 #### 方式一：镜像部署
 
-准备 Docker、Compose v2 和 Buildx。以下示例在 x86-64 主机构建并启动同版本的 API 和 Web。ARM64 主机请将三处 `amd64` 换成 `arm64`。未配置外部 ClickHouse 时，启动脚本会启用配套容器。
+准备 Docker、Compose v2、Buildx 和 Python 3。以下示例在 x86-64 主机构建配套的 API、Web 和评分镜像。API 通过部署用的 Docker 套接字按需启动评分容器，拥有该 Docker 的管理权限。ARM64 主机请将所有 `amd64` 换成 `arm64`。未配置外部 ClickHouse 时，启动脚本会启用配套容器。
 
 ```bash
 bash scripts/build-images.sh amd64 --version demo --load-only
 AGENT_INSIGHT_API_IMAGE=agent-insight-api:demo-amd64 \
 AGENT_INSIGHT_WEB_IMAGE=agent-insight-web:demo-amd64 \
+EVALUATION_HARBOR_VERIFIER_IMAGE="agent-insight-verifier:$(python3 -IB deploy/images/verifier_version.py)-amd64" \
 bash scripts/start-image.sh
 ```
 
 #### 方式二：源码部署
 
 准备 Node.js ≥ 22.13、npm、Bash、Python ≥ 3.11、pip 和可访问的 ClickHouse。默认连接 `http://127.0.0.1:8123`。源码脚本不会安装 ClickHouse。
+
+源码启动会检查服务端 Harbor 的评分接口和数据集导出命令。优先复用已有环境，缺失时通过 uv 或 Python 3.12 的 venv 和 pip 自动安装，安装失败会停止启动。
+
+源码启动不会构建评分镜像。API 根据运行环境版本和自身架构，从[默认的华为云 SWR 仓库](extensions/evaluation/benchmarks/harbor/verifier-image.json) 拉取本地缺失的镜像。需要更换仓库或使用本地镜像时，在部署目录的 `.env` 中设置 [`EVALUATION_HARBOR_VERIFIER_IMAGE`](docs/zh/how-to/platform/deploy.md#准备评分镜像)。
 
 ```bash
 bash scripts/start-source.sh
@@ -126,6 +131,10 @@ bash scripts/start-source.sh
 **停止服务**
 
 源码部署在运行脚本的终端按 Ctrl+C。镜像部署沿用启动时的目录和环境文件，按[停止容器示例](docs/zh/how-to/platform/backup-and-restore.md#执行备份)执行 Compose 的 `stop`。保留数据库和文件卷。
+
+> **执行实验前，请确认哪些机器需要 Docker。**
+> - **服务端**运行普通实验、给已有 Trace 评分、为 Skill 实验评分或执行 Benchmark 追加评估器时，需要安装并启动 Docker，确保 API 能访问 Docker 并已[准备评分镜像](docs/zh/how-to/platform/deploy.md#准备评分镜像)。源码部署同样适用。
+> - **执行设备**运行 [Harbor Benchmark](docs/zh/how-to/platform/harbor-benchmark.md) 时也需要 Docker。仅采集 Trace 或执行普通实验的本机作答时，设备无需安装 Docker。
 
 ### 2. Agent 平台接入
 
@@ -151,24 +160,19 @@ bash scripts/start-source.sh
 
 ### 生成 Skill
 
-进入 **持续优化 → Skill → 新对话 → 生成一个 Skill**。例如，输入“生成一个订单查询 Skill，缺少订单号时先追问，查不到订单时禁止编造物流信息”。检查 `SKILL.md` 和脚本后保存并发布。已有 Skill 也可以直接上传。
-
-![Skill Copilot 的三个起点](docs/images/skill-gen.png)
+在 **配置 → Skill 管理中心** 新建 Skill，选择上传或生成。例如，输入“生成一个订单查询 Skill，缺少订单号时先追问，查不到订单时禁止编造物流信息”。检查 `SKILL.md` 和脚本后保存并发布。
 
 ### 分析 Skill
 
-1. 选择版本，在 **Skill 评估** 中点击 **开始评估**，查看六维评分、问题证据和建议。
-2. 在 **Skill 实验** 中选择 **触发分析**。选择或生成同时包含“应触发”和“不应触发”用例的评测集。依次核对 Trace 来源、模型、用例、预期答案和评估器，再创建实验。
-3. 要检查真实执行结果或比较两个版本，使用 **用例分析** 或 **A/B 测试**。详见[逐步配置与报告](docs/zh/how-to/evaluation/skill-experiments.md)。
+1. 在指定版本的 **静态合规分析** 页面点击 **开始扫描**，查看分析标准、证据和建议。[打开方式](docs/zh/how-to/optimization/skills.md#创建和检查)
+2. 在 **评测集** 中创建 Skill 触发分析评测集，核对“应触发”和“不应触发”的用例。在 **实验** 中选择该评测集并运行。
+3. 要比较两个版本，复制实验，只改 Skill 版本。勾选两次实验，设定基线并[逐条对比](docs/zh/how-to/evaluation/skill-experiments.md)。
 
-![订单 Skill 的六维静态评估](docs/images/static.png)
-![三类 Skill 实验与历史记录](docs/images/experiment-types.png)
+![订单 Skill 静态扫描入口和六项分析标准](docs/images/static.png)
 
 ### 优化 Skill
 
-在 Skill Copilot 中选择工作版本并提交优化目标。检查修改的文件，可以下载草稿 ZIP，在本机安装后重跑原用例，再用新 Trace 评分。下载不会覆盖已激活的版本。[查看优化和验证流程](docs/zh/how-to/optimization/skills.md)
-
-![订单计算修复草稿和下载入口](docs/images/skill-optimization.png)
+在故障诊断的根因报告中点击 **前往 Skill 优化**，确认优化点并配置策略。数据集实验沿用原执行配置，轨迹实验补充执行配置后可以复测。没有可复测实验或下发失败时，可下载 ZIP 自行验证。[查看优化和验证流程](docs/zh/how-to/optimization/skills.md)
 
 ---
 

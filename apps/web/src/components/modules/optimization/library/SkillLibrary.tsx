@@ -111,9 +111,7 @@ export function SkillLibraryCatalog({ projectId }: { projectId: string }) {
 
 
   return <>
-    <WorkspaceTopBar title={t('nav.skillManagement')} actions={
-      <Button size="sm" variant="outline" asChild><Link href="/skills">{t('skillWorkbench.skillWorkbench.skillWorkbench')}</Link></Button>
-    } />
+    <WorkspaceTopBar title={t('nav.skillManagement')} />
     <dialog ref={dialog} aria-labelledby="skill-create-dialog-title" aria-describedby="skill-create-dialog-help"
       onClose={() => { if (!dialog.current?.open) setCreateOpen(false); }}
       onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}
@@ -574,7 +572,7 @@ function SkillVersionUsage({ version, result }: { version: number; result: Retur
         <summary className="cursor-pointer">{t('skills.skillLibrary.recentRuns')}</summary>
         <ul className="divide-y divide-border">
           {item.executions.map(execution => <li key={execution.id} className="space-y-1 break-words py-2">
-            <p>{new Date(execution.time).toLocaleString(localeTag)} · {execution.agent || 'Agent'} · {execution.status === 'success' ? t('skill.successCount') : t('tracePage.statusFailed')}</p>
+            <p>{new Date(execution.time).toLocaleString(localeTag)} · {execution.agent || t('common.agent')} · {execution.status === 'success' ? t('skill.successCount') : t('tracePage.statusFailed')}</p>
             {execution.input && <p>{execution.input}</p>}{execution.output && <p>{execution.output}</p>}
             {execution.traceId && <Link className="text-primary hover:underline" href={`/trace/${encodeURIComponent(execution.traceId)}`}>{t('skills.skillLibrary.viewTrace')}</Link>}
           </li>)}

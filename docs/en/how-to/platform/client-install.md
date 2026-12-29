@@ -10,30 +10,44 @@
 - Standard deployments prepare the installer artifacts. With a custom `PLATFORM_INSTALL_ARTIFACT_DIRECTORY`, keep the manifest, collectors and client in that directory on the same release.
 - The resident client needs Node.js 20.3 or later. Linux also needs `/usr/bin/flock`; macOS uses `/usr/bin/lockf`. Install as the user and environment that run the Agent.
 
-## 2. Install from the Web page
+<a id="connect-a-device"></a>
 
-1. Sign in and open **Configuration → Client Installation** (`/accessconfig/install`), then select frameworks and the operating system. LangChain / LangGraph, LlamaIndex and AutoGen are selected alone; click again to collapse them.
-2. Copy the generated command and run it. The command embeds credentials: keep it private and do not replace its parameters.
-3. Check the output: collectors, the resident service and the RAS queue report separately. Linux prefers the user systemd manager and falls back to a background process; macOS uses a LaunchAgent. An installed collector still reports when the resident process fails to start.
-4. Restart the Agent, run one task in a new session, and verify input and output under **Trace Analysis**. To dispatch tasks, check device and framework capabilities under **Client Config**.
-5. Upgrade with the same platform, account, user and data directory, then confirm the device ID is unchanged. Changing environment variables does not move installed files.
+## 2. Connect a device
 
-![Select a framework, with the command hidden](../../../images/install.png)
+1. Sign in as the trace owner.
+2. Open **Configuration → Client Installation** (`/accessconfig/install`). Select the operating system and one or more Agents. LangChain / LangGraph, LlamaIndex and AutoGen each have a separate flow. Follow the displayed Python registration steps for those integrations.
+3. Run the complete copied command as the Agent user. Keep the embedded credential private. The standard Linux/macOS command installs the collector and the resident client. Do not substitute a personal reporting key for the installation key. Windows users should follow the available PowerShell steps.
+4. Check the collector, resident service and RAS queue results separately. Linux uses user systemd when available and a detached process otherwise. macOS uses a LaunchAgent. The installer waits for WebSocket readiness. A collector can still report if the resident process fails.
+5. Check the framework instructions below for restart requirements and run a task in a new session. Find the trace under **Trace Analysis**. Check device status and advertised capabilities under **Client Config**. Reinstall with the same platform, account, user and state directory to reuse the device.
+
+**Device enrollment checks Harbor.** The installer checks Harbor and `harbor-atif2otel`. If Harbor is absent, it runs `uv tool install harbor --with harbor-atif2otel` once for the local user across platforms. The terminal shows the current step and reports elapsed time every 10 seconds. On Linux only, an online failure or missing tools trigger a download from the current platform. macOS supports reuse and online installation. Collector-only installs (`--key`) skip this step.
+
+Look for `Harbor ready.` in the output. A Harbor warning allows collectors and the resident client to continue. Follow the [Harbor setup guide](harbor-benchmark.md) and rerun the command to repair the installation. Experiments only check the existing environment.
+
+![Select a collector, with the command hidden](../../../images/install.en.png)
+
+<a id="controlled-integrations"></a>
 
 ## 3. Username-based installation (ucode)
 
-Disabled by default. For a controlled intranet on a deployment using standalone accounts, set `PLATFORM_USERNAME_INSTALL_ENABLED=true` in the deployment `.env` and restart the API. Once enabled, any caller that can reach this endpoint can obtain the account's collector key with only the username.
+Disabled by default. **Anyone who can reach this endpoint can obtain an account's collector key with just the username.** Restrict access to a controlled intranet first. Confirm standalone account mode (`PLATFORM_LOCAL_ACCOUNT=1`), set `PLATFORM_USERNAME_INSTALL_ENABLED=true` in the deployment `.env` (the environment file specified by Compose for image deployments), then restart the API.
+
+Enter the Web URL reachable from the Agent and a regular username such as `zhangsan`.
 
 Linux / macOS:
 
 ```bash
-curl -fsS "<platform URL>/v1/platform/installers/standard?platform=linux&frameworks=opencode&username=zhangsan" | bash
+read -rp 'Platform Web URL: ' platform_url
+read -rp 'Username: ' username
+curl -fsSG "${platform_url%/}/v1/platform/installers/standard?platform=linux&frameworks=opencode" --data-urlencode "username=$username" | bash
 ```
 
 Windows PowerShell:
 
 ```powershell
-Invoke-RestMethod -Uri "http://127.0.0.1:4311/v1/platform/installers/standard?platform=windows&frameworks=opencode&username=ZhangSan" -OutFile "$env:TEMP\ai-setup.ps1"
+$platformUrl = (Read-Host 'Platform Web URL').TrimEnd('/')
+$username = [uri]::EscapeDataString((Read-Host 'Username'))
+Invoke-RestMethod -Uri "$platformUrl/v1/platform/installers/standard?platform=windows&frameworks=opencode&username=$username" -OutFile "$env:TEMP\ai-setup.ps1"
 powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\ai-setup.ps1"
 ```
 
@@ -41,7 +55,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\ai-setup.ps1"
 - A disabled account returns 403, an administrator account 409, and non-standalone account mode 503. When `Authorization` is also present, the credential wins and the username is ignored.
 - The script ends with `exit $LASTEXITCODE`. Do not run it through `| Invoke-Expression` in the same PowerShell session, or the window closes immediately. Use the `-File` child process shown above.
 
-## 4. Installation parameters
+<a id="paths-and-framework-setup"></a>
+
+## 4. Paths and framework setup
 
 Both parameters apply only when OpenCode is selected and are ignored otherwise.
 
@@ -54,15 +70,25 @@ Scripts downloaded from the page are generated with the options selected there, 
 
 **OpenCode major version**. Choose automatic detection, 1.x or 2.x on the installation page. For a host that bundles OpenCode, such as ucode, select the version the host uses, then restart the host and run a new task.
 
-- An explicit version wins. Automatic detection reads `--version` from `OPENCODE_BIN`, `DEVICE_OPENCODE_BINARY` and then `opencode` on PATH. Device reinstalls reuse the executable saved for that platform. If detection fails, the installer keeps the managed plugin version or installs 1.x on a new machine. Reinstall when switching major versions.
+If no framework is selected, choose one in the terminal. The version choice carries over when you select OpenCode. See the 2.x example in [light mode](../../../images/install-opencode-auto-en-light.png) or [dark mode](../../../images/install-opencode-auto-en-dark.png).
+
+- An explicit version takes priority. Automatic detection checks `OPENCODE_BIN`, `DEVICE_OPENCODE_BINARY`, each `opencode` on PATH and the device executable saved for the same platform, in that order. It skips failed or unparseable version probes and stops on a recognized but unsupported major version. If detection fails, the installer keeps the managed plugin version or installs 1.x on a new machine. Reinstall when switching major versions.
 - After adding or removing a custom `ras-judge`, reinstall with the same configuration directory as the host and restart OpenCode. Use `opencode.json` or `opencode.jsonc` for v2, which ignores legacy `config.json` by default. The installer retires only an unchanged default judge it can verify. If it reports multiple definitions, check `agents/ras-judge.md` and the model, steps and permissions loaded by the host.
 - OpenCode 2.x may load `~/.opencode` only for some projects. The installer keeps the global judge unless you explicitly select that directory or a file in it as a global source. If automatic version detection fails, the installer also keeps the existing managed judge. Confirm the host version, select it on the installation page and reinstall.
 
-**Model gateway**. Enabling the gateway during installation with `--model-proxy enable` only affects the global configuration for the installed OpenCode version.
+**Model gateway**. Enable the gateway on the Client Installation page or with `--model-proxy enable`. This affects only the global configuration for the selected OpenCode version.
 
 - Quit OpenCode completely before installing, otherwise the rewrite may be overwritten.
 - The installer backs up original endpoints to `~/.agent-insight/inference-proxy/backups/`, rewrites the global OpenCode endpoint to the local gateway and starts it. Project endpoints stay unchanged. If only the project defines model endpoints, run the printed `model-proxy` command in the project directory instead of reinstalling.
 - If activation fails, the installer prints a warning and keeps the collectors installed. Omitting the option preserves current endpoints, including existing gateway forwarding. To restore direct connections, restore the corresponding configuration backup as described in the [local gateway guide](../observability/inference-gateway.md).
+
+### Files and other frameworks
+
+- Keep `identity.json` private. `service.json` contains absolute paths.
+- JiuwenSwarm: On first install or migration to collector 0.3.0, restart any running AgentServer and Workers once to load the extension. In both Personal and Enterprise, rerun the installation page’s `curl` command against the same data directory to change platforms, projects or keys without restarting. New sessions read the updated `capture.json`. Existing sessions and queued spans retain their original endpoint and key. Start a new session if the old key has been revoked. A missing or invalid file stops reporting for new sessions. Reinstall and test with a fresh session.
+  - Run the installer in the Worker environment or on its mounted data volume. The installer also refreshes an existing enterprise copy under `application_plugins`. Updating an unrelated host directory leaves containers unchanged. Hot reload requires a loaded extension and Jiuwen SDK exporter hooks. An independent `agent_observability` exporter continues to use its own settings.
+  - In Enterprise, keep the existing HTTP instrumentation setting (`OPENJIUWEN_OTEL_GLOBAL_INSTRUMENT_ENABLE`). Send two prompts in a new session. Look for one session in the Trace list and both turns and model calls in the detail view. Standalone HTTP requests are filtered out. HTTP calls within an execution can still appear as child spans.
+  - The platform rebuilds historical summaries during upgrade. Previously separate Trace IDs stay separate. If an experiment times out waiting for a Trace, verify that the collector and experiment belong to the same account. Match the session and request IDs in the device receipt to a completed main Agent turn. An Agent name or HTTP call alone cannot confirm the match.
 
 **Node.js path**. If the host PATH has no Node.js, set `AGENT_INSIGHT_NODE_BIN` to an absolute executable path such as `C:\ucode\runtime\node.exe` in the host environment or `~/.agent-insight/.env`. The host environment takes precedence and the install command itself still requires Node.js. Renamed Node.js binaries and Bun are supported. After restart, check `~/.agent-insight/logs/opencode_plugin.log`: `uploaderRuntime.fallback` means automatic discovery ran, and `runtimeUnavailable=1` means the path or permissions need fixing.
 
@@ -76,6 +102,8 @@ Scripts downloaded from the page are generated with the options selected there, 
 | `~/.jiuwenswarm/extensions/agent-insight-observability/` | JiuwenSwarm extension and `capture.json`. The data root comes from `JIUWENSWARM_DATA_DIR` and its `config/.env` is detected |
 | `~/.config/systemd/user/`, `~/Library/LaunchAgents/` | Service entries, independent of the client data directory |
 
+<a id="containers-and-persistent-volumes"></a>
+
 ## 5. Containers and persistent volumes
 
 Install inside the container running JiuwenSwarm. For an existing data root at `/data/jiuwen`, export these variables in the same terminal before running the page command.
@@ -85,7 +113,7 @@ export JIUWENSWARM_DATA_DIR=/data/jiuwen
 export AGENT_INSIGHT_HOME=/data/jiuwen/agent-insight
 ```
 
-Keep the original mount paths, runtime UID, Node.js and working directory, and restore the client process during startup. Example for a single platform:
+Persist both directories to retain collection settings and device identity. Changing a variable does not move files. Recreating a Pod stops the client. Keep the original mount paths, UID, Node.js and working directory. For one platform, restart the client in a separate supervised process alongside AgentServer:
 
 ```sh
 set -- "$AGENT_INSIGHT_HOME"/device-client/*/service.json
@@ -95,10 +123,29 @@ exec node "$(dirname "$1")/device-client.cjs" "$1"
 
 Do not run it while another process uses the same identity, and do not use it to replace the AgentServer start command. Select the matching configuration explicitly for each platform, and never share one device identity between running Pod replicas. After a rebuild, verify one real trace and the online status.
 
+Maintain the Enterprise Gateway settings for task execution separately.
+
+### Share JiuwenSwarm Enterprise Workers across platforms
+
+Keep the original platform as the default and route sessions for regular, Skill, Benchmark and reliability experiments to the platform that started them.
+
+1. Verify a new session on the original platform. Pause new experiments, wait for running tasks to finish and [upgrade the shared tool bridge](harbor-benchmark.md). Regular datasets also require the relay client settings but do not use sandbox tool forwarding.
+2. On a device with access to the Worker volume, set the variables below. Replace the example origin with the new platform's private endpoint (scheme, host and optional port), or omit it if Workers can reach the platform directly. Run the **new platform's** resident client command with JiuwenSwarm selected and the collector key from the same enrollment.
+
+```sh
+export JIUWENSWARM_DATA_DIR=/data/jiuwen
+export AGENT_INSIGHT_JIUWEN_TRACE_ROUTING=1
+export AGENT_INSIGHT_JIUWEN_WORKER_ORIGIN=https://worker-ingest.example.com
+```
+
+3. The installer preserves both copies of `capture.json` and the original discovery settings. It writes a separate destination file with mode 0600 under `insight-harbor-rail/` on the shared volume. Reinstalls retain the device's routing setting. Re-enroll with the same private endpoint after key rotation. Do not overwrite the shared collector with the new platform's default installation.
+4. Verify that every AgentServer Worker loads collector 0.3.0 or later and supports SDK exporter hooks. `trace-routing-v1.ready` confirms only that one compatible collector has loaded. Disable the new platform's experiment devices before rolling back.
+5. Run a normal session on the original platform and a regular experiment and a Skill A/B experiment on the new one. Match traces by session and request IDs and confirm independent scoring for A and B. If routing fails, check the relay version, shared directory, permissions and enrollment credentials. Historical traces stay on their original platform.
+
 ## 6. Verification and troubleshooting
 
 - **OpenCode / Qoder** Restart the Agent and run one task in a new session. For request correlation, enable the [local gateway](../observability/inference-gateway.md) and compare request IDs in the inference analysis panel of the trace detail.
-- **JiuwenSwarm** Restart AgentServer and check the loaded extension directory. Send two prompts in a new session: the list should show one session, and the detail both turns and model calls. Upgrades rebuild historical summaries and never merge previously separate trace IDs. If an experiment times out waiting for a trace, verify that the collector and the experiment share an account, then match the session and request IDs in the receipt to a completed main Agent turn.
+- **JiuwenSwarm** Follow the [restart and verification steps](#files-and-other-frameworks) for your installation.
 - **Trae** Enable global Hooks and local automatic execution, then check multiple turns and tool spans in a new session.
 - **OpenClaw** Check the configuration and plugin used by the Gateway and restart that same Gateway.
 - **Python frameworks** Register the application code or environment variables from the page, restart the Python process and make one real call.

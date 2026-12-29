@@ -46,8 +46,8 @@ export function evaluatorSelectionContext({ mode, allowTrajectory, datasetKind, 
   return {
     mode, allowTrajectory, hasDataset: datasetKind !== undefined, reliabilityDataset: datasetKind === 'reliability',
     caseCount: selected.length,
-    referenceCount: mode === 'watch' ? 0 : selected.filter(hasReference).length,
-    catalogCount: mode === 'watch' ? 0 : selected.filter(hasCatalog).length,
+    referenceCount: selected.filter(hasReference).length,
+    catalogCount: selected.filter(hasCatalog).length,
   };
 }
 

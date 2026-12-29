@@ -23,3 +23,19 @@ test('the wizard’s seven-day window sends an absolute REST lower bound', () =>
   assert.deepEqual(experimentTracePeriod('7d', now), { period: '7d', timeFrom: '2026-11-25T12:00:00.000Z' });
   assert.deepEqual(experimentTracePeriod('1h', now), { period: '1h', timeFrom: '2026-12-02T11:00:00.000Z' });
 });
+
+import { captureExperimentTraces } from '../../../../../apps/web/src/lib/modules/evaluation/experiment-trace-source';
+
+test('dataset capture keeps the pinned sub-agent revision and labeled reference, never the answer under test', () => {
+  const result = captureExperimentTraces([
+    { caseId: 'A', traceId: 't', spanId: 'output', executionSpanId: 'child', revision: 'r' },
+    { caseId: 'B', traceId: 'root', spanId: 'output', revision: 's' },
+    { caseId: 'C', traceId: 'ignored', spanId: 'output', revision: 's' },
+  ], [
+    { id: 'A', input: 'question', actualOutput: 'wrong', expectedOutput: 'correct' },
+    { id: 'B', input: 'label later', actualOutput: 'unconfirmed' },
+  ]);
+  assert.deepEqual(result.sources, [{ traceId: 't', spanId: 'child', revision: 'r' }, { traceId: 'root', revision: 's' }]);
+  assert.equal(result.labels.get('t:child')?.output, 'correct');
+  assert.equal(result.labels.get('root')?.output, '');
+});

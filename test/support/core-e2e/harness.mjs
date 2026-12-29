@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { accessSync, constants, createReadStream, createWriteStream } from 'node:fs';
+import { accessSync, constants, createReadStream, createWriteStream, existsSync } from 'node:fs';
 import { copyFile, cp, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -10,11 +10,18 @@ import { delimiter, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { gradingCases, gradingErrors } from './ci-failure-summary.mjs';
 
 const run = promisify(execFile);
 const projectRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const safeEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   /^(PATH|TMPDIR|TMP|TEMP|LANG|LC_[A-Z_]+|SYSTEMROOT)$/.test(key)));
+// Keep grading configuration on the API side, separate from the native agent's environment.
+const gradingEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+  /^(DOCKER_HOST|EVALUATION_HARBOR_(PYTHON|VERIFIER_IMAGE|VERIFIER_PULL_POLICY))$/.test(key)));
+if (!gradingEnv.EVALUATION_HARBOR_PYTHON && existsSync('/opt/harbor/bin/python')) {
+  gradingEnv.EVALUATION_HARBOR_PYTHON = '/opt/harbor/bin/python';
+}
 const toolTimeout = 120_000;
 const fixtureModel = 'fixture-model';
 
@@ -210,6 +217,85 @@ async function sha256(file) {
 
 // Next writes /install and /v1 rewrites at build time. Every isolated job
 // must start its own backend on the port used by this exact production build.
+export async function serveMonaco(page) {
+  // Serve the installed Monaco build so the test exercises the real editor even without CDN access.
+  const assets = 'https://cdn.jsdelivr.net/npm/monaco-editor@*/min/vs/**';
+  const vs = new URL('../../../apps/web/node_modules/monaco-editor/min/vs/', import.meta.url);
+  await page.route(assets, route => {
+    const path = new URL(route.request().url()).pathname.split('/min/vs/')[1];
+    const file = new URL(path, vs);
+    assert.ok(file.href.startsWith(vs.href));
+    return route.fulfill({ path: fileURLToPath(file), headers: { 'access-control-allow-origin': '*' } });
+  });
+  return () => page.unroute(assets);
+}
+
+export function summaryOmissionActions(events, { requirementQuote, answerQuote, summary, step }) {
+  const requirement = events.find(event => JSON.stringify(event.output ?? '').includes(requirementQuote));
+  const final = events.findLast(event => JSON.stringify(event.output ?? '').includes(answerQuote) && !JSON.stringify(event.output ?? '').includes('E2E-SUMMARY'));
+  assert.ok(requirement && final, 'Fixture must demonstrate a real omitted Skill output requirement');
+  const point = (event, note) => ({event_id: event.event_id, step_index: event.step_index, note});
+  const candidate = {candidate_id: final.step_index + ':plan.req_omission', step_index: final.step_index,
+    fm_id: 'plan.req_omission', level: '高', note: 'Loaded Skill requires a structured summary; final answer omits it'};
+  const finding = {fm_type: 'plan.req_omission', name: '遗漏 Skill 要求的结构化摘要', level: '高', confidence: '高', lifecycle: 'active', silent: true,
+    summary: ['Skill 要求' + summary + '结构化摘要，回答仅有文字统计。', '完成脚本后没有核对输出格式。'],
+    development: {manifestation: point(final, '最终回答缺少 E2E-SUMMARY'),
+      direct_cause: point(final, '输出只保留文字统计'), root_cause: point(requirement, '已加载输出格式要求，后续未执行'),
+      additional_points: [{kind: 'requirement', ...point(requirement, '明确要求' + summary + '摘要')}]},
+    evidence: [{event_id: requirement.event_id, quote: requirementQuote, explanation: '固定 Skill 的明确要求'},
+      {event_id: final.event_id, quote: answerQuote, explanation: '实际回答只给文字统计'}],
+    fix: {actions: [{dimension: 'skill', action: '追加独立 Step ' + step + '，明确从脚本 JSON 提取' + summary + '并检查 E2E-SUMMARY'}],
+      verification: '保留原始证据，回答追加同源' + summary + '摘要'}};
+  return [
+    ['platform_write', {path: 'candidates.json', content: JSON.stringify([candidate])}],
+    ['platform_publish', {phase: 'scan'}],
+    ['platform_write', {path: 'candidates.json', content: JSON.stringify([{...candidate, confirmed: true, disposition: {status: 'reported'}}])}],
+    ['platform_write', {path: 'output.json', content: JSON.stringify([{step_index: final.step_index, event_id: final.event_id, fm_list: [finding]}])}],
+    ['platform_publish', {phase: 'review'}], ['platform_publish', {phase: 'verify'}],
+  ];
+}
+
+export function candidateReply(prompt, original, constraints, files, summary) {
+  assert.match(prompt, /Propose a revised Agent Skill that addresses these recorded findings/);
+  const input = JSON.parse(prompt.trim().split('\n').at(-1));
+  assert.deepEqual(input.original, original);
+  assert.equal(input.findings.length, 1);
+  assert.equal(input.constraints, constraints);
+  return { content: JSON.stringify({ summary, files }) };
+}
+
+export async function loadDiagnosisCandidate(ctx, { name, version, diagnosisId, sourcePoints, id, baseFiles, expectedFiles }) {
+  const route = '/v1/projects/default/optimization/skill-workbench/skills/' + encodeURIComponent(name) + '/optimizations';
+  // Workflow candidates retain their diagnoses on individual findings, while direct proposals have one diagnosis.
+  const recordsPath = route + '?' + new URLSearchParams({ version: String(version), ...(!sourcePoints && { diagnosisId }) });
+  const { records } = await ctx.request(recordsPath);
+  assert.equal(records.length, 1);
+  const [record] = records;
+  assert.equal(record.id, id);
+  if (sourcePoints) {
+    assert.deepEqual(record.workflow.points.map(({ diagnosisId, findingIndex }) => ({ diagnosisId, findingIndex })), sourcePoints);
+  } else {
+    assert.ok(diagnosisId);
+    assert.equal(record.sourceDiagnosisId, diagnosisId);
+  }
+  assert.equal(record.status, 'pending_retest');
+  assert.deepEqual(record.diff, [{ path: 'SKILL.md', before: baseFiles['SKILL.md'], after: expectedFiles['SKILL.md'] }]);
+  assert.equal(record.verification.blockingFindings, 0);
+  assert.deepEqual(record.verification.missingReferences, []);
+
+  const zip = await ctx.apiResponse(route + '?' + new URLSearchParams({ version: String(version), downloadCandidate: id }));
+  assert.equal(zip.status, 200);
+  assert.match(zip.headers.get('content-type'), /application\/zip/);
+  // Read the archive in memory. The native run must consume the actual candidate package.
+  const files = JSON.parse(execFileSync('python3', ['-I', '-c', [
+    'import io, json, sys, zipfile',
+    'with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:',
+    '    print(json.dumps({name: archive.read(name).decode("utf8") for name in archive.namelist()}))',
+  ].join('\n')], { input: Buffer.from(await zip.arrayBuffer()), encoding: 'utf8' }));
+  assert.deepEqual(files, expectedFiles);
+  return { record, recordsPath, files };
+}
+
 export async function compileWeb(directory, context) {
   const workspace = await mkdtemp(join(tmpdir(), 'agent-insight-web-build-'));
   try {
@@ -267,6 +353,68 @@ async function prepareWeb(workspace, apiUrl, log, prebuilt) {
     assert.fail('Web production build failed. Log: ' + log + '\n' + logTail);
   }
   return web;
+}
+
+async function prepareGrading(env, bundlePath) {
+  try {
+    const { stdout } = await run(process.execPath, ['--import', 'tsx', 'test/support/core-e2e/grading-preflight.mjs',
+      ...(bundlePath ? [bundlePath] : [])],
+      { cwd: projectRoot, env, timeout: 210_000 });
+    assert.match(stdout.trim(), /^sha256:[a-f0-9]{64}$/);
+    return stdout.trim();
+  } catch (error) {
+    const code = error.stdout?.trim();
+    throw new Error(gradingErrors.has(code) ? code : 'VERIFIER_PREFLIGHT_FAILED');
+  }
+}
+
+// Use the bootstrap identity so the probe does not appear in the browser user's experiments.
+async function verifyGrading(apiUrl, token) {
+  let failure = 'VERIFIER_FIXTURE_FAILED';
+  async function request(path, status = 200, body, retry = true) {
+    const response = await fetch(apiUrl + '/v1/projects/default' + path, {
+      method: status === 200 ? 'GET' : 'POST', redirect: 'error', signal: AbortSignal.timeout(45_000),
+      headers: { Authorization: 'Bearer ' + token, ...(body && { 'Content-Type': 'application/json' }),
+        ...(status !== 200 && { 'Idempotency-Key': randomUUID() }) },
+      body: JSON.stringify(body),
+    });
+    const data = await response.json();
+    if (response.status === 503 && data.code === 'TRACE_IMPORT_PENDING' && retry) return request(path, status, body, false);
+    if (response.status !== status) throw new Error(gradingErrors.has(data.code) ? data.code : failure);
+    return data;
+  }
+  try {
+    const imported = await request('/observation/traces/imports', 201, {
+      format: 'agent-insight.trace-bundle', version: 1, rootExecutionId: 'grading-probe',
+      executions: [{ execution: { id: 'grading-probe', query: 'probe', timestamp: new Date().toISOString() },
+        session: { interactions: [{ role: 'assistant', name: 'Answer', content: 'ok' }] } }],
+    });
+    const trace = await request('/observation/traces/' + imported.rootExecutionId);
+    const { spanId } = trace.spans.find(span => span.name === 'Answer');
+    const { id, revision, digest } = await request('/evaluation/datasets', 201, {
+      name: 'CI probe', cases: [{ id: 'probe', input: 'probe', expectedOutput: 'ok' }],
+    });
+    const experiment = await request('/evaluation/experiments', 201, { name: 'CI probe', plan: {
+      mode: 'score_only', dataset: { id, revision, digest },
+      evaluators: [{ key: 'preset-text-exact-match', version: '1.0.0' }],
+      evidence: [{ caseId: 'probe', traceId: trace.traceId, revision: trace.revision, spanId }],
+    } });
+    failure = 'VERIFIER_TRIAL_FAILED';
+    const path = '/evaluation/experiments/' + experiment.id;
+    const job = await request(path + '/runs', 202);
+    const report = await poll(() => request(path + '/report'),
+      row => ['completed', 'failed', 'cancelled'].includes(row.job?.state), { timeoutMs: 45_000 });
+    assert.equal(report.job.state, 'completed');
+    failure = 'VERIFIER_RESULT_INVALID';
+    assert.equal(report.job.id, job.id);
+    assert.equal(report.results[0].score, 100);
+    const [saved] = (await request(path)).results;
+    assert.ok(saved.id && saved.evidence?.gradingTrialId);
+    assert.equal(saved.score, 100);
+    return { score: saved.score, trialId: saved.evidence.gradingTrialId };
+  } catch (error) {
+    throw new Error(gradingErrors.has(error.message) ? error.message : failure);
+  }
 }
 
 export async function createCoreSuite(t) {
@@ -377,8 +525,21 @@ export async function createCoreSuite(t) {
       const [migrationCode] = await once(migration.child, 'exit');
       await migration.close();
       assert.equal(migrationCode, 0, 'Migration failed. Log: ' + migration.log);
-      backend = serverProcess(['--import', 'tsx', 'apps/server/src/bootstrap/http.ts'], projectRoot, env, join(logs, 'api.log'));
+      const apiEnv = { ...env, ...gradingEnv };
+      const bundlePath = gradingCases.has(id) && process.env.CORE_E2E_GRADING === 'process' && join(root, 'verifier.mjs');
+      const gradingId = gradingCases.has(id) && await prepareGrading(apiEnv, bundlePath);
+      const entry = bundlePath ? ['--experimental-test-module-mocks', 'test/support/core-e2e/process-api.mjs', bundlePath]
+        : ['apps/server/src/bootstrap/http.ts'];
+      backend = serverProcess(['--import', 'tsx', ...entry], projectRoot,
+        apiEnv, join(logs, 'api.log'));
       await healthy(apiUrl + '/ready', backend);
+      if (gradingId) {
+        const { score, trialId } = await verifyGrading(apiUrl, token);
+        t.diagnostic(id + (bundlePath ? ' process verifier ' : ' Docker verifier ') + gradingId + ' persisted score ' + score);
+        await evidence('grading', bundlePath
+          ? { mode: 'process', bundleDigest: gradingId, score, trialId }
+          : { mode: 'docker', imageId: gradingId, score, trialId });
+      }
       browserContext = await browser.newContext({ locale: 'zh-CN' });
       const page = await browserContext.newPage();
       page.setDefaultTimeout(15_000);

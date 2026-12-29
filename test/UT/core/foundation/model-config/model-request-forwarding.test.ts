@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ApplicationError } from '../../../../../packages/core/foundation/common/errors/runtime';
 import { createModelConnectionProbe } from '../../../../../packages/core/foundation/model-config/adapters/model-connection-probe';
-import { parseModelForwardRequest } from '../../../../../packages/core/foundation/model-config/model-configuration-input';
+import { modelRequestByteLimit, parseModelForwardRequest } from '../../../../../packages/core/foundation/model-config/model-configuration-input';
 
 const config = { provider: 'custom', model: 'trusted-model', protocol: 'openai-compatible' as const,
   baseUrl: 'https://supplier.test/v1', testTimeoutMs: 10_000, apiKey: 'server-owned-key' };
@@ -233,6 +233,19 @@ test('generation errors distinguish upstream rejection from token truncation wit
   const denied = createModelConnectionProbe(async () => new Response('private upstream details', { status: 503 }));
   await assert.rejects(denied.complete(config, 'Generate.'), error => error instanceof ApplicationError &&
     error.definition.code === 'MODEL_UPSTREAM_HTTP_ERROR' && /503/.test(error.message) && !error.message.includes('private'));
+  const malformed = createModelConnectionProbe(async () => new Response('not JSON'));
+  await assert.rejects(malformed.complete(config, 'Generate.', undefined, { onUsage: usage => observations.push(usage) }),
+    error => error instanceof ApplicationError && error.definition.code === 'MODEL_COMPLETION_INVALID_RESPONSE');
+  assert.equal(observations.at(-1)?.failureCode, 'MODEL_COMPLETION_INVALID_RESPONSE');
+  const network = createModelConnectionProbe(async () => { throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } }); });
+  await assert.rejects(network.complete(config, 'Generate.', undefined, { onUsage: usage => observations.push(usage) }),
+    error => error instanceof ApplicationError && error.definition.code === 'MODEL_COMPLETION_TRANSPORT_ERROR' && error.definition.retryable);
+  assert.equal(observations.at(-1)?.transportCode, 'ECONNRESET');
+  assert.equal(observations.at(-1)?.failureCode, 'MODEL_COMPLETION_TRANSPORT_ERROR');
+  const empty = createModelConnectionProbe(async () => Response.json({ choices: [{ finish_reason: 'stop', message: { content: '' } }] }));
+  await assert.rejects(empty.complete(config, 'Generate.', undefined, { onUsage: usage => observations.push(usage) }),
+    error => error instanceof ApplicationError && error.definition.code === 'MODEL_COMPLETION_EMPTY_RESPONSE');
+  assert.equal(observations.at(-1)?.finishReason, 'stop');
 });
 
 test('ordinary model calls do not infer reasoning or inject gateway fields, and explicit forwarded fields remain intact', async () => {
@@ -307,6 +320,38 @@ test('forwarding honors explicit token fields and business budgets without impos
    { ...implicit, payload: { ...implicit.payload, max_tokens: 8, max_completion_tokens: 8 } }),
    error => error instanceof ApplicationError && error.definition.code === 'MODEL_PROXY_REQUEST_INVALID');
  assert.equal(requests.length, 8);
+});
+
+test('diagnosis and evaluator requests admit 2 MiB while ordinary proxy requests retain 256 KiB', async () => {
+  const bodies: number[] = [];
+  const probe = createModelConnectionProbe(async (_url, init) => {
+    bodies.push(Buffer.byteLength(String(init?.body)));
+    return Response.json({ choices: [{ finish_reason: 'stop', message: { content: 'ok' } }] });
+  });
+  const requestAt = (bytes: number) => {
+    const base = Buffer.byteLength(JSON.stringify({ messages: [{ role: 'user', content: '' }], model: config.model }));
+    return parseModelForwardRequest({ messages: [{ role: 'user', content: 'a'.repeat(bytes - base) }] });
+  };
+  const replay = async (bytes: number, operation: string) => {
+    await probe.forward(config, 'v1/chat/completions', requestAt(bytes), undefined, undefined, { operation });
+  };
+  const rejected = (bytes: number, limit: number) => (error: unknown) =>
+    error instanceof ApplicationError && error.definition.code === 'MODEL_PROXY_REQUEST_INVALID' &&
+    error.message.includes(bytes + '-byte') && error.message.includes(limit + '-byte');
+
+  const diagnostic = modelRequestByteLimit('diagnosis');
+  assert.equal(diagnostic, modelRequestByteLimit('experiment-judge'));
+  assert.equal(diagnostic, 2 * 1024 * 1024);
+  for (const operation of ['diagnosis', 'experiment-judge']) {
+    await replay(diagnostic, operation);
+    assert.equal(bodies.at(-1), diagnostic);
+    await assert.rejects(replay(diagnostic + 1, operation), rejected(diagnostic + 1, diagnostic));
+  }
+  const ordinary = modelRequestByteLimit('model');
+  assert.equal(ordinary, 256 * 1024);
+  await replay(ordinary, 'model');
+  assert.equal(bodies.at(-1), ordinary);
+  await assert.rejects(replay(ordinary + 1, 'model'), rejected(ordinary + 1, ordinary));
 });
 
 test('native streaming model deadlines retain the generation timeout code',async()=>{

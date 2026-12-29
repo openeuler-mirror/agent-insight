@@ -27,7 +27,7 @@ Already have an account? [Connect your first Agent](en/tutorial/README.md). For 
 | [客户端模型转发与推理关联](zh/how-to/observability/inference-gateway.md) | [Model forwarding and request IDs](en/how-to/observability/inference-gateway.md) |
 | [评测集与自定义评估器](zh/how-to/evaluation/datasets-evaluators.md) | [Datasets and evaluators](en/how-to/evaluation/datasets-evaluators.md) |
 | [已有 Trace 评分与设备下发](zh/how-to/evaluation/experiments.md) | [Scoring and task dispatch](en/how-to/evaluation/experiments.md) |
-| [触发、用例与 A/B 实验](zh/how-to/evaluation/skill-experiments.md) | [Skill experiments](en/how-to/evaluation/skill-experiments.md) |
+| [Skill 触发、执行与版本对比](zh/how-to/evaluation/skill-experiments.md) | [Skill triggers, execution and version comparison](en/how-to/evaluation/skill-experiments.md) |
 | [故障诊断与用例分析](zh/how-to/diagnosis/diagnosis.md) | [Trace and case diagnosis](en/how-to/diagnosis/diagnosis.md) |
 | [Skill 生成、管理、静态评估与优化](zh/how-to/optimization/skills.md) | [Skill generation, evaluation and optimization](en/how-to/optimization/skills.md) |
 | [设备 RAS 和故障试验](zh/how-to/reliability/device.md) | [Device RAS and fault trials](en/how-to/reliability/device.md) |

@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "x-implementation-status": "contract-only",
   "info": {
-    "title": "Agent Insight 工作台嵌入评测 API",
+    "title": "Agent Insight Skill 评测 API",
     "version": "0.1.0"
   },
   "security": [
@@ -14,6 +14,48 @@
     }
   ],
   "paths": {
+    "/v1/projects/{projectId}/optimization/skill-opt/sessions/{repairId}": {
+      "get": {
+        "operationId": "getRetiredWorkbenchRepair",
+        "x-implementation-status": "implemented",
+        "summary": "按原任务编号查看升级时终止的 Skill 静态修复",
+        "description": "仅原项目、工作区和提交人可查询。只返回终止原因和重新发起指引，不返回历史文件或模型输入。",
+        "parameters": [
+          {"name": "projectId", "in": "path", "required": true, "schema": {"type": "string", "minLength": 1}},
+          {"name": "repairId", "in": "path", "required": true, "schema": {"type": "string", "pattern": "^wb-native-repair-[a-f0-9]{64}$"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "原任务已终止，不会自动重跑",
+            "content": {"application/json": {"schema": {
+              "type": "object", "required": ["session"], "additionalProperties": false,
+              "properties": {"session": {
+                "type": "object", "additionalProperties": false,
+                "required": ["id", "skillName", "baseVersion", "updatedAt", "status", "cancellationReason", "title", "messages", "iterations"],
+                "properties": {
+                  "id": {"type": "string"},
+                  "skillName": {"type": "string"},
+                  "baseVersion": {"type": "integer"},
+                  "updatedAt": {"type": "string", "format": "date-time"},
+                  "status": {"type": "string", "enum": ["optimization_cancelled"]},
+                  "cancellationReason": {"type": "string", "enum": ["WORKBENCH_REPAIR_RETIRED"]},
+                  "title": {"type": "string"},
+                  "messages": {"type": "array", "items": {
+                    "type": "object", "required": ["id", "role", "content"],
+                    "properties": {"id": {"type": "string"}, "role": {"type": "string", "enum": ["agent"]}, "content": {"type": "string"}}
+                  }},
+                  "iterations": {"type": "array", "maxItems": 0, "items": {"type": "object"}}
+                }
+              }}
+            }}}
+          },
+          "404": {"description": "未找到当前用户因升级而终止的修复任务"},
+          "default": {"description": "标准错误及日志定位编号", "content": {"application/json": {"schema": {
+            "$ref": "../optimization/optimization.openapi.json#/components/schemas/ApiError"
+          }}}}
+        }
+      }
+    },
     "/v1/projects/{projectId}/evaluation/skill-workbench/skills/{name}/versions/{version}/evaluations": {
       "parameters": [
         {
@@ -47,21 +89,10 @@
       ],
       "get": {
         "operationId": "getWorkbenchStaticEvaluation",
-        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；工作台示例数据。",
-        "summary": "查看 Skill 工作台静态评测与质量门禁",
-        "description": "传入 sessionId 时读取指定会话的文本快照；否则读取正式版本。内容变化后返回 stale。",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；Skill 评测示例数据。",
+        "summary": "查看 Skill 静态评测与质量门禁",
+        "description": "读取指定 Skill 的正式版本。内容变化后返回 stale。",
         "x-legacy-operation": "GET /api/skill-workbench/skills/[name]/versions/[version]/evaluations",
-        "parameters": [
-          {
-            "name": "sessionId",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          }
-        ],
         "responses": {
           "200": {
             "description": "请求成功",
@@ -89,9 +120,9 @@
       },
       "post": {
         "operationId": "runWorkbenchStaticEvaluation",
-        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；工作台示例数据。",
-        "summary": "启动或重新运行工作台静态评测",
-        "description": "formalAsset=false 时必须提供 sessionId。结果只对实际评测的正式版本或草稿快照适用。启用注册模型后返回六维评分及问题证据。仅规则检查时返回结构和安全两项。模型评估失败时可读取失败记录并重新评估。模型超时导致评分不完整时，evaluation.errorCode 为 WORKBENCH_STATIC_MODEL_TIMEOUT。",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；Skill 评测示例数据。",
+        "summary": "启动或重新运行 Skill 静态评测",
+        "description": "结果仅适用于实际评测的正式版本。启用注册模型后返回六维评分及问题证据。仅规则检查时返回结构和安全两项。模型评估失败时可读取失败记录并重新评估。模型超时导致评分不完整时，evaluation.errorCode 为 WORKBENCH_STATIC_MODEL_TIMEOUT。",
         "x-legacy-operation": "POST /api/skill-workbench/skills/[name]/versions/[version]/evaluations",
         "parameters": [
           {
@@ -111,12 +142,9 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "sessionId": {
-                    "type": "string",
-                    "minLength": 1
-                  },
                   "formalAsset": {
-                    "type": "boolean"
+                    "type": "boolean",
+                    "enum": [true]
                   },
                   "force": {
                     "type": "boolean"
@@ -188,8 +216,8 @@
       ],
       "get": {
         "operationId": "listWorkbenchExperiments",
-        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；工作台示例数据。",
-        "summary": "列出正式 Skill 版本的工作台实验及创建选项",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；Skill 评测示例数据。",
+        "summary": "列出正式 Skill 版本的实验及创建选项",
         "x-legacy-operation": "GET /api/skill-workbench/skills/[name]/experiments",
         "description": "可选 reuseFromExperimentId 用于读取本 Skill 版本的已有实验配置，以便调整并新建实验；返回 reusableDraft。沿用原评测集版本、Trace 版本、选中用例及运行配置。",
         "parameters": [
@@ -236,12 +264,12 @@
           }
         },
         "x-implementation-status": "implemented",
-        "x-native-scope": "原生用例评测支持固定评测集版本、已归档 Trace 和配置的 Skill 执行目标。Watch Mode 只选择当前调用者的已索引 Trace。触发分析使用配置模型的工具选择事件；工作台 A/B 使用固定 Skill 版本执行。"
+        "x-native-scope": "原生用例评测支持固定评测集版本、已归档 Trace 和配置的 Skill 执行目标。Watch Mode 只选择当前调用者的已索引 Trace。触发分析使用配置模型的工具选择事件；A/B 使用固定 Skill 版本执行。"
       },
       "post": {
         "operationId": "createWorkbenchExperiment",
         "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；用例评测选择已有 Trace 时支持 watchMode。每个持续评测实验至多收到一条模拟 Trace。",
-        "summary": "为工作台的正式 Skill 版本创建实验",
+        "summary": "为正式 Skill 版本创建实验",
         "description": "根据实验类型校验版本、评测集和评估器。触发分析须指定支持触发路由的目标和模型。两个 A/B 组均启用时必须使用不同 Skill 版本。A/B 可将已有 Trace 的输入和输出保存为固定用例和参考答案，由实验运行接口启动并分别执行各组。",
         "x-legacy-operation": "POST /api/skill-workbench/skills/[name]/experiments",
         "parameters": [
@@ -288,7 +316,7 @@
           }
         },
         "x-implementation-status": "implemented",
-        "x-native-scope": "A/B 支持按组固定 Skill 版本，对选中的评测集用例或已有 Trace 输入重新运行 Agent。原生实验保持相同的启动、停止、复制、结果和用例详情接口。"
+        "x-native-scope": "A/B 支持按组固定 Skill 版本，对选中的评测集用例或已有 Trace 输入重新运行 Agent。用例分析与 A/B 复用实验报告及用例详情接口。按用例返回 traceId，按评分结果返回可选的 evaluationTraceId。等待执行链路关联时，报告带 traceLinksPending，用例带 progress.traceLinkPending。"
       }
     },
     "/v1/projects/{projectId}/evaluation/skill-workbench/skills/{name}/trigger-datasets": {
@@ -314,8 +342,8 @@
       ],
       "post": {
         "operationId": "generateWorkbenchTriggerDataset",
-        "x-native-scope": "使用配置模型生成正负例并保存为真实评测集，可直接选择用于工作台触发评测。",
-        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；工作台示例数据。",
+        "x-native-scope": "使用配置模型生成正负例并保存为真实评测集，可直接选择用于触发评测。",
+        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；Skill 评测示例数据。",
         "summary": "生成并保存 Skill 触发分析评测集",
         "description": "返回已保存的评测集版本及摘要。生成用例必须同时覆盖应触发和不应触发，使用布尔字段 should_trigger 标注。",
         "x-legacy-operation": "POST /api/skill-workbench/skills/[name]/trigger-datasets",
@@ -337,6 +365,17 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "skillVersion": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "生成样本所用的 Skill 版本。省略时使用当前启用版本。"
+                  },
+                  "datasetName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 50,
+                    "description": "评测集名称，省略时按 Skill 名称生成"
+                  },
                   "modelConfigId": {
                     "type": "string",
                     "minLength": 1
@@ -393,6 +432,20 @@
       }
     },
     "schemas": {
+      "ExperimentFinding": {
+        "type": "object",
+        "required": ["id", "title", "change", "category", "caseIds"],
+        "properties": {
+          "id": {"type": "string", "readOnly": true},
+          "title": {"type": "string", "minLength": 1, "maxLength": 180},
+          "change": {"type": "string", "minLength": 1, "maxLength": 1200},
+          "basis": {"type": "string", "minLength": 1, "maxLength": 1200},
+          "traceIds": {"type": "array", "uniqueItems": true, "items": {"type": "string"}, "readOnly": true},
+          "reviewedAt": {"type": "string", "format": "date-time", "readOnly": true},
+          "category": {"type": "string", "enum": ["business", "process", "exception", "trigger"]},
+          "caseIds": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "uniqueItems": true}
+        }
+      },
       "StaticOverview": {
         "type": "object",
         "properties": {
@@ -527,7 +580,22 @@
             "$ref": "#/components/schemas/StaticOverview"
           },
           "task": {
-            "$ref": "../optimization/skill-workbench.openapi.json#/components/schemas/WorkbenchTask"
+            "type": "object",
+            "required": ["id", "type", "status", "skillName", "version", "createdAt", "updatedAt"],
+            "properties": {
+              "id": { "type": "string" },
+              "type": { "type": "string" },
+              "status": { "type": "string" },
+              "skillName": { "type": "string" },
+              "version": { "type": "integer", "minimum": 0 },
+              "resultId": { "type": "string" },
+              "targetRef": { "type": "string" },
+              "errorCode": { "type": "string" },
+              "errorId": { "type": "string" },
+              "errorMessage": { "type": "string" },
+              "createdAt": { "type": "string", "format": "date-time" },
+              "updatedAt": { "type": "string", "format": "date-time" }
+            }
           },
           "reused": {
             "type": "boolean"
@@ -611,6 +679,7 @@
                 "type": "integer",
                 "minimum": 0
               },
+              "datasetKind": { "type": "string", "enum": ["ideal_output", "benchmark"] },
               "eligiblePresets": {
                 "type": "array",
                 "items": {
@@ -701,6 +770,23 @@
       "WorkbenchExperiment": {
         "type": "object",
         "properties": {
+          "review": {
+            "type": "object",
+            "required": ["failed", "findings", "evaluators"],
+            "properties": {
+              "failed": {"type": "integer", "minimum": 0},
+              "findings": {
+                "type": "array",
+                "items": {"$ref": "#/components/schemas/ExperimentFinding"},
+                "maxItems": 30,
+                "uniqueItems": true
+              },
+              "agent": {"type": "string"},
+              "host": {"type": "string"},
+              "model": {"type": "string"},
+              "evaluators": {"type": "array", "items": {"type": "string", "minLength": 1}}
+            }
+          },
           "id": {
             "type": "string",
             "minLength": 1
@@ -882,10 +968,7 @@
       "WorkbenchExperimentConfiguration": {
         "type": "object",
         "properties": {
-          "sessionId": {
-            "type": "string",
-            "minLength": 1
-          },
+          "disableSkill": {"type": "boolean", "description": "在支持隔离执行的设备上停用目标 Skill，保留其余实验配置。"},
           "version": {
             "type": "integer",
             "minimum": 0,
@@ -960,6 +1043,17 @@
                       "generate"
                     ]
                   },
+                  "agentVersion": {
+                    "type": "object",
+                    "description": "仅用于 use-case 设备执行。校验所选 Agent 的登记版本并写入实验记录，设备上的 Agent 保持不变。不记录版本时省略。",
+                    "required": ["id", "revision", "digest"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": { "type": "string", "pattern": "^agent-[0-9a-f]{64}$" },
+                      "revision": { "type": "string", "pattern": "^[1-9][0-9]{0,18}$" },
+                      "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+                    }
+                  },
                   "executionTarget": {
                     "type": "string",
                     "minLength": 1
@@ -975,7 +1069,8 @@
                   },
                   "executionConcurrency": {
                     "type": "integer",
-                    "minimum": 1
+                    "minimum": 1,
+                    "maximum": 100
                   },
                   "agentOptions": {
                     "$ref": "./benchmark.openapi.json#/components/schemas/BenchmarkAgentOptions"
@@ -1056,7 +1151,8 @@
                   },
                   "executionConcurrency": {
                     "type": "integer",
-                    "minimum": 1
+                    "minimum": 1,
+                    "maximum": 100
                   },
                   "agentOptions": {
                     "$ref": "./benchmark.openapi.json#/components/schemas/BenchmarkAgentOptions"

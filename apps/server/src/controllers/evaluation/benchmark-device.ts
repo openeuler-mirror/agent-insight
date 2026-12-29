@@ -74,6 +74,10 @@ export function createBenchmarkDeviceHandler(nativeBenchmark: {
   const benchmarkDevice = nativeBenchmark.deviceSocket;
   return {
     type: deviceBenchmarkKind, version: '1', harborLane: true,
+    publicInventory: inventory => supportsHarborJob(inventory) && inventory && typeof inventory === 'object' &&
+      'harborAgentSkill' in inventory && inventory.harborAgentSkill === true ? {
+        harborAgentSkill: true, ...('harborSkillGroups' in inventory && inventory.harborSkillGroups === true && { harborSkillGroups: true }),
+      } : {},
     independentProgress: isHarborJobProgress,
     register: (context, clientId, inventory) => benchmarkDevice.register(registeredDeviceOwner(context), clientId,
       supportsHarborJob(inventory), supportsHarborPreparation(inventory)),

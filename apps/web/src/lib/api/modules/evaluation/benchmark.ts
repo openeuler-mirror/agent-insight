@@ -64,6 +64,8 @@ export interface BenchmarkAgentOptions {
 }
 
 export interface BenchmarkTarget {
+  supportsAgentSkill?: boolean;
+  supportsSkillGroups?: boolean;
   clientId: string;
   name: string;
   hostname: string | null;
@@ -209,6 +211,7 @@ export interface ReliabilitySummary {
 }
 
 export interface BenchmarkSelection {
+  agentSkill?: { name: string; version: number; compare: boolean; groups?: { control: number | null; skill: number | null } };
   caseIds: string[];
   clientId: string;
   platform: string;
@@ -266,11 +269,13 @@ export const benchmarkCaseStates = [
   'submitted', 'evaluated', 'evaluation_failed', 'submission_invalid', 'execution_failed', 'dispatch_failed', 'blocked', 'cancelled',
 ] as const;
 export type BenchmarkCaseState = typeof benchmarkCaseStates[number];
-export type BenchmarkVerdict = 'pass' | 'warn' | 'fail' | 'unknown';
+export const benchmarkVerdicts = ['pass', 'warn', 'fail', 'unknown'] as const;
+export type BenchmarkVerdict = typeof benchmarkVerdicts[number];
 
 export interface BenchmarkCaseResult {
   caseId: string;
   datasetCaseId?: string;
+  skillGroup?: 'control' | 'skill';
   externalCaseId: string | null;
   instruction?: string;
   canRerun?: boolean;
@@ -278,6 +283,7 @@ export interface BenchmarkCaseResult {
   canRetryEvaluation?: boolean;
   trialStarted?: boolean;
   scoringStartedAt?: number;
+  additionalEvaluation?: { state: 'pending' | 'completed' | 'cancelled'; resultCount: number };
   agentIssue?: 'tool_timeout' | 'interrupted';
   cancelledFrom?: BenchmarkCaseState;
   timing?: { startedAt: number; stageStartedAt: number; finishedAt?: number };
@@ -317,6 +323,10 @@ export interface BenchmarkReport {
   cases: BenchmarkCaseResult[];
   pagination: { page: number; pageSize: number; total: number };
   reliability?: ReliabilitySummary | null;
+  agentSkill?: { name: string; version: number; contentSha256?: string;
+    groups: { group: 'control' | 'skill'; scored: number; mean: number | null;
+      snapshot?: { version: number; contentSha256: string } | null }[];
+    pairs: number; delta: number | null };
 }
 
 export interface FaultMode {
@@ -344,6 +354,12 @@ export function harborTimeoutOverride(input: string, uniformSeconds?: number): n
   if (!/^\d+$/.test(input)) return NaN;
   const seconds = Number(input);
   return seconds === uniformSeconds ? undefined : seconds;
+}
+
+// Empty input means the operator kept the default per-case timeout; `Number('')`
+// would collapse it to 0 and be rejected by buildBenchmarkPlan as an invalid limit.
+export function perCaseTimeoutSeconds(input: string | undefined, fallback = 900): number {
+  return input?.trim() ? Number(input) : fallback;
 }
 
 export function buildBenchmarkPlan(
@@ -430,6 +446,7 @@ export function createBenchmarkClient(transport: typeof fetch = fetch) {
         requestId, datasetId: dataset.id, datasetRevision: dataset.revision, datasetDigest: dataset.digest,
         clientId: selection.clientId, platform: selection.platform, agent: selection.agent, model: selection.model,
         caseIds: selection.caseIds, mode: 'generate', timeoutSeconds: selection.timeoutSeconds, concurrency: selection.concurrency,
+        ...(selection.agentSkill && { agentSkill: selection.agentSkill }),
         ...(selection.agentOptions && { agentOptions: selection.agentOptions }),
         ...(selection.reliability && { reliability: selection.reliability }),
       }, signal);

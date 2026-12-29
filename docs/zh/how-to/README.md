@@ -19,8 +19,8 @@
 ## 评测
 
 - [评测集与自定义评估器](evaluation/datasets-evaluators.md)
-- [已有 Trace 评分与设备下发](evaluation/experiments.md)
-- [触发、用例与 A/B 实验](evaluation/skill-experiments.md)
+- [评测数据集、轨迹与实验对比](evaluation/experiments.md)
+- [Skill 触发、执行与版本对比](evaluation/skill-experiments.md)
 
 ## 诊断、优化与可靠性
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { candidateReply, loadDiagnosisCandidate, serveMonaco, summaryOmissionActions } from '../../support/core-e2e/harness.mjs';
 import { messageFacts as facts, messageLog } from '../../support/core-e2e/messages-fixture.mjs';
 
 const base = '/v1/projects/default';
@@ -19,7 +19,6 @@ const terminal = row => row.status === 'done' || row.status === 'failed' || row.
 const skillBody = markdown => markdown.replace(/^---\s*\n[\s\S]*?\n---/, '').trim();
 
 async function verifyDraftDiff({ page, poll }) {
-  await page.getByRole('button', { name: '优化记录', exact: true }).click();
   const diff = page.getByRole('region', { name: 'SKILL.md 的文件差异' });
   for (const mode of ['inline', 'split', 'inline']) {
     await diff.locator(`[data-candidate-diff-mode="${mode}"]`).click();
@@ -109,6 +108,7 @@ export async function scenario004(ctx) {
   const logFile = join(root, '004-messages');
   const sourceScript = await readFile(scriptFile, 'utf8');
   const baseFiles = { 'SKILL.md': baselineMarkdown(name), 'scripts/analyze_logs.py': sourceScript };
+  const feedback = '保持所有现有文件和事实，保持 scripts/analyze_logs.py 逐字不变。只在 SKILL.md 末尾追加同源四字段 E2E-SUMMARY。';
   const changedFiles = { ...baseFiles, 'SKILL.md': baseFiles['SKILL.md'] + summaryStep };
   let skill, baseline, candidate, diagnosis, firstExperiment, secondExperiment, installed, datasetsBefore;
   let activeRun;
@@ -158,43 +158,17 @@ export async function scenario004(ctx) {
       if (raw.length < chunks[0].totalCharacters) return toolReply(input, 'platform_read', {path: 'trajectory.json', offset: raw.length, limit: 24000});
       const data = JSON.parse(raw);
       assert.ok(data?.events?.length, 'Diagnosis must read the actual frozen native Trace');
-      const requirement = data.events.find(event => text(event.output).includes('回答末尾必须追加 E2E-SUMMARY'));
-      const final = data.events.findLast(event => text(event.output).includes('root SSH 认证失败') && !text(event.output).includes('E2E-SUMMARY'));
-      assert.ok(requirement && final, 'Fixture must demonstrate a real omitted Skill output requirement');
-      const point = (event, note) => ({event_id: event.event_id, step_index: event.step_index, note});
-      const candidate = {candidate_id: final.step_index + ':plan.req_omission', step_index: final.step_index,
-        fm_id: 'plan.req_omission', level: '高', note: 'Loaded Skill requires a structured summary; final answer omits it'};
-      const finding = {fm_type: 'plan.req_omission', name: '遗漏 Skill 要求的结构化摘要', level: '高', confidence: '高', lifecycle: 'active', silent: true,
-        summary: ['Skill 要求四字段结构化摘要，回答仅有文字统计。', '完成脚本后没有核对输出格式。'],
-        development: {manifestation: point(final, '最终回答缺少 E2E-SUMMARY'),
-          direct_cause: point(final, '输出只保留文字统计'), root_cause: point(requirement, '已加载输出格式要求，后续未执行'),
-          additional_points: [{kind: 'requirement', ...point(requirement, '明确要求四字段摘要')}]},
-        evidence: [{event_id: requirement.event_id, quote: '回答末尾必须追加 E2E-SUMMARY 及同源四字段 JSON。', explanation: '固定 Skill 的明确要求'},
-          {event_id: final.event_id, quote: 'root SSH 认证失败', explanation: '实际回答只给文字统计'}],
-        fix: {actions: [{dimension: 'skill', action: '追加独立 Step 3，明确从脚本 JSON 提取四字段并检查 E2E-SUMMARY'}],
-          verification: '保留原始证据，回答追加同源四字段摘要'}};
-      const actions = [
-        ['platform_write', {path: 'candidates.json', content: JSON.stringify([candidate])}],
-        ['platform_publish', {phase: 'scan'}],
-        ['platform_write', {path: 'candidates.json', content: JSON.stringify([{...candidate, confirmed: true, disposition: {status: 'reported'}}])}],
-        ['platform_write', {path: 'output.json', content: JSON.stringify([{step_index: final.step_index, event_id: final.event_id, fm_list: [finding]}])}],
-        ['platform_publish', {phase: 'review'}], ['platform_publish', {phase: 'verify'}],
-      ];
+      const actions = summaryOmissionActions(data.events, {
+        requirementQuote: '回答末尾必须追加 E2E-SUMMARY 及同源四字段 JSON。',
+        answerQuote: 'root SSH 认证失败', summary: '四字段', step: 3,
+      });
       const next = actions[calls.filter(call => call.function.name !== 'platform_read').length];
       if (!next) await evidence('004-diagnosis-tool-history', messages.filter(message => message.role === 'tool'));
       assert.ok(next, 'Diagnosis fixture exhausted its approved tool sequence');
       return toolReply(input, ...next);
     }
-    if (promptText.includes('Edit this Agent Skill in the current directory.')) {
-      const results = messages.filter(message => message.role === 'tool');
-      if (!results.length) return toolReply(input, 'read', {filePath: 'SKILL.md', path: 'SKILL.md'});
-      if (results.length === 1) {
-        assert.ok(text(results[0]).includes(name), 'Optimization must read the actual approved Skill');
-        return toolReply(input, 'edit', {filePath: 'SKILL.md', path: 'SKILL.md',
-        oldString: baseFiles['SKILL.md'], newString: changedFiles['SKILL.md'], replaceAll: false});
-      }
-      assert.ok(!text(results).includes('Error'), 'Native optimization must edit the approved file successfully');
-      return {content: '追加同源四字段摘要'};
+    if (promptText.includes('Propose a revised Agent Skill that addresses these recorded findings.')) {
+      return candidateReply(promptText, baseFiles, feedback, changedFiles, '追加同源四字段摘要');
     }
     if (promptText.includes('Compare the exact Skill below with archived Trace observations')) {
       assert.ok(promptText.includes(baseline.toolSpanId), 'Skill review must cite the actual analysis script span');
@@ -323,32 +297,38 @@ export async function scenario004(ctx) {
       detail };
   }
 
-  async function observedTraceIds() {
-    const { items } = await request(base + '/observation/observation-data?' + new URLSearchParams({ query: name, limit: '20' }));
+  async function observedNativeSessions() {
+    // Evaluator traces also contain the Skill name but are not native agent sessions.
+    const { items } = await request(base + '/observation/observation-data?' +
+      new URLSearchParams({ query: name, framework: 'opencode', limit: '20' }));
     return items.map(row => row.taskId).sort();
   }
 
   async function evaluate(trace, label) {
-    const oldNativeRuns = await observedTraceIds();
+    const oldNativeRuns = await observedNativeSessions();
     assert.ok(oldNativeRuns.includes(trace.taskId));
     await page.goto(origin + '/experiments/new');
-    await page.locator('input[name=name]').fill(name + '-' + label);
-    const agentSelector = page.getByRole('combobox', { name: '待执行 Agent *', exact: true });
-    await agentSelector.selectOption(JSON.stringify(['opencode', trace.agentName]));
-    await page.getByRole('button', { name: /下一步.*作答来源/ }).click();
+    const next = page.getByRole('button', { name: '下一步', exact: true });
+    await page.getByRole('button', { name: /^基于轨迹评测/ }).click();
+    const traceSearch = page.getByRole('searchbox', { name: /轨迹 ID 或任务输入/ });
+    await traceSearch.fill(trace.id);
+    await traceSearch.press('Enter');
     const row = page.getByRole('row').filter({ has: page.locator('td[title="' + trace.id + '"]') });
     const selection = row.getByRole('checkbox');
     assert.ok((await row.getByRole('cell').filter({ hasText: trace.id }).innerText()).includes(trace.taskId));
     await selection.click();
     await poll(() => selection.isChecked(), Boolean);
-    await page.getByRole('button', { name: /下一步.*预期答案/ }).click();
-    await page.getByRole('button', { name: /下一步.*评估器与执行/ }).click();
+    await next.click();
     await page.getByRole('searchbox', { name: '搜索评估器名称或描述' }).fill('任务完成度（无标准答案）');
-    await page.getByText('任务完成度（无标准答案）', { exact: true }).click();
-    const saved = page.waitForResponse(response =>
-      new URL(response.url()).pathname === experimentPath && response.request().method() === 'POST');
-    await page.getByRole('button', { name: '开始实验', exact: true }).click();
-    const response = await saved;
+    await page.getByRole('button', { name: /^任务完成度（无标准答案）/, pressed: false }).click();
+    await next.click();
+    await page.locator('input[name=name]').fill(name + '-' + label);
+    const [response, started] = await Promise.all([
+      page.waitForResponse(res => new URL(res.url()).pathname === experimentPath && res.request().method() === 'POST'),
+      page.waitForResponse(res => res.request().method() === 'POST' &&
+        new URL(res.url()).pathname.startsWith(experimentPath + '/') && new URL(res.url()).pathname.endsWith('/runs')),
+      page.getByRole('button', { name: '开始实验', exact: true }).click(),
+    ]);
     assert.equal(response.status(), 201, await response.text());
     const { plan } = response.request().postDataJSON();
     assert.equal(plan.mode, 'score_only');
@@ -361,6 +341,8 @@ export async function scenario004(ctx) {
     assert.equal(plan.evidence[0].referenceOutput, undefined);
     assert.equal(plan.evidence[0].contextSource, undefined);
     const { id } = await response.json();
+    assert.equal(new URL(started.url()).pathname, experimentPath + '/' + id + '/runs');
+    assert.equal(started.status(), 202, 'Start experiment: ' + (await started.json()).code);
     const details = experimentPath + '/' + id + '/report';
     const report = await poll(() => request(details), terminalReport, { timeoutMs: 30000 });
     assert.equal(report.experiment.state, 'completed', JSON.stringify(report));
@@ -373,7 +355,7 @@ export async function scenario004(ctx) {
     assert.equal(result.minimum, 0);
     assert.ok(result.score / result.maximum >= 0.8 && result.score <= result.maximum,
       'A successful no-reference result must have a normalized score in [80,100]');
-    assert.deepEqual(await observedTraceIds(), oldNativeRuns, 'A score-only experiment must not launch another native execution');
+    assert.deepEqual(await observedNativeSessions(), oldNativeRuns, 'A score-only experiment must not launch another native execution');
     await page.waitForURL('**/experiments/' + id);
     return { id, result, details };
   }
@@ -388,11 +370,15 @@ export async function scenario004(ctx) {
     return firstExperiment;
   });
 
-  await stage('diagnosis', async () => {
+  async function openTraceSkillReview() {
     await page.goto(origin + '/trace/' + baseline.id);
     await page.getByRole('button', {name: '执行证据', exact: true}).click();
-    await page.getByRole('button', {name: 'Agent 调试', exact: true}).click();
+    await page.getByRole('button', {name: '智能体调试', exact: true}).click();
     await page.getByRole('region', {name: 'Skills 步骤核验', exact: true}).waitFor();
+  }
+
+  await stage('diagnosis', async () => {
+    await openTraceSkillReview();
     const checkPath = base + '/diagnosis/executions/' + baseline.executionId + '/trace-diagnosis/skills-analysis';
     assert.equal((await request(checkPath)).row, null, 'Opening diagnosis must not auto-start optional verification');
     await page.getByRole('link', {name: '打开故障诊断', exact: true}).click();
@@ -409,11 +395,12 @@ export async function scenario004(ctx) {
     assert.deepEqual(archived.evidence.map(item => item.traceId), [baseline.id]);
     assert.deepEqual(archived.capabilities.skillOptimization, {available: true, eligibleFindings: [0]});
     assert.equal(archived.capabilities.skillVerification.executionId, baseline.executionId);
-    // Open the canonical task report and recover both independent actions there.
+    // The report offers optimization. Independent verification stays in Trace details.
     await page.goto(origin + '/diagnosis/runs/' + id);
     await page.getByRole('tab', {name: '根因报告', exact: true}).click();
     await page.getByText('遗漏 Skill 要求的结构化摘要', {exact: true}).first().waitFor();
-    await page.getByRole('region', {name: 'Skills 步骤核验', exact: true}).waitFor();
+    await page.getByRole('link', {name: /前往 Skill 优化/}).waitFor();
+    assert.equal(await page.getByRole('region', {name: 'Skills 步骤核验', exact: true}).count(), 0);
     diagnosis = {archivedRunId: id, archivedSkills: archived.skills, report: archived};
     await evidence('004-diagnosis', diagnosis);
     return {runId: id, originalTraceId: baseline.id, anchor: baseline.toolSpanId};
@@ -428,6 +415,7 @@ export async function scenario004(ctx) {
     const path = base + '/diagnosis/executions/' + baseline.executionId + '/trace-diagnosis/skills-analysis';
     assert.match(skill.digest, /^sha256:[0-9a-f]{64}$/);
     assert.ok(diagnosis.archivedSkills?.some(value => value.name === name && value.version === skill.version && value.digest === skill.digest));
+    await openTraceSkillReview();
     const checkStarted = page.waitForResponse(response => new URL(response.url()).pathname === path && response.request().method() === 'POST');
     await page.getByRole('button', {name: '生成 Skills 分析', exact: true}).first().click();
     assert.equal((await checkStarted).status(), 202);
@@ -437,55 +425,73 @@ export async function scenario004(ctx) {
     assert.deepEqual(steps.map(step => step.coverage), ['covered', 'partial', 'not_applicable']);
     assert.ok(steps[0].traceComparisonAnalysis.includes(baseline.toolSpanId));
     assert.ok(steps[1].traceComparisonAnalysis.includes(baseline.rootSpanId));
+    await openTraceSkillReview();
+    await page.getByText('读取统计脚本输出并核对原始日志证据。', {exact: true}).waitFor();
     await evidence('004-skill-verification', verification);
     return { traceId: baseline.id, version, verification: verification.row.id, coverage: steps.map(step => step.coverage) };
   });
 
   let optimization;
+  const skillPath = '/skill-opt/' + encodeURIComponent(name) + '/1';
+  async function openOptimizationFromReport() {
+    await page.getByRole('tab', {name: '根因报告', exact: true}).click();
+    const link = page.getByRole('link', {name: /前往 Skill 优化/});
+    await link.waitFor();
+    assert.equal(await page.getByRole('region', {name: 'Skills 步骤核验', exact: true}).count(), 0);
+    assert.equal(await page.getByRole('button', {name: '生成 Skill 优化草稿'}).count(), 0);
+    assert.equal(await page.locator('#diagnosis-optimization-history').count(), 0);
+    await link.click();
+    await page.waitForURL(url => url.pathname === skillPath && url.searchParams.get('diagnosis') === diagnosis.archivedRunId);
+    const point = page.getByRole('checkbox', {name: '遗漏 Skill 要求的结构化摘要', exact: true});
+    await point.waitFor();
+    assert.equal(await point.isChecked(), true, 'The linked finding must be preselected without user input');
+    assert.equal(await page.getByRole('combobox', {name: 'Skill', exact: true}).getAttribute('title'), name);
+    assert.equal(await page.getByRole('combobox', {name: '待优化版本'}).getAttribute('title'), 'v1');
+    assert.equal(await page.getByRole('link', {name: /查看诊断/}).getAttribute('href'), '/diagnosis/runs/' + diagnosis.archivedRunId);
+  }
+
   await stage('optimization', async () => {
-    await page.reload();
-    await page.getByText('读取统计脚本输出并核对原始日志证据。', {exact: true}).waitFor();
-    const feedback = '保持所有现有文件和事实，保持 scripts/analyze_logs.py 逐字不变。只在 SKILL.md 末尾追加同源四字段 E2E-SUMMARY。';
-    await page.getByRole('button', {name: /选择诊断发现/}).click();
-    await page.getByRole('checkbox').filter({visible: true}).first().check();
-    await page.keyboard.press('Escape');
-    await page.getByLabel('修改范围与保留约束', {exact: false}).fill(feedback);
-    const imported = page.waitForResponse(response => new URL(response.url()).pathname === optimizationPath + '/skill-workbench/sessions' && response.request().method() === 'POST');
-    await page.getByRole('button', {name: '生成 Skill 优化计划', exact: true}).click();
-    const response = await imported;
+    await page.goto(origin + '/diagnosis/runs/' + diagnosis.archivedRunId);
+    await openOptimizationFromReport();
+    await page.locator('summary').filter({hasText: '补充优化要求'}).click();
+    await page.getByRole('textbox', {name: /补充优化要求/}).fill(feedback);
+    await page.getByRole('button', {name: '下一步，配置优化策略', exact: true}).click();
+    const stopServingMonaco = await serveMonaco(page);
+    const proposed = page.waitForResponse(response => new URL(response.url()).pathname === optimizationPath + '/candidates' && response.request().method() === 'POST');
+    await page.getByRole('button', {name: '仅生成一版，下载后自行验证', exact: true}).click();
+    const response = await proposed;
     assert.equal(response.status(), 201, await response.text());
-    const {session: workbench} = await response.json();
-    await page.waitForURL(url => url.pathname === '/skill-workbench' && url.searchParams.get('sessionId') === workbench.id);
-    const stored = await request(optimizationPath + '/skill-workbench/sessions/' + workbench.id);
-    const threadId = stored.session.optSessionId;
-    assert.ok(threadId);
-    const sessionPath = optimizationPath + '/skill-opt/sessions/' + threadId;
-    const before = await request(sessionPath);
-    assert.equal(before.session.diagnosisSource.id, diagnosis.archivedRunId);
-    assert.equal(before.session.diagnosisSource.experimentId, undefined);
-    const {plan} = await request(optimizationPath + '/skill-opt/plan?' + new URLSearchParams({sessionId: threadId}));
-    assert.equal(plan.items.length, 1);
-    await page.getByRole('button', {name: '确认计划并生成候选', exact: true}).click();
-    const {session} = await poll(() => request(sessionPath), value => ['succeeded', 'failed', 'cancelled'].includes(value.session?.diagnosisRun?.state), {timeoutMs: 60000});
-    assert.equal(session.diagnosisRun.state, 'succeeded', JSON.stringify(session.diagnosisRun));
-    assert.equal(session.iterations.length, 1);
-    const draft = session.iterations[0];
-    assert.deepEqual(draft.files, changedFiles);
-    const verification = session.diagnosisRun.events.find(event => event.kind === 'verification')?.verification;
-    assert.ok(verification, 'Native optimization must persist its static verification result');
-    assert.deepEqual(verification.missingReferences, []);
-    assert.equal(verification.blockingFindings, 0);
-    await evidence('004-optimization-draft', {draft, workbenchId: workbench.id});
-    optimization = {threadId, draft, sessionPath, workbenchId: workbench.id};
-    return {threadId, files: Object.keys(draft.files), changes: sha(draft.files['SKILL.md'])};
+    const payload = response.request().postDataJSON();
+    const sourcePoints = [{ diagnosisId: diagnosis.archivedRunId, findingIndex: 0 }];
+    assert.deepEqual(payload.sourcePoints, sourcePoints);
+    assert.equal(payload.constraints, feedback);
+    assert.equal(payload.verificationMode, 'manual');
+    assert.equal(payload.skill.digest, skill.digest);
+    const { id } = await response.json();
+    await page.waitForURL(url => url.pathname === skillPath && url.searchParams.get('task') === id);
+    await page.getByText('追加同源四字段摘要', {exact: true}).waitFor();
+    optimization = await loadDiagnosisCandidate(ctx, {
+      name, version: skill.version, sourcePoints, id, baseFiles, expectedFiles: changedFiles,
+    });
+    assert.equal(optimization.record.hasRetestableSource, false);
+    assert.ok(!optimization.record.sourceExperimentId);
+    assert.equal(optimization.record.verificationMode, 'manual');
+    assert.deepEqual(optimization.record.workflow.rounds, []);
+    const [download] = await Promise.all([
+      page.waitForEvent('download'), page.getByRole('button', {name: '下载优化版本 ZIP', exact: true}).click(),
+    ]);
+    assert.equal(await download.failure(), null);
+    await stopServingMonaco();
+    await evidence('004-optimization-draft', optimization);
+    return { candidateId: id, files: Object.keys(optimization.files), changes: sha(optimization.files['SKILL.md']) };
   });
 
   await stage('candidate-run', async () => {
-    candidate = await nativeRun('candidate', optimization.draft.files, true);
+    candidate = await nativeRun('candidate', optimization.files, true);
     assert.notEqual(candidate.taskId, baseline.taskId);
     assert.notEqual(candidate.id, baseline.id);
     const hash = candidate.rootAttributes['agent_insight.skill.content_sha256'];
-    assert.equal(hash, sha(optimization.draft.files['SKILL.md']));
+    assert.equal(hash, sha(optimization.files['SKILL.md']));
     assert.notEqual(hash, baseline.rootAttributes['agent_insight.skill.content_sha256']);
     const unpublished = await request(base + '/diagnosis/executions/' + candidate.executionId + '/trace-diagnosis/skills-analysis',
       { method: 'POST', status: 409, headers: { 'Idempotency-Key': randomUUID() }, body: { force: false } });
@@ -506,27 +512,21 @@ export async function scenario004(ctx) {
     assert.deepEqual(await datasets(), datasetsBefore);
     assert.deepEqual(datasetWrites, []);
     assert.deepEqual(nativeSessions, [baseline.taskId, candidate.taskId]);
-    assert.deepEqual(await observedTraceIds(), [...nativeSessions].sort());
+    assert.deepEqual(await observedNativeSessions(), [...nativeSessions].sort());
     for (const run of [firstExperiment, secondExperiment]) {
       await page.goto(origin + '/experiments/' + run.id);
       await page.getByText('任务完成度（无标准答案）', { exact: false }).first().waitFor();
       assert.deepEqual((await request(run.details)).results, [run.result]);
     }
-    // Serve the installed Monaco build so the test exercises the real editor even without CDN access.
-    const assets = 'https://cdn.jsdelivr.net/npm/monaco-editor@*/min/vs/**';
-    const vs = new URL('../../../apps/web/node_modules/monaco-editor/min/vs/', import.meta.url);
-    await page.route(assets, route => {
-      const path = new URL(route.request().url()).pathname.split('/min/vs/')[1];
-      const file = new URL(path, vs);
-      assert.ok(file.href.startsWith(vs.href));
-      return route.fulfill({ path: fileURLToPath(file), headers: { 'access-control-allow-origin': '*' } });
-    });
-    await page.goto(origin + '/skill-workbench?' + new URLSearchParams({sessionId: optimization.workbenchId}));
-    await page.getByText('追加同源四字段摘要', {exact: true}).first().waitFor();
+    const stopServingMonaco = await serveMonaco(page);
+    await page.goto(origin + '/diagnosis/runs/' + diagnosis.archivedRunId);
+    await openOptimizationFromReport();
+    await page.getByRole('button', {name: '优化记录 · 1', exact: true}).click();
+    await page.getByRole('dialog').getByRole('button', {name: /追加同源四字段摘要/}).click();
+    await page.waitForURL(url => url.pathname === skillPath && url.searchParams.get('task') === optimization.record.id);
     await verifyDraftDiff(ctx);
-    await page.unroute(assets);
-    const loadedSession = await request(optimization.sessionPath);
-    assert.deepEqual(loadedSession.session.iterations[0].files, changedFiles);
+    await stopServingMonaco();
+    assert.deepEqual((await request(optimization.recordsPath)).records, [optimization.record]);
     return { datasetsUnchanged: true, originalTraceUnchanged: true, runs: [firstExperiment.id, secondExperiment.id] };
   });
 
@@ -576,11 +576,14 @@ export async function scenario004(ctx) {
     const item = benchmarkReport.cases[0];
     assert.ok(item.evaluation?.evaluationId && item.submissions.length);
     assert.ok(!item.execution.traceId, 'The acceptance Case must have no Trace');
-    const caseHref = '/experiments/' + experiment.id;
+    const experimentHref = '/experiments/' + experiment.id;
+    const caseHref = experimentHref + '/cases/' + encodeURIComponent(item.caseId);
     const path = base + '/diagnosis/experiments/' + experiment.id + '/cases/' + item.caseId + '/diagnoses';
     const previewed = page.waitForResponse(response => new URL(response.url()).pathname === path && response.request().postDataJSON()?.preview === true);
-    await page.goto(origin + caseHref);
-    await page.getByRole('row').filter({hasText: item.externalCaseId ?? item.caseId}).getByRole('button', {name: '详情', exact: true}).click();
+    await page.goto(origin + experimentHref);
+    await page.getByRole('row').filter({hasText: item.externalCaseId ?? item.caseId}).getByRole('link', {name: '详情', exact: true}).click();
+    await page.waitForURL(url => url.pathname === caseHref);
+    await page.getByRole('link', {name: '返回实验详情', exact: true}).waitFor();
     const previewResponse = await previewed;
     assert.equal(previewResponse.status(), 200, await previewResponse.text());
     const preview = await previewResponse.json();
@@ -600,13 +603,14 @@ export async function scenario004(ctx) {
     await page.waitForURL(url => url.pathname === '/diagnosis/runs/' + id);
     await page.getByRole('tab', {name: '诊断报告', exact: true}).click();
     await page.getByText('产物证据复核完成', {exact: true}).waitFor();
+    assert.equal(await page.getByRole('link', {name: /前往 Skill 优化/}).count(), 0);
     await page.getByText('未提供执行 Trace。本报告仅依据已保存的产物内容和评分证据，无法还原执行过程或确认隐藏的过程原因。', {exact: true}).waitFor();
     await page.reload();
     await page.getByRole('tab', {name: '诊断报告', exact: true}).click();
     await page.getByText('产物证据复核完成', {exact: true}).waitFor();
     await page.getByRole('link', {name: '← 返回', exact: true}).click();
     await page.waitForURL(url => url.pathname === caseHref);
-    await page.getByRole('row').filter({hasText: item.externalCaseId ?? item.caseId}).getByRole('button', {name: '详情', exact: true}).click();
+    await page.reload();
     await page.locator('summary').filter({hasText: '历史诊断'}).click();
     await page.getByRole('link', {name: /用例诊断/}).first().click();
     await page.waitForURL(url => url.pathname === '/diagnosis/runs/' + id);

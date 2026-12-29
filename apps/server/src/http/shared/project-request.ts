@@ -64,7 +64,7 @@ export type CaptureProjectRequest = (...input: Parameters<ProjectRequest>) =>
 
 export async function readJsonPayload(req: IncomingMessage, maxBytes: number, errors: {
   unsupportedMedia: () => Error;
-  tooLarge: () => Error;
+  tooLarge: (bytes: number) => Error;
 }): Promise<Buffer> {
   if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '') ||
     (req.headers['content-encoding'] && req.headers['content-encoding'] !== 'identity')) {
@@ -73,13 +73,14 @@ export async function readJsonPayload(req: IncomingMessage, maxBytes: number, er
   return readPayload(req, maxBytes, errors.tooLarge);
 }
 
-export async function readPayload(req: IncomingMessage, maxBytes: number, tooLarge: () => Error): Promise<Buffer> {
-  if (Number(req.headers['content-length']) > maxBytes) throw tooLarge();
+export async function readPayload(req: IncomingMessage, maxBytes: number, tooLarge: (bytes: number) => Error): Promise<Buffer> {
+  const declared = Number(req.headers['content-length']);
+  if (declared > maxBytes) throw tooLarge(declared);
   const chunks: Buffer[] = [];
   let bytes = 0;
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     bytes += chunk.length;
-    if (bytes > maxBytes) throw tooLarge();
+    if (bytes > maxBytes) throw tooLarge(bytes);
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
@@ -91,9 +92,9 @@ export async function readJsonBody(req: IncomingMessage, maxBytes: number, codeP
       code: codePrefix + '_MEDIA_UNSUPPORTED', category: 'unsupported-media',
       safeMessage: 'Provide a JSON request body.', retryable: false,
     }),
-    tooLarge: () => new ApplicationError({
+    tooLarge: bytes => new ApplicationError({
       code: codePrefix + '_PAYLOAD_TOO_LARGE', category: 'payload-too-large',
-      safeMessage: 'The JSON request exceeds the size limit.', retryable: false,
+      safeMessage: `The JSON request is ${bytes} bytes, exceeding the ${maxBytes}-byte limit. Reduce the request size and retry.`, retryable: false,
     }),
   });
   try {

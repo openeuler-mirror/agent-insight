@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { createOpenCodeV2Adapter, loadInferenceProxy, resolveUploaderRuntime, windowsUploaderLaunch } from '../../../../extensions/observation/agent-runtimes/opencode/collector';
 import { encodeOpenCodeRun, encodeOpenCodeSession } from '../../../../extensions/observation/agent-runtimes/opencode/otlp';
+import { encodeRuntimeTrace } from '../../../../extensions/observation/agent-runtimes/opencode/runtime-trace';
 import { parseOtlp } from '../../../../packages/core/observation/application/trace-input';
 import { traceRunStatus } from '../../../../packages/core/observation/application/observation';
 import { openCodeExportSettings } from '../../../../extensions/observation/agent-runtimes/opencode/export-settings';
@@ -265,6 +266,32 @@ test('OpenCode retains errors reported by the native task on its tool and child 
   const child = spans.find(span => span.attributes.subagentSessionId === 'ses_child');
   assert.equal(task?.attributes['otel.status_code'], 'ERROR');
   assert.equal(child?.attributes['otel.status_code'], 'ERROR');
+});
+
+test('OpenCode runtime joins concurrent tools and a final text-only response with their model calls', () => {
+  const sessionID = 'ses_grading';
+  const events = ['a', 'b'].map(id => ({ type: 'tool_use', sessionID, part: {
+    type: 'tool', tool: 'platform_read_skill', messageID: 'first', partID: 'part-' + id, id,
+    state: { status: 'completed', input: { path: id }, output: 'file-' + id, time: { start: start + 3, end: start + 4 } },
+  } }));
+  const packet = encodeRuntimeTrace({ sessionId: sessionID, startedAt: start, endedAt: start + 10, events: [
+    ...events, { type: 'text', sessionID: 'other', part: { type: 'text', messageID: 'ignored', text: 'unrelated' } },
+    { type: 'text', sessionID, part: { type: 'text', messageID: 'last', text: 'final answer' } },
+  ] }, [
+    { startedAt: start + 1, endedAt: start + 2, messages: [{ role: 'user', content: 'Grade this' }] },
+    { startedAt: start + 5, endedAt: start + 9, messages: [{ role: 'tool', content: 'file-a' }],
+      usage: { inputTokens: 25, outputTokens: 10 } },
+  ], 'judge-model', 'quality', { 'evaluation.case.id': 'case' });
+  assert.ok(packet);
+  const spans = parseOtlp(JSON.parse(packet.toString()));
+  const calls = spans.filter(span => span.attributes['gen_ai.operation.name'] === 'chat');
+  const tools = spans.filter(span => span.attributes['gen_ai.operation.name'] === 'execute_tool');
+  assert.equal(calls.length, 2);
+  assert.equal(tools.length, 2);
+  assert.ok(tools.every(tool => tool.parentSpanId === calls[0].spanId));
+  assert.equal(Number(calls[1].attributes['gen_ai.usage.input_tokens']), 25);
+  assert.match(String(calls[1].attributes['gen_ai.output.messages']), /final answer/);
+  assert.doesNotMatch(packet.toString(), /unrelated/);
 });
 
 test('OpenCode keeps recorded reasoning and finish separate from the visible model answer', () => {
@@ -558,6 +585,20 @@ test('OpenCode preserves gateway attempts and leaves ambiguous calls at the Trac
   assert.deepEqual(attribute(root, 'unassigned_calls').map((item: any) => [item.call_id, item.upstream_request_id]),
     [[unassigned, 'service-unassigned'], [unfinished, 'service-incomplete']]);
   assert.deepEqual(attribute(two.find(span => !span.parentSpanId)!, 'unassigned_calls'), []);
+});
+
+test('OpenCode keeps the correlation fallback when session.step.started omits model information', async () => {
+  const records: any[] = [];
+  const adapter = createOpenCodeV2Adapter({}, (value: any) => records.push(value), async () => {});
+  const model = { providerID: 'provider', id: 'model' };
+  const headers: Record<string, string> = {};
+  await adapter.modelRequest({ sessionID: 'ses_model', agent: 'build', kind: 'primary', model, headers });
+  await adapter.request({ sessionID: 'ses_model', kind: 'primary', agent: 'build', model,
+    request: new Request('http://localhost/v1/chat/completions', { method: 'POST', headers }) });
+  await adapter.event({ type: 'session.step.started', created: start,
+    data: { sessionID: 'ses_model', assistantMessageID: 'msg_model', agent: 'build' } });
+  assert.equal(records.some(record => record.kind === 'llm.correlation.unbound'), true);
+  assert.equal(records.some(record => record.kind === 'llm.request'), false);
 });
 
 test('OpenCode loads the published gateway release through the stable locator', async t => {

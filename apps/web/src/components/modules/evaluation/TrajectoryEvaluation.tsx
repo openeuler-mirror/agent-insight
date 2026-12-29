@@ -1,5 +1,6 @@
 'use client';
 
+import { ChoiceSelect } from '@/components/shared/ui/choice-select';
 import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
 import { useCallback, useEffect, useId, useState } from 'react';
@@ -19,7 +20,7 @@ import {
   createTrajectoryEvaluationApi, type TrajectoryBackend, type TrajectoryDraft,
   type TrajectoryInput, type TrajectoryResult, type TrajectoryRun,
 } from '@/lib/api/modules/evaluation/trajectory-evaluation';
-import { InsightReadState, insightSelectClass, useInsightRead } from '../../shared/feedback/InsightReadState';
+import { InsightReadState, useInsightRead } from '../../shared/feedback/InsightReadState';
 import { TrajectoryBatchDialog } from './TrajectoryBatchDialog';
 import { TrajectoryBatchPicker } from './TrajectoryBatchPicker';
 import { TrajectoryCaseConfiguration } from './TrajectoryCaseConfiguration';
@@ -146,7 +147,7 @@ function TrajectoryResultDetails({ projectId, backend, row, alignment, onAligned
 
   return <div className="space-y-3 rounded-md border border-border p-3 text-sm">
     {backend === 'independent' && <InsightReadState state={detail} loading={t('evaluation.trajectoryEvaluation.loadingScoreDetails')} />}
-    {data.traceAgentName && <p>Agent · {data.traceAgentName}</p>}
+    {data.traceAgentName && <p>{t('common.agent')} · {data.traceAgentName}</p>}
     {data.traceInput && <p className="whitespace-pre-wrap break-words">{t('evaluation.trajectoryEvaluation.input', { traceInput: data.traceInput })}</p>}
     {data.traceOutput && <p className="whitespace-pre-wrap break-words">{t('evaluation.trajectoryEvaluation.output', { traceOutput: data.traceOutput })}</p>}
     {data.reasonText && <p className="whitespace-pre-wrap break-words">{data.reasonText}</p>}
@@ -558,9 +559,9 @@ export function TrajectoryEvaluation({ projectId, backend, skill, version, initi
       version={version} activeRun={selected} repeatTaskId={repeat?.taskId}
       busy={mutation.busy || (scoped && (!restored || (!!chosen && !selected)))} submit={submit}
       configuredEvaluators={scoped ? caseConfig.evaluatorIds : undefined} referenceDatasets={scoped ? caseConfig.references : undefined} />;
-  const back = skill ? '/skill-eval?' + new URLSearchParams({ skill, version: String(version ?? '') }) : '/skill-workbench';
+  const back = skill ? '/skill-eval?' + new URLSearchParams({ skill, version: String(version ?? '') }) : '/experiments';
   return <div className="space-y-4">
-    <Link className="text-sm text-primary hover:underline" href={back}>{t(skill ? 'evaluation.trajectoryEvaluation.backToSkillEvaluation' : 'optimization.skillGenerator.backToWorkbench')}</Link>
+    <Link className="text-sm text-primary hover:underline" href={back}>{t(skill ? 'evaluation.trajectoryEvaluation.backToSkillEvaluation' : 'evaluation.experimentNavigation.backToList')}</Link>
     <PageHeader title={t('evaluation.trajectoryEvaluation.trajectoryEvaluation')} actions={<>
       <Button type="button" size="sm" variant="outline" onClick={reload}>{t('evaluation.trajectoryEvaluation.refresh')}</Button>
       <Button type="button" size="sm" onClick={() => { setCreate(value => !value); setConfigurationOpen(true); setRepeat(undefined); }}>
@@ -623,10 +624,11 @@ export function TrajectoryEvaluation({ projectId, backend, skill, version, initi
     {runs?.data && <div className="space-y-4">
       {!scoped && runs.data.runs.length > 0 && <div className="flex flex-wrap items-end gap-2">
         <label className="grid gap-1 text-sm">{t('evaluation.trajectoryEvaluation.evaluationBatch')}
-          <select className={insightSelectClass} value={selectedId ?? ''} onChange={event => setChosen(event.target.value)}>
+          <ChoiceSelect label={t('evaluation.trajectoryEvaluation.evaluationBatch')} className="w-full max-w-lg" value={selectedId ?? ''}
+            onValueChange={setChosen}>
             {!selected && <option value="">{t('evaluation.trajectoryEvaluation.evaluationBatch')}</option>}
             {runs.data.runs.map(run => <option key={run.runId} value={run.runId}>{run.taskTitle} · {new Date(run.createdAt).toLocaleString(localeTag)}</option>)}
-          </select>
+          </ChoiceSelect>
         </label>
         {selectedId && <Link className="text-sm text-primary hover:underline" href={trajectoryPath(backend, skill, version, selectedId, initialTaskId)}>
           {t('evaluation.trajectoryEvaluation.batchLink')}

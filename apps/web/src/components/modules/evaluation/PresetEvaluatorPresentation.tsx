@@ -1,5 +1,6 @@
 'use client';
 
+import { ChoiceSelect } from '@/components/shared/ui/choice-select';
 import Link from 'next/link';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Button } from '@/components/shared/ui/button';
@@ -149,12 +150,13 @@ export function PresetEvaluatorModal({ item, versions, tags, name, description, 
     </div>
     {versions.length > 1 && <label className="mb-3 flex flex-wrap items-center gap-2 text-xs font-medium">
       {t('evaluation.evaluatorDetail.evaluatorVersion')}
-      <select className="h-8 min-w-28 rounded-md border border-border bg-background px-2" value={item.version} onChange={event => {
-        const selection = versions.find(version => version.version === event.target.value);
-        if (selection) onVersionChange(selection);
-      }}>
+      <ChoiceSelect label={t('evaluation.evaluatorDetail.evaluatorVersion')} className="h-8 min-w-28 text-xs" value={item.version}
+        onValueChange={nextValue => {
+          const selection = versions.find(version => version.version === nextValue);
+          if (selection) onVersionChange(selection);
+        }}>
         {versions.map(version => <option key={version.version} value={version.version}>{version.version}</option>)}
-      </select>
+      </ChoiceSelect>
     </label>}
     {tags.length > 0 && <div className="mb-4 flex flex-wrap gap-1.5">
       {tags.map(tag => <span key={tag} className="rounded-md border border-primary-border bg-primary-subtle px-2 py-0.5 text-[11px] text-primary">{tag}</span>)}

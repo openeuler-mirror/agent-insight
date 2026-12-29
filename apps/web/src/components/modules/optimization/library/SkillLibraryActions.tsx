@@ -10,6 +10,7 @@ import { verificationStatusLabel, type OptimizationSkill } from '@/lib/api/modul
 import { createSkillLibraryClient, type EnterpriseSyncResult, type EnterpriseSyncStatus, type SkillDirectoryFile } from '@/lib/api/modules/optimization/skill-library';
 import { downloadSkillZip } from '@/lib/modules/optimization/download-skill-zip';
 import { cn } from '@/lib/shared/utils';
+import { optimizationVerificationLabel } from '../../../../lib/modules/optimization/skill-catalog-versions';
 
 const api = createSkillLibraryClient();
 
@@ -197,7 +198,7 @@ export function SkillDeleteDialog({ name, busy, failure, close, confirm }: {
       <div className="flex justify-end gap-2">
         <Button type="button" variant="outline" size="sm" disabled={busy} autoFocus onClick={() => dialog.current?.close()}>{t('common.cancel')}</Button>
         <Button type="button" variant="destructive" size="sm" disabled={busy} onClick={confirm}>
-          {t(busy ? 'optimization.skillOptimizationSessions.processing' : 'skills.skillLibraryActions.deleteSkill')}
+          {t(busy ? 'skills.skillLibraryActions.processing' : 'skills.skillLibraryActions.confirmDeleteSkill')}
         </Button>
       </div>
     </section>
@@ -218,7 +219,9 @@ export function SkillVersionActions({ projectId, skill, version, content, view, 
   const { t } = useI18n();
   const [editing, setEditing] = useState(false);
   const [editedContent, setEditedContent] = useState(content);
-  const verification = skill.versions.find(item => item.version === version)?.externalVerification;
+  const summary = skill.versions.find(item => item.version === version);
+  const verification = summary?.externalVerification;
+  const optimization = optimizationVerificationLabel(summary);
   const canActivate = !verification || verification.status === 'passed';
   const [changeLog, setChangeLog] = useState('');
   const [pending, setPending] = useState(false);
@@ -249,7 +252,10 @@ export function SkillVersionActions({ projectId, skill, version, content, view, 
 
   return (
     <div className={view === 'files' ? 'shrink-0 space-y-2' : 'space-y-3 rounded-md border border-border p-3'}>
-      {view !== 'files' && verification && <p role="status" className="text-sm">{t(verificationStatusLabel[verification.status])}</p>}
+      {view !== 'files' && (verification || optimization) && <p role="status" className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+        {optimization && <span className="text-success">{t('optimization.experiments.verificationBadge', { status:t(optimization) })}</span>}
+        {verification && <span>{t(verificationStatusLabel[verification.status])}</span>}
+      </p>}
       <div className="flex flex-wrap gap-2">
         {view !== 'versions' && <Button size="sm" variant="outline" disabled={pending} onClick={() => void perform(download)}>{t('skills.skillLibraryActions.downloadZip')}</Button>}
         {view !== 'files' && skill.canManage && <>
@@ -311,7 +317,7 @@ export function SkillVersionActions({ projectId, skill, version, content, view, 
             onSkillRemoved();
           }
         })} />}
-      {pending && !confirmDelete && <p role="status" className="text-sm text-foreground-muted">{t('optimization.skillOptimizationSessions.processing')}</p>}
+      {pending && !confirmDelete && <p role="status" className="text-sm text-foreground-muted">{t('skills.skillLibraryActions.processing')}</p>}
       {failure && !confirmDelete && <p role="alert" className="break-words text-sm text-error">{errorMessage(failure.error)}</p>}
     </div>
   );

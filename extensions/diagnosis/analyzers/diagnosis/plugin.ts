@@ -16,9 +16,24 @@ import { optimizationFindings } from './plugin-findings';
 const json = (value: unknown) => JSON.parse(JSON.stringify(value)) as DiagnosisJson;
 
 async function diagnosisSkills(source: ReturnType<typeof spanBundle>, spans: ObservationSpan[], selected: string | undefined,
-  resolve: (spans: ObservationSpan[]) => Promise<DiagnosisSkillBaseline[]>) {
+  resolve: (spans: ObservationSpan[]) => Promise<DiagnosisSkillBaseline[]>, dispatched?: DiagnosisSkillBaseline) {
   if (!spans.some(isJiuwenSkillTool)) {
     const skills = await resolve(spans);
+    // An isolated device may omit Skill attributes. Only the trusted case snapshot can fill this gap.
+    // Never use it to override a conflicting or explicitly unverified binding on the actual Trace.
+    if (dispatched) {
+      const conflict = spans.some(({ attributes: a }) => {
+        const name = a['skill.name'] ?? a.skillName ?? a.skill;
+        const version = a['skill.version'] ?? a.skillVersion;
+        const digest = a['skill.digest'] ?? a['agent_insight.skill.digest'];
+        return a['agent_insight.skill.binding_unverified'] === true || a['agent_insight.skill.owner_unresolved'] === true ||
+          name !== undefined && name !== dispatched.name ||
+          version !== undefined && String(version).replace(/^v/, '') !== String(dispatched.version) ||
+          digest !== undefined && digest !== dispatched.digest ||
+          a['agent_insight.skill.content_sha256'] !== undefined && !skills.some(skill => skill.digest === dispatched.digest);
+      }) || skills.some(skill => skill.name !== dispatched.name || skill.version !== dispatched.version || skill.digest !== dispatched.digest);
+      return conflict ? { skills: [], forFinding: () => undefined } : { skills: [dispatched], forFinding: () => dispatched };
+    }
     return { skills, forFinding: () => skills.length === 1 ? skills[0] : undefined };
   }
   const agents = new Map(source.executions.map(({ execution }) => [execution.taskId, execution.id]));
@@ -102,15 +117,18 @@ export function adaptTraceDiagnosisAnalyzer(analyzer: TraceDiagnosisAnalyzer, id
     if(selection?.spanId){const ids=new Set([selection.spanId]);for(let old=-1;old!==ids.size;){old=ids.size;for(const span of spans)if(span.parentSpanId&&ids.has(span.parentSpanId))ids.add(span.spanId);}spans=spans.filter(s=>ids.has(s.spanId));}
     if(!spans.length)throw new ApplicationError({code:'TRACE_DIAGNOSIS_EXECUTION_NOT_FOUND',category:'not-found',safeMessage:'Execution not found.',retryable:false});
     const source = spanBundle(bundle.traceId, spans);
+    const evaluation = readCaseDiagnosisContext(input);
+    const dispatched = evaluation?.traceId === bundle.traceId && evaluation.traceRevision && !selection?.spanId
+      ? evaluation.skill : undefined;
     const { skills, forFinding } = await diagnosisSkills(source, spans, selection?.spanId,
-      async candidates => await resolveSkills?.(context, candidates) ?? []);
+      async candidates => await resolveSkills?.(context, candidates) ?? [], dispatched);
     let active='portrait';let lastPhase:TraceDiagnosisPhase='prepare';const titles={portrait:'Trace portrait',scan:'Anomaly analysis',review:'Root cause diagnosis'};
     const details=(phase:TraceDiagnosisPhase):DiagnosisOptions=>({phase,anchors:input.options.anchors??[],executionId:input.executionId??bundle.traceId});
     await host.publish({type:'stage',stageId:active,title:titles.portrait,state:'running',details:details('prepare')});
     const catalog=await analyzer.catalog();
     await host.publish({type:'artifact',stageId:active,key:'catalog',content:json(catalog),visibility:'progress',schema:{type:'trace-diagnosis-mode-catalog',version:'1'}});
     await host.publish({type:'artifact',stageId:active,key:'source',content:json(source),visibility:'progress'});
-    const result=await analyzer.analyze(context,{traceId:bundle.traceId,spans,modelKey:input.modelKey,anchors:(input.options.anchors??[]) as number[],evaluation:readCaseDiagnosisContext(input),savedScan:input.savedScan,
+    const result=await analyzer.analyze(context,{traceId:bundle.traceId,spans,modelKey:input.modelKey,anchors:(input.options.anchors??[]) as number[],evaluation,savedScan:input.savedScan,
       async activity(event){await host.publish({type:'activity',stageId:active,message:event.message,details:json(event) as DiagnosisOptions});},
       async publish(phase,data){
         for(const [key,value] of Object.entries({...data.artifacts,...(data.nodes!==undefined&&{nodes:data.nodes}),...(data.candidates!==undefined&&{candidates:data.candidates})})){
@@ -127,7 +145,7 @@ export function adaptTraceDiagnosisAnalyzer(analyzer: TraceDiagnosisAnalyzer, id
     const output=optimizationFindings(result.artifacts);
     const findings = output.findings.map(f => {
       const bound = output.eligibility[f.id] ? undefined : forFinding(f.sources);
-      return { code: f.id, explanation: [f.summary, f.evidence, f.correctionGuidance].join('\n'), evidence: input.evidence,
+      return { code: f.id, correctionGuidance: f.correctionGuidance, explanation: [f.summary, f.evidence, f.correctionGuidance].join('\n'), evidence: input.evidence,
         ...(bound?.digest && { skill: bound }) };
     });
     const modes=[...new Set(output.findings.map(f=>f.mode))];

@@ -1,5 +1,6 @@
 'use client';
 
+import { ChoiceSelect } from '@/components/shared/ui/choice-select';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
@@ -11,7 +12,7 @@ import { createSkillLibraryClient } from '@/lib/api/modules/optimization/skill-l
 import { importTriggerJson } from '@/lib/api/modules/evaluation/trigger-set-import';
 import { ApiRequestError, errorMessage } from '@/lib/shared/errors/api-request';
 import { createSpecializedEvaluationApi, type TriggerRun, type TriggerSet } from '@/lib/api/modules/evaluation/specialized-evaluation';
-import { formatMetric, InsightReadState, insightSelectClass, useInsightRead } from '../../shared/feedback/InsightReadState';
+import { formatMetric, InsightReadState, useInsightRead } from '../../shared/feedback/InsightReadState';
 
 import { TriggerSetEditor } from './TriggerSetEditor';
 import { useEvaluationMutation } from './useEvaluationMutation';
@@ -203,23 +204,24 @@ export function TriggerEvaluation({ projectId, skillName, initialVersion }: { pr
       {Boolean(skillNames?.error) && <InsightReadState state={skillNames} loading={t('evaluation.skillEvaluation.loadingSkills')} />}
       <div className="mb-4 flex flex-wrap gap-3">
         <label className="grid max-w-full gap-1 text-sm">{t('evaluation.triggerEvaluation.switchSkill')}
-          <select className={insightSelectClass} value={skillName} disabled={!knownSkills.length || runs.busy || assets.busy}
-            onChange={event => {
-              const next = event.target.value;
+          <ChoiceSelect label={t('evaluation.triggerEvaluation.switchSkill')} className="w-full min-w-44" value={skillName}
+            disabled={!knownSkills.length || runs.busy || assets.busy}
+            onValueChange={next => {
               if (next !== skillName) router.push('/skill-eval/trigger/' + encodeURIComponent(next));
             }}>
             {!knownSkills.includes(skillName) && <option value={skillName}>{skillName}</option>}
             {knownSkills.map(name => <option key={name} value={name}>{name}</option>)}
-          </select>
+          </ChoiceSelect>
         </label>
         <label className="grid gap-1 text-sm">{t('evaluation.triggerEvaluation.skillVersion')}
-          <select className={insightSelectClass} value={version ?? ''} disabled={runs.busy || !availableVersions.length}
-            onChange={event => changeVersion(Number(event.target.value))}>
+          <ChoiceSelect label={t('evaluation.triggerEvaluation.skillVersion')} className="w-full min-w-28" value={version ?? ''}
+            disabled={runs.busy || !availableVersions.length}
+            onValueChange={nextValue => changeVersion(Number(nextValue))}>
             {!availableVersions.length && <option value="">{t('evaluation.triggerEvaluation.allVersions')}</option>}
             {availableVersions.map(item => <option key={item} value={item}>
               v{item}{item === activeVersion ? ' · ' + t('skill.versions.current') : ''}
             </option>)}
-          </select>
+          </ChoiceSelect>
         </label>
       </div>
       <div className="space-y-2">
@@ -244,16 +246,18 @@ export function TriggerEvaluation({ projectId, skillName, initialVersion }: { pr
         <div className={sectionBodyClass}>
           <InsightReadState state={sets} loading={t('evaluation.triggerEvaluation.loadingTriggerDataset')} />
           {!!sets?.data?.versions.length && <label className="grid max-w-sm gap-1 text-sm">{t('evaluation.triggerEvaluation.triggerDatasetVersion')}
-            <select className={insightSelectClass} value={setId} disabled={assets.busy || Boolean(editor)} onChange={event => setSetId(event.target.value)}>
+            <ChoiceSelect label={t('evaluation.triggerEvaluation.triggerDatasetVersion')} className="w-full" value={setId} disabled={assets.busy || Boolean(editor)}
+              onValueChange={setSetId}>
               <option value="">{t('evaluation.triggerEvaluation.currentVersion')}</option>
               {sets.data.versions.map(set => <option key={set.id} value={set.id}>v{set.version} · {setStatus(t)[set.status]}</option>)}
-            </select>
+            </ChoiceSelect>
           </label>}
           <label className="grid max-w-sm gap-1 text-sm">{t('evaluation.triggerEvaluation.modelForEvaluationOrDrafting')}
-            <select className={insightSelectClass} value={modelId} disabled={runs.busy || assets.busy} onChange={event => setModelId(event.target.value)}>
+            <ChoiceSelect label={t('evaluation.triggerEvaluation.modelForEvaluationOrDrafting')} className="w-full" value={modelId} disabled={runs.busy || assets.busy}
+              onValueChange={setModelId}>
               <option value="">{t('evaluation.triggerEvaluation.currentlyEnabledModel')}</option>
               {modelSettings?.data?.configs.map(model => <option key={model.id} value={model.id}>{model.name} · {model.model ?? model.id}</option>)}
-            </select>
+            </ChoiceSelect>
           </label>
           {Boolean(modelSettings?.error) && <InsightReadState state={modelSettings} loading="" />}
           {sets?.data && <div className="flex flex-wrap items-end gap-2 text-sm">

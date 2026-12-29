@@ -26,11 +26,12 @@ import { createExperimentManagementApi, type ExperimentCaseFailure, type Experim
 import { isNativeWorkbenchExperiment } from '@/lib/api/modules/evaluation/workbench-evaluation';
 import { ApiRequestError, errorMessage, localizedServiceError } from '@/lib/shared/errors/api-request';
 import { casePageParams, type ExperimentCasePage } from '@/lib/modules/evaluation/experiment-case-page';
-import { evaluatorFailureMessage } from '@/lib/modules/evaluation/experiment-case-progress';
+import { caseExecutionFailure, evaluatorFailureMessage } from '@/lib/modules/evaluation/experiment-case-progress';
 import { effectiveExperimentScore, experimentScoreValues, isTrajectoryEvaluator, isTrajectoryExperimentScore } from '@/lib/modules/evaluation/experiment-score';
 import { evaluatorLabels } from './EvaluatorCatalog';
 import { ExperimentComments } from './ExperimentManagement';
 import { ExperimentCaseDiagnosis } from './ExperimentCaseDiagnosis';
+import { ExperimentBackButton } from './ExperimentReportPresentation';
 import { ExperimentCaseScoreCard, isDiagnosableCaseScore, type CaseScore } from './ExperimentCaseScoreCard';
 import { useEvaluationMutation } from './useEvaluationMutation';
 import { useInsightRead } from '../../shared/feedback/InsightReadState';
@@ -235,12 +236,12 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embedd
           if (!request.signal.aborted) setDetail(previous => previous && { ...previous, job });
         }, showFailure);
       }
-      if (row?.state === 'queued' || row?.state === 'running') {
+      if (row?.state === 'queued' || row?.state === 'running' || row?.progress?.traceLinkPending) {
         timer = setTimeout(() => {
           void management.listCases(projectId, id, { caseId, limit: 1 }, request.signal).then(
             cases => saveCases(cases), showFailure,
           );
-        }, 1500);
+        }, row?.progress?.traceLinkPending ? 5000 : 1500);
       }
     }
 
@@ -259,7 +260,6 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embedd
   }, [projectId, id, caseId, refresh, frozenExperiment, nativeWorkbench]);
 
   const reportPath = '/experiments/' + encodeURIComponent(id);
-  const experimentPath = reportPath + '?' + casePageParams({ cursors: [], ...returnPage, focus: caseId });
   const returnQuery = casePageParams(returnPage ?? { cursors: [] });
   const casePath = reportPath + '/cases/' + encodeURIComponent(caseId) + (returnQuery.size ? '?' + returnQuery : '');
   const plan = detail?.experiment.plan;
@@ -284,8 +284,9 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embedd
   const refreshCase = () => { setError(undefined); setRefresh(count => count + 1); };
   const running = detail?.row?.state === 'queued' || detail?.row?.state === 'running';
   const retryError = detail?.row?.retry?.error;
-  const jobFailure = !detail?.row?.failure && detail?.job?.state === 'failed';
-  const caseFailure = detail?.row?.failure ??
+  const recordedCaseFailure = caseExecutionFailure(detail?.row, detail?.results ?? []);
+  const jobFailure = !recordedCaseFailure && detail?.job?.state === 'failed';
+  const caseFailure = recordedCaseFailure ??
     (jobFailure && detail?.job?.errorCode ? { code: detail.job.errorCode, errorId: detail.job.errorId } : undefined);
   const isTrajectory = (result: CaseScore) => isTrajectoryExperimentScore(result, detail?.descriptors);
   const pendingEvaluators: PendingScore[] = !nativeWorkbench && detail?.row && plan && plan.mode !== 'benchmark'
@@ -304,9 +305,8 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embedd
 
   return (
     <>
-      <div className="mb-3.5 flex flex-wrap items-center gap-3">
-        {onBack ? <button type="button" style={action} onClick={onBack}>‹ {t('evaluation.experimentCaseDetail.backToExperiment')}</button>
-          : <Link href={experimentPath} style={action}>‹ {t('evaluation.experimentCaseDetail.backToExperiment')}</Link>}
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <ExperimentBackButton fromCase={{ id, caseId, returnPage }} onBack={onBack} />
         {title && <span className="max-w-[520px] truncate text-[13px] font-semibold" title={title}>
           {title.length > 60 ? title.slice(0, 60) + '…' : title}
         </span>}
@@ -336,12 +336,20 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embedd
               });
             }}>{t('evaluation.experimentManagement.removeCase')}</button>}
         </>}
+        {detail?.row?.progress?.traceLinkPending && <span className="text-xs text-foreground-muted">
+          {t('evaluation.experimentWorkspace.traceLinkPending')}
+        </span>}
+        {nativeWorkbench && !traceIds.length && detail?.row?.actualOutput && detail.row.progress?.phase === 'result' &&
+          !detail.row.progress.traceLinkPending && <span className="text-xs text-foreground-muted">
+            {t('evaluation.experimentWorkspace.traceLinkMissing')}
+          </span>}
         {traceIds.map(traceId => {
-          const span = selectedTrace?.traceId === traceId && selectedTrace.spanId
-            ? '?' + new URLSearchParams({ spanId: selectedTrace.executionSpanId ?? selectedTrace.spanId }) : '';
+          const spanId = selectedTrace?.traceId === traceId ? selectedTrace.executionSpanId ?? selectedTrace.spanId
+            : detail?.row?.traceId === traceId ? detail.row.executionSpanId : undefined;
+          const span = spanId ? '?' + new URLSearchParams({ spanId }) : '';
           return <Link key={traceId} href={'/trace/' + encodeURIComponent(traceId) + span}
             style={{ fontSize: 12, color: 'var(--primary)', textDecoration: 'none' }}>
-            {t('evaluation.experimentWorkspace.viewTrace')} →
+            {t(nativeWorkbench ? 'evaluation.experimentWorkspace.viewExecutionTrace' : 'evaluation.experimentWorkspace.viewTrace')} →
           </Link>;
         })}
         {(onBack || error !== undefined) && <Button variant="outline" size="sm" onClick={refreshCase}>{t('evaluation.experimentCaseDetail.refresh')}</Button>}
@@ -365,30 +373,31 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embedd
           {detail.row && <span>{t('evaluation.experimentManagement.runStatus')} · {t('evaluation.experimentWorkspace.' +
             (detail.row.state === 'cancelled' ? 'canceled' : detail.row.state))}</span>}
         </div>}
-        {detail.row?.state === 'failed' && !retryError && <ExecutionFailureNotice failure={caseFailure} jobFailure={jobFailure} />}
+        {detail.row?.state === 'failed' && !retryError && <ExecutionFailureNotice failure={caseFailure} jobFailure={jobFailure}
+          label={detail.row.progress?.phase === 'evaluation' || detail.row.progress?.phase === 'result'
+            ? t('evaluation.ordinaryCaseProgress.evaluationFailed') : undefined} />}
         {referenceDataset && override && <ExperimentReferenceOverride dataset={referenceDataset} original={override}
           catalogSource={selectedTrace?.contextSource} />}
         <CaseEvidence input={input ?? ''} expected={expected} output={output} />
         <ScoreGroup projectId={projectId} id={id} title={t('evaluation.customEvaluatorWorkspace.resultEvaluation')}
           rows={detail.results.filter(result => !isTrajectory(result))} descriptors={detail.descriptors}
           pending={pendingEvaluators.filter(ref => !isPendingTrajectory(ref))}
-          trajectory={false} traceId={traceIds[0]} onChanged={refreshCase} diagnosis={nativeWorkbench ? undefined : diagnosis} />
+          trajectory={false} traceId={traceIds[0]} onChanged={refreshCase} diagnosis={diagnosis} />
         <ScoreGroup projectId={projectId} id={id} title={t('evaluation.customEvaluatorWorkspace.trajectoryEvaluation')}
           rows={detail.results.filter(isTrajectory)} descriptors={detail.descriptors}
           pending={pendingEvaluators.filter(isPendingTrajectory)}
-          trajectory traceId={traceIds[0]} onChanged={refreshCase} diagnosis={nativeWorkbench ? undefined : diagnosis} />
+          trajectory traceId={traceIds[0]} onChanged={refreshCase} diagnosis={diagnosis} />
         {!detail.results.length && !pendingEvaluators.length && <p className="mb-3.5 p-6 text-center text-xs text-foreground-muted" style={card}>
           {t('evaluation.experimentCaseDetail.thisCaseHasNoScoresYet')}</p>}
-        {!nativeWorkbench && <>
-          <ExperimentCaseDiagnosis projectId={projectId} id={id} caseId={caseId}
-            selected={selectedScores.map(result => ({ id: result.id, evaluator: result.evaluator, displayScore: effectiveExperimentScore(result) }))} completedCount={diagnosisScores.length}
-            evidenceAvailable={traceIds.length > 0 || detail.experiment.plan.mode === 'benchmark'}
-            evidenceKey={JSON.stringify([input, expected, output, traceIds, selectedScores])} onBusyChange={setDiagnosisBusy} />
-          <div className="mt-3.5 px-4 py-3.5" style={card}>
-            <ExperimentComments projectId={projectId} id={id} scope={{ caseId }}
-              title={t('evaluation.experimentManagement.caseComments')} inline />
-          </div>
-        </>}
+        <ExperimentCaseDiagnosis projectId={projectId} id={id} caseId={caseId}
+          selected={selectedScores.map(result => ({ id: result.id, evaluator: result.evaluator, displayScore: effectiveExperimentScore(result) }))} completedCount={diagnosisScores.length}
+          evidenceAvailable={traceIds.length > 0 || detail.experiment.plan.mode === 'benchmark' ||
+            (nativeWorkbench && detail.experiment.skill?.preset === 'trigger' && (output === 'trigger' || output === 'skip'))}
+          evidenceKey={JSON.stringify([input, expected, output, traceIds, selectedScores])} onBusyChange={setDiagnosisBusy} />
+        {!nativeWorkbench && <div className="mt-3.5 px-4 py-3.5" style={card}>
+          <ExperimentComments projectId={projectId} id={id} scope={{ caseId }}
+            title={t('evaluation.experimentManagement.caseComments')} inline />
+        </div>}
       </>}
     </>
   );

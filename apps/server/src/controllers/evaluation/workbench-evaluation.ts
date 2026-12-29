@@ -2,16 +2,12 @@ import { experimentCaseQuery } from './experiment-management';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   invalidWorkbench, workbenchCaseIds, workbenchError, workbenchExperimentCommand, workbenchObject,
-  workbenchOptionalText, workbenchStaticCommand, workbenchText, workbenchVersion, workbenchView,
+  workbenchOperationKey, workbenchOptionalText, workbenchStaticCommand, workbenchText, workbenchVersion,
 } from '../../../../../packages/core/evaluation/validation/workbench-evaluation-input';
 import type { ExperimentFeedbackService } from '../../../../../packages/core/evaluation/interfaces/experiment-feedback-service';
 import type { GrayscaleTaskDraft } from '../../../../../packages/core/evaluation/interfaces/grayscale-task-service';
 import { evaluationPage } from './evaluation-requests';
-import type { WorkbenchComparisonService, WorkbenchService, WorkbenchExecutionCommand } from '../../../../../packages/core/evaluation/interfaces/workbench-evaluation-service';
-import type { WorkbenchWorkspaceService } from '../../../../../packages/core/optimization/interfaces/workbench-workspace-service';
-import type { DiagnosisPlanRequest, DiagnosisOptimizationRun } from '../../../../../packages/core/optimization/interfaces/skill-optimization-service';
-import type { WorkbenchSession, WorkbenchSessionSummary } from '../../../../../packages/core/evaluation/interfaces/workbench-evaluation-service';
-import { findingSelection, readSkillDirectory, reference } from '../optimization/skill-optimization';
+import type { RetiredRepairService, WorkbenchComparisonService, WorkbenchService, WorkbenchExecutionCommand } from '../../../../../packages/core/evaluation/interfaces/workbench-evaluation-service';
 import type { CallContext } from '../../../../../packages/core/foundation/common/context/call-context';
 import { json, readJsonPayload, type ProjectRequest } from '../../http/shared/project-request';
 
@@ -24,11 +20,7 @@ function pathText(value: string) {
 }
 
 function operationKey(req: IncomingMessage) {
-  const value = req.headers['idempotency-key'];
-  if (typeof value !== 'string' || !/^[!-~]{1,256}$/.test(value) || value.includes(',')) {
-    throw workbenchError('WORKBENCH_OPERATION_KEY_REQUIRED', 'Provide a valid Idempotency-Key header.');
-  }
-  return value;
+  return workbenchOperationKey(req.headers['idempotency-key']);
 }
 
 async function requestBody(req: IncomingMessage, maxBytes: number) {
@@ -90,22 +82,15 @@ type WorkbenchRoute = {
   handle: (context: CallContext, args: string[], req: IncomingMessage, query: URLSearchParams) => Promise<readonly [number, unknown] | undefined>;
 };
 
-type FixtureOperations = 'findWatchTrace' | 'generateTriggerDataset' | 'cancelWorkspaceOptimization' |
+type FixtureOperations = 'findWatchTrace' | 'generateTriggerDataset' |
   'createGrayscaleTask' | 'listGrayscaleTasks' | 'executionDetails' | 'execute' | 'updateExecution';
 
 export type WorkbenchControllerService = Omit<WorkbenchService, FixtureOperations> &
-  Partial<Pick<WorkbenchService, FixtureOperations> & WorkbenchComparisonService>;
+  Partial<Pick<WorkbenchService, FixtureOperations> & WorkbenchComparisonService & RetiredRepairService>;
 
 export function createWorkbenchEvaluationController(
   service: WorkbenchControllerService, authorize: ProjectRequest, maxBodyBytes: number,
-  scope: { ids: Record<'session' | 'dataset' | 'experiment' | 'execution' | 'repair' | 'watchTrace', string>; skillName?: string; workspace?: WorkbenchWorkspaceService; native?: boolean;
-    diagnosisCopilot?: {
-      list(context: CallContext, diagnosisId: string): Promise<readonly WorkbenchSessionSummary[]>;
-      importPlan(context: CallContext, request: DiagnosisPlanRequest): Promise<WorkbenchSession>;
-      start(context: CallContext, workbenchId: string, planId: string): Promise<DiagnosisOptimizationRun>;
-      cancel(context: CallContext, workbenchId: string, runId: string): Promise<DiagnosisOptimizationRun>;
-    };
-    optimization?: Pick<import('../../../../../packages/core/optimization/interfaces/skill-optimization-service').SkillOptimizationSessions, 'listSessions' | 'listPoints'> },
+  scope: { ids: Record<'dataset' | 'experiment' | 'execution' | 'watchTrace', string>; skillName?: string; native?: boolean },
   feedback?: Pick<ExperimentFeedbackService, 'withScoreAdjustments'>,
 ) {
   const read = (req: IncomingMessage) => requestBody(req, maxBodyBytes);
@@ -116,47 +101,13 @@ export function createWorkbenchEvaluationController(
   const skillNamespace = '/evaluation/skill-workbench/skills/([^/]+)';
   const staticPath = new RegExp('^' + skillNamespace + '/versions/([^/]+)/evaluations$');
   const experimentsPath = new RegExp('^' + skillNamespace + '/experiments$');
-  const sessionPath = new RegExp('^/optimization/skill-workbench/sessions/(' + scope.ids.session + '[^/]+)$');
   const experimentPath = '^/evaluation/experiments/(' + scope.ids.experiment + '[^/]+)';
   const executionPath = new RegExp('^/diagnosis/grayscale-tasks/(' + scope.ids.execution + '[^/]+)$');
-  const workspace = scope.workspace;
-  const workbenchOptimization = new RegExp(sessionPath.source.slice(0, -1) + '/optimization$');
   const skillPath = '(' + (scope.native ? '[^/]+' : scope.skillName) + ')';
-  const skillOptimization = '^/optimization/skill-workbench/skills/' + skillPath + '/optimizations';
   const unavailable = () => workbenchError('WORKBENCH_CAPABILITY_UNAVAILABLE', 'This Workbench action is unavailable.', 'unsupported-operation');
-  const repairId = '(' + scope.ids.repair + '[^/]+)';
-  const workspaceRoutes: WorkbenchRoute[] = workspace ? [
-    { method: 'POST', path: new RegExp(sessionPath.source.slice(0, -1) + '/upload$'), async handle(context, [id], req) {
-      const input = await readSkillDirectory(req, maxBodyBytes);
-      return [200, { session: await workspace.stageUpload(context, id, input.name, input.files) }];
-    } },
-    { method: 'POST', path: new RegExp(sessionPath.source.slice(0, -1) + '/publish$'), async handle(context, [id], req) {
-      const { confirmed } = await read(req);
-      if (typeof confirmed !== 'boolean') throw invalidWorkbench();
-      return [200, await workspace.publish(context, id, confirmed)];
-    } },
-    { method: 'GET', path: new RegExp(sessionPath.source.slice(0, -1) + '/generation$'), async handle(context, [id]) {
-      return [200, { generation: await workspace.getGeneration(context, id) }];
-    } },
-    { method: 'POST', path: new RegExp(sessionPath.source.slice(0, -1) + '/generation$'), async handle(context, [id], req) {
-      const body = await read(req);
-      if (!Object.keys(body).length) return [200, await workspace.beginGeneration(context, id)];
-      if (body.action === 'sync' && Object.keys(body).length === 1) return [200, await workspace.syncGeneration(context, id)];
-      throw invalidWorkbench();
-    } },
-  ] : [];
   const routes: readonly WorkbenchRoute[] = [
-    ...workspaceRoutes,
-    { method: 'POST', path: new RegExp(sessionPath.source.slice(0, -1) + '/tasks$'), async handle(context, [id], req) {
-      const body = await read(req);
-      const type = workbenchText(body.type);
-      if (!['generation', 'evaluation', 'experiment', 'optimization', 'retest', 'publish'].includes(type)) throw invalidWorkbench();
-      const targetRef = workbenchOptionalText(body.targetRef);
-      const result = await service.registerWorkspaceTask(context, id, type, targetRef, {
-        skillName: workbenchOptionalText(body.skillName),
-        version: body.version === undefined ? undefined : workbenchVersion(String(body.version)),
-      });
-      return [result.reused ? 200 : 201, result];
+    { method: 'GET', path: /^\/optimization\/skill-opt\/sessions\/(wb-native-repair-[a-f0-9]{64})$/, async handle(context, [id]) {
+      if (service.getRetiredRepair) return [200, { session: await service.getRetiredRepair(context, id) }];
     } },
     { method: 'GET', path: new RegExp('^/observation/traces/(' + scope.ids.watchTrace + '[0-9a-f]{16})$'), async handle(context, [id]) {
       if (!service.findWatchTrace) return;
@@ -164,13 +115,13 @@ export function createWorkbenchEvaluationController(
       if (trace) return [200, trace];
     } },
     { method: 'GET', path: staticPath, async handle(context, [name, version], _req, query) {
-      return [200, await service.getStaticEvaluation(context, { name, version: workbenchVersion(version),
-        sessionId: workbenchOptionalText(query.get('sessionId') ?? undefined) })];
+      if (query.has('sessionId')) throw invalidWorkbench();
+      return [200, await service.getStaticEvaluation(context, { name, version: workbenchVersion(version) })];
     } },
     { method: 'POST', path: staticPath, async handle(context, [name, version], req) {
       const key = operationKey(req);
-      const { force, sessionId } = workbenchStaticCommand(await read(req));
-      const data = await service.runStaticEvaluation(context, { name, version: workbenchVersion(version), sessionId }, force, key);
+      const { force } = workbenchStaticCommand(await read(req));
+      const data = await service.runStaticEvaluation(context, { name, version: workbenchVersion(version) }, force, key);
       return [data.kind === 'running' ? 202 : 200, data];
     } },
     { method: 'GET', path: experimentsPath, async handle(context, [name], _req, query) {
@@ -186,38 +137,10 @@ export function createWorkbenchEvaluationController(
       const key = operationKey(req);
       const body = await read(req);
       if (!service.generateTriggerDataset) throw unavailable();
-      return [201, { dataset: await service.generateTriggerDataset(context, name, workbenchOptionalText(body.modelConfigId), key) }];
-    } },
-    { method: 'GET', path: /^\/optimization\/skill-sessions$/, query: query => query.get('kind') === 'workbench', async handle(context, _args, _req, query) {
-      const diagnosisId = query.get('diagnosisId');
-      const sessions = diagnosisId !== null
-        ? await scope.diagnosisCopilot?.list(context, workbenchText(diagnosisId)) ?? []
-        : await service.listSessions(context);
-      return [200, { kind: 'workbench', sessions }];
-    } },
-    { method: 'POST', path: /^\/optimization\/skill-workbench\/sessions$/, async handle(context, _args, req) {
-      const body = await read(req);
-      if (body.diagnosisId !== undefined) {
-        if (!scope.diagnosisCopilot) throw unavailable();
-        return [201, { session: await scope.diagnosisCopilot.importPlan(context, {
-          diagnosisId: workbenchText(body.diagnosisId), skill: reference(body.skill), selection: findingSelection(body.selection),
-        }) }];
-      }
-      return [201, { session: await service.createSession(context, workbenchText(body.title, 120)) }];
-    } },
-    { method: 'GET', path: sessionPath, async handle(context, [id]) {
-      return [200, { session: await service.getSession(context, id) }];
-    } },
-    { method: 'PATCH', path: sessionPath, async handle(context, [id], req) {
-      const body = await read(req);
-      return [200, { session: await service.changeSessionView(context, id, workbenchView(body.activeView)) }];
-    } },
-    { method: 'PUT', path: new RegExp(sessionPath.source.slice(0, -1) + '/context$'), async handle(context, [id], req) {
-      const body = await read(req);
-      const version = typeof body.version === 'number' ? workbenchVersion(String(body.version)) : workbenchVersion(null);
-      const name = workbenchText(body.skillName);
-      return [200, { session: workspace && name !== scope.skillName
-        ? await workspace.bind(context, id, name, version) : await service.bindSession(context, id, name, version) }];
+      const version = body.skillVersion;
+      if (version !== undefined && (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1)) throw invalidWorkbench();
+      return [201, { dataset: await service.generateTriggerDataset(context, name,
+        workbenchOptionalText(body.modelConfigId), key, workbenchOptionalText(body.datasetName, 50), version) }];
     } },
     { method: 'GET', path: new RegExp('^/evaluation/datasets/(' + scope.ids.dataset + '[^/]+)$'), async handle(context, [id], _req, query) {
       const dataset = await service.getDataset(context, id, workbenchOptionalText(query.get('revision') ?? undefined));
@@ -227,88 +150,6 @@ export function createWorkbenchEvaluationController(
       if (scope.native) return;
       return [200, await service.getSkillVersion(context, name, workbenchVersion(version), query.get('includeFiles') === 'true')];
     } },
-    { method: 'GET', path: workbenchOptimization, async handle(context, [id]) {
-      return [200, { optimization: workspace ? await workspace.getOptimization(context, id) : await service.getSessionRepair(context, id) }];
-    } },
-    { method: 'POST', path: workbenchOptimization, async handle(context, [id], req) {
-      const body = await read(req);
-      if (body.action === 'execute-diagnosis-plan' && Object.keys(body).length === 2 && scope.diagnosisCopilot) {
-        return [202, { run: await scope.diagnosisCopilot.start(context, id, workbenchText(body.planId)) }];
-      }
-      if (body.action === 'cancel-diagnosis-run' && Object.keys(body).length === 2 && scope.diagnosisCopilot) {
-        return [200, { run: await scope.diagnosisCopilot.cancel(context, id, workbenchText(body.runId)) }];
-      }
-      if (body.action === 'repair-static-quality') {
-        if (Object.keys(body).length !== 2) throw invalidWorkbench();
-        return [202, await service.repairStaticQuality(context, id, workbenchText(body.staticEvaluationId), operationKey(req))];
-      }
-      if (body.action === 'cancel' && Object.keys(body).length === 2) {
-        if (!service.cancelWorkspaceOptimization) throw unavailable();
-        return [200, await service.cancelWorkspaceOptimization(context, id, workbenchText(body.taskId))];
-      }
-      if (workspace && !Object.keys(body).length) return [200, await workspace.beginOptimization(context, id)];
-      if (workspace && body.action === 'sync' &&
-          (body.sourceKind === 'user' || body.sourceKind === 'evaluation' || body.sourceKind === 'experiment')) {
-        return [200, await workspace.syncOptimization(context, id, { kind: body.sourceKind,
-          experimentId: workbenchOptionalText(body.sourceExperimentId) })];
-      }
-      throw unavailable();
-    } },
-    { method: 'GET', path: /^\/optimization\/skill-sessions$/,
-      query: query => query.get('kind') === 'opt' && (scope.native ? query.has('skillName') && query.has('baseVersion') : query.get('skillName') === scope.skillName),
-      async handle(context, _args, _req, query) {
-        const name = workbenchText(query.get('skillName'));
-        const version = workbenchVersion(query.get('baseVersion'));
-        const [repairs, sessions] = await Promise.all([
-          service.listRepairSessions(context, name, version),
-          version > 0 ? scope.optimization?.listSessions(context, name, version) : undefined,
-        ]);
-        return [200, { kind: 'opt', sessions: [...repairs, ...(sessions ?? [])].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)) }];
-      } },
-    { method: 'GET', path: new RegExp('^/optimization/skill-opt/sessions/' + repairId + '$'), async handle(context, [id]) {
-      return [200, { session: await service.getRepairSession(context, id) }];
-    } },
-    { method: 'GET', path: /^\/optimization\/skill-opt\/plan$/,
-      query: query => query.get('sessionId')?.startsWith(scope.ids.repair) === true,
-      async handle(context, _args, _req, query) {
-        return [200, { plan: await service.getRepairPlan(context, workbenchText(query.get('sessionId'))) }];
-      } },
-    { method: 'GET', path: new RegExp(skillOptimization + '$'), query: query =>
-      !query.has('diagnosisId') && !query.has('downloadDraft') &&
-      (!query.has('downloadCandidate') || query.get('downloadCandidate')!.startsWith(scope.ids.repair)),
-      async handle(context, [name], _req, query) {
-      if (query.has('downloadCandidate')) {
-        if (query.getAll('downloadCandidate').length !== 1 || query.has('sessionId')) throw invalidWorkbench();
-        return [200, await service.downloadRepairCandidate(context, name, workbenchVersion(query.get('version')),
-          workbenchText(query.get('downloadCandidate')))];
-      }
-      return [200, { records: await service.listRepairCandidates(context, { name, version: workbenchVersion(query.get('version')),
-        sessionId: workbenchOptionalText(query.get('sessionId') ?? undefined) }) }];
-    } },
-    { method: 'POST', path: new RegExp(skillOptimization + '/' + repairId + '/retest$'), async handle(context, [name, id], req) {
-      await readEmptyCommand(req);
-      return [200, await service.retestRepairCandidate(context, name, id)];
-    } },
-    { method: 'POST', path: new RegExp(skillOptimization + '/' + repairId + '/publish$'), async handle(context, [name, id], req) {
-      const body = await read(req);
-      if (body.confirmed !== true || body.verificationMode !== 'external' || body.activate !== false || Object.keys(body).length !== 3) {
-        throw invalidWorkbench();
-      }
-      const version = await service.publishRepairCandidate(context, name, id);
-      return [200, { version }];
-    } },
-    { method: 'POST', path: new RegExp(skillOptimization + '/' + repairId + '/abandon$'), async handle(context, [name, id], req) {
-      await readEmptyCommand(req);
-      return [200, { record: await service.abandonRepairCandidate(context, name, id) }];
-    } },
-    { method: 'GET', path: new RegExp('^/optimization/skill-library/' + skillPath + '/optimization-points$'),
-      async handle(context, [name], _req, query) {
-        const version = workbenchVersion(query.get('version'));
-        const issues = scope.optimization && version > 0
-          ? await scope.optimization.listPoints(context, name, version, ['1', 'true'].includes(query.get('includeResolved') ?? ''))
-          : await service.getRepairPoints(context, name, version);
-        return [200, { issues }];
-      } },
     { method: 'PATCH', path: new RegExp(experimentPath + '$'), async handle(context, [id], req) {
       const body = await read(req);
       if (Object.keys(body).length !== 1) throw invalidWorkbench();
@@ -399,10 +240,7 @@ export function createWorkbenchEvaluationController(
       const context = await authorize(req, projectId, requestId);
       const result = await route.handle(context, parts.slice(1).map(pathText), req, url.searchParams);
       if (!result) return false;
-      if (result[1] instanceof Uint8Array) {
-        res.writeHead(result[0], { 'Content-Type': 'application/zip', 'Content-Disposition': 'attachment; filename="skill.zip"', 'Cache-Control': 'no-store' });
-        res.end(result[1]);
-      } else json(res, ...result);
+      json(res, ...result);
       return true;
     }
     return false;

@@ -210,7 +210,7 @@ export function GrayscaleEvaluation({ projectId, skill, version }: { projectId: 
 
   return (
     <>
-      <Link href={skill ? '/skill-eval?' + new URLSearchParams({ skill, ...(version !== undefined && { version: String(version) }) }) : '/skill-workbench'} className="mb-3 self-start text-sm text-primary hover:underline">{t(skill ? 'evaluation.grayscaleEvaluation.backToSkillEvaluation' : 'optimization.skillGenerator.backToWorkbench')}</Link>
+      <Link href={skill ? '/skill-eval?' + new URLSearchParams({ skill, ...(version !== undefined && { version: String(version) }) }) : '/experiments'} className="mb-3 self-start text-sm text-primary hover:underline">{t(skill ? 'evaluation.grayscaleEvaluation.backToSkillEvaluation' : 'evaluation.experimentNavigation.backToList')}</Link>
       <PageHeader title={t('evaluation.grayscaleEvaluation.aBEvaluation')} actions={<>
         <Button size="sm" type="button" onClick={() => {
           if (creating) {

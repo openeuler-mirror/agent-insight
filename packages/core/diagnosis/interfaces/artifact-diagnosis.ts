@@ -1,5 +1,6 @@
 import type { CaseDiagnosisTarget } from './case-diagnosis-service';
 export const artifactDiagnosisSchema = { type: 'diagnosis-artifact-bundle', version: '1' } as const;
+export const triggerDescriptionFile = 'trigger-description.txt';
 export interface ArtifactDiagnosisBundle {
   format: 'agent-insight.diagnosis-artifacts'; version: 1;
   task: Pick<CaseDiagnosisTarget, 'input' | 'actualOutput' | 'referenceOutput' | 'results'>;

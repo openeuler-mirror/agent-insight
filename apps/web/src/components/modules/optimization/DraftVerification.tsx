@@ -1,6 +1,6 @@
 import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { useI18n } from '@/i18n/provider';
-import { isDraftVerification, type OptimizationDraftVerification } from '@/lib/api/modules/optimization/skill-optimization-session';
+import { isDraftVerification, type OptimizationDraftVerification } from '@/lib/modules/optimization/draft-verification';
 
 export function DraftVerification({ verification }: { verification?: OptimizationDraftVerification }) {
   const { t } = useI18n();
@@ -8,7 +8,7 @@ export function DraftVerification({ verification }: { verification?: Optimizatio
   const { restoredPaths, missingReferences, blockingFindings } = verification;
   const passed = !missingReferences.length && !blockingFindings;
   const Icon = passed ? CheckCircle2 : AlertTriangle;
-  const copy = 'optimization.skillOptimizationSessions.';
+  const copy = 'optimization.draftVerification.';
   return <div className="mt-2 min-w-0 space-y-1 break-words text-[11px] [overflow-wrap:anywhere]">
     {restoredPaths.length > 0 && <p className="rounded border border-warning-border bg-warning-subtle px-2 py-1.5 text-warning">
       {t(copy + 'restoredDraftFiles', { files: restoredPaths.join(', ') })}

@@ -1,6 +1,6 @@
 import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { assertSchemaHistory, type SchemaMigration } from '../../../schema/schema-plan';
+import { transactionalUpgrade, type SchemaMigration } from '../../../schema/schema-plan';
 import { migrationTable, openSqlite, sqliteSchemaHistory } from './database';
 
 export async function migrateSqlite(filename: string, plan: readonly SchemaMigration[]): Promise<void> {
@@ -16,9 +16,13 @@ export async function migrateSqlite(filename: string, plan: readonly SchemaMigra
       }
       db.exec(`CREATE TABLE IF NOT EXISTS ${migrationTable} (version TEXT PRIMARY KEY, checksum TEXT NOT NULL)`);
       const history = sqliteSchemaHistory(db);
-      assertSchemaHistory(history, plan);
+      const { renames, pending } = transactionalUpgrade(history, plan);
+      for (const { version, checksum, to } of renames) {
+        const result = db.prepare(`UPDATE ${migrationTable} SET version=? WHERE version=? AND checksum=?`).run(to, version, checksum);
+        if (result.changes !== 1) throw new Error('SQLite migration history changed during upgrade');
+      }
       const insert = db.prepare(`INSERT INTO ${migrationTable} (version, checksum) VALUES (?, ?)`);
-      for (const migration of plan.slice(history.length)) {
+      for (const migration of pending) {
         db.exec(migration.sql);
         insert.run(migration.version, migration.checksum);
       }

@@ -321,7 +321,7 @@ export function TraceImportDialog({ projectId, onClose, onImported }: {
                             />
                         </div>
                         <p className="text-xs text-foreground-muted">
-                            {zh ? '每个文件包含一条根 Trace 及其子 Agent。导入时会重新分配 Trace ID。' : 'Each file contains one root trace and its sub-agents. Import assigns a new trace ID.'}
+                            {t('observation.trace-import.contents')}
                         </p>
                         {items.length > 0 && (
                             <div className="flex items-center justify-between border-b border-border pb-2">
@@ -440,9 +440,10 @@ export function TraceImportDialog({ projectId, onClose, onImported }: {
                                                             {item.result && (
                                                                 <>
                                                                     {item.result.spanCount === undefined
-                                                                        ? (zh
-                                                                            ? ` · ${item.result.executionCount} 条 Trace · ${item.result.subagentCount} 个子 Agent`
-                                                                            : ` · ${item.result.executionCount} trace · ${item.result.subagentCount} subagents`)
+                                                                        ? ' · ' + t('observation.trace-import.counts', {
+                                                                            executionCount: item.result.executionCount,
+                                                                            subagentCount: item.result.subagentCount,
+                                                                        })
                                                                         : ` · ${item.result.spanCount} Span`}
                                                                     {zh ? ' · ID 已重映射' : ' · ID remapped'}
                                                                 </>

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ObservationTraceDetail } from '../../observation/interfaces/trace-service';
 import type { AppendExperimentCase, ManagedExperimentMutationService } from '../interfaces/experiment-management-service';
-import { matchesExperimentTraceAgent } from '../interfaces/experiment-agent-identity';
+import { matchesExperimentTraceAgent, specificWatchAgent } from '../interfaces/experiment-agent-identity';
 import { requestError } from '../validation/evaluation-request-input';
 import { readExperimentCaseInputs } from './experiment-case-context';
 import { canScoreWithoutTraceOutput, evaluateExperimentCase, getExperimentEvaluators } from './experiments';
@@ -47,7 +47,7 @@ export function createManagedExperimentMutations({ records, datasets, evidence, 
     if (prior) return prior;
     const snapshot = await records.read(context, id);
     const plan = editable(snapshot);
-    const sourceAgent = plan.sourceAgent ?? plan.watch;
+    const sourceAgent = plan.sourceAgent ?? specificWatchAgent(plan.watch);
     // The index includes the device-bound enterprise Agent ID even for older generic Jiuwen roots.
     const sources = new Map<string, ExperimentTraceSource>();
     async function loadSources(ids: string[]) {

@@ -1,4 +1,3 @@
-import { archiveZip } from '../../foundation/common/archives/zip';
 import { selectExperimentCasePage } from '../application/experiment-case-page';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ObservationTraceDetail, ObservationTraceSummary } from '../../observation/interfaces/trace-service';
@@ -10,18 +9,15 @@ import type { DatasetCase, DatasetVersion } from '../interfaces/dataset-service'
 import type { CaseResult, ExperimentPlan, ExperimentReport, ExperimentState } from '../interfaces/experiment-service';
 import type {
   WorkbenchAsset, WorkbenchCreatedExperiment, WorkbenchDataset, WorkbenchService,
-  WorkbenchExecutionDetails, WorkbenchExperiment, WorkbenchExperimentDraft, WorkbenchPreset, WorkbenchSession,
+  WorkbenchExecutionDetails, WorkbenchExperiment, WorkbenchExperimentDraft, WorkbenchPreset,
   WorkbenchStaticOverview, WorkbenchStaticRun, WorkbenchTask, WorkbenchStaticIssue,
-  WorkbenchRepairPlan, WorkbenchRepairSession, WorkbenchRepairCandidate,
 } from '../interfaces/workbench-evaluation-service';
 
 export const workbenchMockSkillName = 'workbench-mock-example';
 export const workbenchMockIds = {
-  session: 'workbench-mock-session-',
   dataset: 'workbench-mock-dataset-',
   experiment: 'workbench-mock-experiment-',
   execution: 'workbench-mock-execution-',
-  repair: 'workbench-mock-repair-',
   watchTrace: Buffer.from('watchmoc').toString('hex'),
 } as const;
 
@@ -32,23 +28,6 @@ interface StaticRecord {
   readonly startedAt: number;
   readonly readyAt: number;
   readonly contentHash: string;
-}
-interface RepairRecord {
-  readonly id: string;
-  readonly taskId: string;
-  readonly sessionId: string;
-  readonly asset: WorkbenchAsset;
-  readonly evaluationId: string;
-  readonly startedAt: number;
-  readonly draftAt: number;
-  readonly retestedAt: number;
-  readonly issue: WorkbenchStaticIssue;
-  readonly baselineFiles: Readonly<Record<string, string>>;
-  readonly candidate: string;
-  publication?: Promise<{ version: number }>;
-  publishedVersion?: number;
-  abandoned: boolean;
-  cancelledAt?: number;
 }
 interface ExperimentRecord {
   readonly asset: WorkbenchAsset;
@@ -68,12 +47,9 @@ interface ExperimentRecord {
   run?: { id: string; readyAt: number; cancelled: boolean; caseIds: readonly string[]; index: number; side?: 'a' | 'b'; evaluate: boolean };
 }
 interface WorkbenchState {
-  sessions: Map<string, WorkbenchSession>;
   datasets: Map<string, DatasetVersion & { eligiblePresets: readonly WorkbenchPreset[] }>;
   staticEvaluations: Map<string, StaticRecord>;
   experiments: Map<string, ExperimentRecord>;
-  repairs: Map<string, RepairRecord>;
-  workspaceSkills: Map<string, Readonly<Record<string, string>>>;
   watchTraces: Map<string, ObservationTraceDetail>;
   cancellations: Map<string, { id: string; requestedAt: number; readyAt: number }>;
   operations: Map<string, { input: string; result: unknown }>;
@@ -89,7 +65,7 @@ const target = {
 
 const timestamp = (ms: number) => new Date(ms).toISOString();
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
-const staticKey = (asset: WorkbenchAsset) => JSON.stringify([asset.name, asset.version, asset.sessionId]);
+const staticKey = (asset: WorkbenchAsset) => JSON.stringify([asset.name, asset.version]);
 const skillFiles = (version: number) => ({
   'SKILL.md': '---\nname: ' + workbenchMockSkillName + '\ndescription: Deterministic workbench sample.\n---\n\n# Workbench sample v' + version + '\n\nReturn the matching order status.',
 });
@@ -141,7 +117,7 @@ function sampleDataset(id: string, time: number, trigger: boolean) {
 
 function summarizeDataset(dataset: ReturnType<typeof sampleDataset> | (DatasetVersion & { eligiblePresets: readonly WorkbenchPreset[] })): WorkbenchDataset {
   const { id, revision, digest, name, caseCount, eligiblePresets } = dataset;
-  return { id, revision, digest, name, caseCount, eligiblePresets };
+  return { id, revision, digest, name, caseCount, eligiblePresets, datasetKind: 'ideal_output' };
 }
 
 export function createWorkbenchEvaluationMock(options: {
@@ -152,7 +128,6 @@ export function createWorkbenchEvaluationMock(options: {
   readDataset?: (context: CallContext, id: string, revision: string) => Promise<DatasetVersion>;
   readSkillVersion?: (context: CallContext, name: string, version: number) => Promise<{ content: string }>;
   readCatalogVersion?: WorkbenchService['getSkillVersion'];
-  publishRepairVersion?: (context: CallContext, name: string, files: Readonly<Record<string, string>>) => Promise<{ version: number }>;
 } = {}): WorkbenchService {
   const states = new Map<string, WorkbenchState>();
   const now = options.now ?? Date.now;
@@ -163,18 +138,10 @@ export function createWorkbenchEvaluationMock(options: {
     const key = JSON.stringify([context.projectId, context.principalId]);
     const existing = states.get(key);
     if (existing) return existing;
-    const id = workbenchMockIds.session + 'example';
-    const sample: WorkbenchSession = {
-      id, title: 'Workbench Mock', skillName: workbenchMockSkillName, workVersion: 1, source: 'management',
-      stage: 'ready', activeView: 'detail', updatedAt: timestamp(now()), files: skillFiles(1), messages: [], tasks: [],
-    };
-    const blockedId = workbenchMockIds.session + 'static-repair';
-    const blocked: WorkbenchSession = { ...sample, id: blockedId, title: 'Workbench Static Repair',
-      workVersion: 2, activeView: 'evaluation', files: skillFiles(2) };
     const dataset = sampleDataset(workbenchMockIds.dataset + 'example', now(), false);
     const state: WorkbenchState = {
-      sessions: new Map([[id, sample], [blockedId, blocked]]), datasets: new Map([[dataset.id, dataset]]), staticEvaluations: new Map(),
-      experiments: new Map(), repairs: new Map(), workspaceSkills: new Map(), watchTraces: new Map(), operations: new Map(), cancellations: new Map(),
+      datasets: new Map([[dataset.id, dataset]]), staticEvaluations: new Map(),
+      experiments: new Map(), watchTraces: new Map(), operations: new Map(), cancellations: new Map(),
     };
     states.set(key, state);
     return state;
@@ -184,18 +151,9 @@ export function createWorkbenchEvaluationMock(options: {
     if (name !== workbenchMockSkillName || version !== undefined && !versions.includes(version)) throw notFound('Mock Skill version not found.');
   }
 
-  function findSession(state: WorkbenchState, id: string) {
-    const session = state.sessions.get(id);
-    if (!session) throw notFound('Workbench session not found.');
-    return session;
-  }
-
-  function assertAsset(state: WorkbenchState, asset: WorkbenchAsset) {
-    if (!state.workspaceSkills.has(JSON.stringify([asset.name, asset.version]))) assertSkill(asset.name, asset.version);
-    if (asset.sessionId) {
-      const session = findSession(state, asset.sessionId);
-      if (session.skillName !== asset.name || session.workVersion !== asset.version) throw conflict('The session uses a different Skill version.');
-    }
+  function assertAsset(asset: WorkbenchAsset) {
+    if (asset.sessionId) throw notFound('Mock Skill version not found.');
+    assertSkill(asset.name, asset.version);
   }
 
   function staticTask(record: StaticRecord, time: number): WorkbenchTask {
@@ -208,9 +166,8 @@ export function createWorkbenchEvaluationMock(options: {
     };
   }
 
-  function contentHash(asset: WorkbenchAsset, state: WorkbenchState) {
-    const files = asset.sessionId ? findSession(state, asset.sessionId).files :
-      state.workspaceSkills.get(JSON.stringify([asset.name, asset.version])) ?? skillFiles(asset.version);
+  function contentHash(asset: WorkbenchAsset) {
+    const files = skillFiles(asset.version);
     return digest(canonicalJson(files));
   }
 
@@ -220,9 +177,9 @@ export function createWorkbenchEvaluationMock(options: {
       suggestedFix: 'Describe the missing-order fallback explicitly.' };
   }
 
-  function staticOverview(asset: WorkbenchAsset, state: WorkbenchState, record?: StaticRecord): WorkbenchStaticOverview {
+  function staticOverview(asset: WorkbenchAsset, record?: StaticRecord): WorkbenchStaticOverview {
     const completed = record && record.readyAt <= now();
-    const currentHash = contentHash(asset, state);
+    const currentHash = contentHash(asset);
     const stale = record && record.contentHash !== currentHash;
     const blocked = completed && !stale && asset.name === workbenchMockSkillName && asset.version === 2;
     return {
@@ -234,29 +191,6 @@ export function createWorkbenchEvaluationMock(options: {
         scores: { scores: { clarity: 90, completeness: blocked ? 54 : 86 } }, issues: blocked ? [qualityIssue(record)] : [],
       } : null,
     };
-  }
-
-  function currentRepair(state: WorkbenchState, session: WorkbenchSession) {
-    return [...state.repairs.values()].reverse().find(repair => repair.sessionId === session.id && !repair.abandoned && repair.cancelledAt === undefined &&
-      repair.asset.name === session.skillName && repair.asset.version === session.workVersion);
-  }
-
-  function sessionView(state: WorkbenchState, id: string): WorkbenchSession {
-    const session = findSession(state, id);
-    const time = now();
-    const staticTasks = [...state.staticEvaluations.values()].filter(({ asset }) =>
-      asset.sessionId ? asset.sessionId === id : session.skillName === asset.name && session.workVersion === asset.version,
-    ).map(record => staticTask(record, time));
-    const experimentTasks: WorkbenchTask[] = [...state.experiments.values()].filter(item => item.asset.sessionId === id).map(item => ({
-      id: item.experiment.id, type: 'experiment', status: experimentView(item, time).status,
-      skillName: item.asset.name, version: item.asset.version, resultId: item.experiment.id,
-      createdAt: item.experiment.createdAt,
-      updatedAt: item.run ? timestamp(Math.min(item.run.readyAt, time)) : item.experiment.createdAt,
-    }));
-    const repairTasks = [...state.repairs.values()].filter(repair => repair.sessionId === id).map(repair => repairTask(repair));
-    const tasks = [...session.tasks, ...staticTasks, ...experimentTasks, ...repairTasks];
-    return structuredClone({ ...session, tasks, optSessionId: currentRepair(state, session)?.id ?? session.optSessionId,
-      stage: tasks.some(task => task.status === 'running') ? 'busy' : session.stage });
   }
 
   function datasetVersion(state: WorkbenchState, id: string, revision?: string) {
@@ -294,7 +228,7 @@ export function createWorkbenchEvaluationMock(options: {
   }
 
   function createRecord(state: WorkbenchState, asset: WorkbenchAsset, draft: WorkbenchExperimentDraft): ExperimentRecord {
-    assertAsset(state, asset);
+    assertAsset(asset);
     if ('executionTarget' in draft) {
       if (draft.executionTarget !== target.key || draft.model && !target.models.includes(draft.model)) throw invalidWorkbench();
       if (draft.preset === 'trigger' && !draft.model) throw invalidWorkbench();
@@ -520,160 +454,9 @@ export function createWorkbenchEvaluationMock(options: {
     };
   }
 
-  function findRepair(state: WorkbenchState, id: string) {
-    const repair = state.repairs.get(id);
-    if (!repair) throw notFound('Mock repair session not found.');
-    return repair;
-  }
-
-  function repairTask(repair: RepairRecord): WorkbenchTask {
-    const done = now() >= repair.retestedAt;
-    return { id: repair.taskId, type: 'optimization', status: repair.cancelledAt !== undefined ? 'cancelled' : done ? 'completed' : 'running', resultId: repair.id,
-      skillName: repair.asset.name, version: repair.asset.version, createdAt: timestamp(repair.startedAt),
-      updatedAt: timestamp(repair.cancelledAt ?? (done ? repair.retestedAt : Math.min(now(), repair.draftAt))) };
-  }
-
-  function repairSession(repair: RepairRecord): WorkbenchRepairSession {
-    const drafted = (repair.cancelledAt ?? now()) >= repair.draftAt;
-    return {
-      id: repair.id, title: 'Mock static quality repair', skillName: repair.asset.name, baseVersion: repair.asset.version,
-      updatedAt: repairTask(repair).updatedAt,
-      messages: [
-        { id: repair.id + ':request', role: 'user', content: repair.issue.summary },
-        ...(drafted ? [{ id: repair.id + ':draft', role: 'agent' as const, content: 'Drafted a missing-order fallback for the mock Skill.' }] : []),
-      ],
-      iterations: drafted ? [{ draftNumber: 1, summary: 'Define the missing-order fallback',
-        files: { 'SKILL.md': repair.candidate }, resolvedIssueIds: [repair.issue.id] }] : [],
-    };
-  }
-
-  function repairCandidate(repair: RepairRecord): WorkbenchRepairCandidate {
-    const time = now();
-    const drafted = (repair.cancelledAt ?? time) >= repair.draftAt;
-    return { id: repair.id, baseVersion: repair.asset.version, candidateVersionLabel: 'v' + repair.asset.version + '-repair',
-      status: repair.publishedVersion !== undefined ? 'published' : repair.cancelledAt !== undefined ? 'optimization_cancelled' :
-        repair.abandoned ? 'abandoned' : time >= repair.retestedAt ? 'retest_passed' : drafted ? 'retesting' : 'optimizing',
-      publishedVersion: repair.publishedVersion, summary: repair.issue.suggestedFix ?? repair.issue.summary, hasRetestableSource: true,
-      diff: drafted ? [{ path: 'SKILL.md', before: repair.baselineFiles['SKILL.md'], after: repair.candidate }] : undefined };
-  }
-
   return {
-    async repairStaticQuality(context, sessionId, evaluationId, key) {
-      const state = workspace(context);
-      const session = findSession(state, sessionId);
-      let reusedRepair = false;
-      const operation = runOnce(state, 'static-repair:' + sessionId, key, evaluationId, () => {
-        const record = [...state.staticEvaluations.values()].find(value => value.id === evaluationId);
-        if (!record || record.asset.name !== session.skillName || record.asset.version !== session.workVersion
-            || (record.asset.sessionId && record.asset.sessionId !== sessionId)
-            || record.contentHash !== contentHash({ ...record.asset, sessionId }, state)
-            || staticOverview(record.asset, state, record).gate.state !== 'blocked') {
-          throw conflict('The referenced static evaluation is no longer current or has no high-risk issues to repair.');
-        }
-        const existing = [...state.repairs.values()].find(repair =>
-          repair.sessionId === sessionId && repair.evaluationId === evaluationId && !repair.abandoned && repair.cancelledAt === undefined);
-        if (existing) {
-          reusedRepair = true;
-          return existing.id;
-        }
-        const pending = [...state.repairs.values()].some(repair =>
-          repair.sessionId === sessionId && now() < repair.retestedAt && !repair.abandoned && repair.cancelledAt === undefined);
-        if (pending) throw conflict('A repair is already running for this session.');
-        const id = workbenchMockIds.repair + randomUUID();
-        const time = now();
-        const baseline = session.files['SKILL.md'];
-        state.repairs.set(id, { id, sessionId, evaluationId, taskId: randomUUID(), asset: structuredClone(record.asset),
-          startedAt: time, draftAt: time + delay, retestedAt: time + 2 * delay, issue: qualityIssue(record),
-          baselineFiles: structuredClone(session.files), candidate: baseline + '\n\nIf the order cannot be found, report that its status is unavailable. Do not infer an order status.',
-          abandoned: false });
-        return id;
-      });
-      const repair = findRepair(state, operation.result);
-      return { optSessionId: repair.id, task: repairTask(repair), session: sessionView(state, sessionId),
-        reused: operation.reused || reusedRepair };
-    },
     async findWatchTrace(context, traceId) {
       return workspace(context).watchTraces.get(traceId);
-    },
-    async getSessionRepair(context, sessionId) {
-      const state = workspace(context);
-      const repair = currentRepair(state, findSession(state, sessionId));
-      if (!repair) throw notFound('Mock repair session not found.');
-      return { id: repair.id };
-    },
-    async listRepairSessions(context, name, baseVersion) {
-      assertSkill(name, baseVersion);
-      return [...workspace(context).repairs.values()].reverse().filter(repair =>
-        repair.asset.name === name && repair.asset.version === baseVersion).map(repair => {
-        const { messages, iterations, ...summary } = repairSession(repair);
-        return summary;
-      });
-    },
-    async getRepairSession(context, id) {
-      return repairSession(findRepair(workspace(context), id));
-    },
-    async getRepairPlan(context, id) {
-      const repair = findRepair(workspace(context), id);
-      const drafted = (repair.cancelledAt ?? now()) >= repair.draftAt;
-      return { id: id + ':plan', status: repair.cancelledAt !== undefined ? 'failed' : drafted ? 'applied' : 'running',
-        items: [{ id: repair.issue.id, rank: 1, title: repair.issue.summary, rationale: repair.issue.evidence ?? '',
-          route: 'core', targetFile: 'SKILL.md', status: drafted ? 'applied' : 'pending' }] } satisfies WorkbenchRepairPlan;
-    },
-    async downloadRepairCandidate(context, name, version, id) {
-      const repair = findRepair(workspace(context), id);
-      if (repair.asset.name !== name || repair.asset.version !== version || repairCandidate(repair).status !== 'retest_passed') {
-        throw notFound('Mock repair candidate not found.');
-      }
-      return archiveZip({ ...repair.baselineFiles, 'SKILL.md': repair.candidate });
-    },
-    async listRepairCandidates(context, asset) {
-      const state = workspace(context);
-      assertAsset(state, asset);
-      return [...state.repairs.values()].reverse().filter(repair => repair.asset.name === asset.name &&
-        repair.asset.version === asset.version && (!asset.sessionId || repair.sessionId === asset.sessionId)).map(repairCandidate);
-    },
-    async getRepairPoints(context, name, version) {
-      assertSkill(name, version);
-      const state = workspace(context);
-      return [...state.staticEvaluations.values()].filter(record => record.asset.name === name && record.asset.version === version &&
-        staticOverview(record.asset, state, record).gate.state === 'blocked').map(record => {
-        const issue = qualityIssue(record);
-        return { ...issue, category: issue.dimension, improvementSuggestion: issue.suggestedFix };
-      });
-    },
-    async retestRepairCandidate(context, name, id) {
-      assertSkill(name);
-      const repair = findRepair(workspace(context), id);
-      if (repair.publication || repair.abandoned || repair.cancelledAt !== undefined || now() < repair.retestedAt) {
-        throw conflict('The candidate is not available for a mock retest.');
-      }
-      return { experimentId: null, sourceScore: 54, candidateScore: 94, passed: true };
-    },
-    async publishRepairCandidate(context, name, id) {
-      const { publishRepairVersion } = options;
-      if (!publishRepairVersion) throw workbenchError('WORKBENCH_MOCK_COMMAND_NOT_SUPPORTED', 'The Skill catalog is unavailable in the mock.', 'unsupported-operation');
-      const repair = findRepair(workspace(context), id);
-      if (repair.asset.name !== name) throw notFound('Workbench repair not found.');
-      if (repair.abandoned || repair.cancelledAt !== undefined || now() < repair.retestedAt) {
-        throw conflict('The repair must pass its mock retest before publication.');
-      }
-      repair.publication ??= publishRepairVersion(context, name, { ...repair.baselineFiles, 'SKILL.md': repair.candidate })
-        .then(({ version }) => {
-          repair.publishedVersion = version;
-          return { version };
-        }).catch(error => {
-          repair.publication = undefined;
-          throw error;
-        });
-      return repair.publication;
-    },
-    async abandonRepairCandidate(context, name, id) {
-      assertSkill(name);
-      const repair = findRepair(workspace(context), id);
-      if (repair.publication) throw conflict('A publishing or published candidate cannot be abandoned.');
-      if (now() < repair.retestedAt) throw conflict('The candidate is still being generated or retested.');
-      repair.abandoned = true;
-      return repairCandidate(repair);
     },
     async renameExperiment(context, experimentId, name) {
       const record = findExperiment(workspace(context), experimentId);
@@ -689,12 +472,12 @@ export function createWorkbenchEvaluationMock(options: {
     },
     async getStaticEvaluation(context, asset) {
       const state = workspace(context);
-      assertAsset(state, asset);
-      return staticOverview(asset, state, state.staticEvaluations.get(staticKey(asset)));
+      assertAsset(asset);
+      return staticOverview(asset, state.staticEvaluations.get(staticKey(asset)));
     },
     async runStaticEvaluation(context, asset, force, key) {
       const state = workspace(context);
-      assertAsset(state, asset);
+      assertAsset(asset);
       const storageKey = staticKey(asset);
       let reusedRecord = false;
       const { result: record, reused } = runOnce(state, 'static:' + storageKey, key, force, () => {
@@ -705,16 +488,16 @@ export function createWorkbenchEvaluationMock(options: {
         }
         const time = now();
         const created = { id: randomUUID(), taskId: randomUUID(), startedAt: time, readyAt: time + delay, asset: structuredClone(asset),
-          contentHash: contentHash(asset, state) };
+          contentHash: contentHash(asset) };
         state.staticEvaluations.set(storageKey, created);
         return created;
       });
-      const overview = staticOverview(asset, state, record);
+      const overview = staticOverview(asset, record);
       return { kind: record.readyAt > now() ? 'running' : 'done', overview, task: staticTask(record, now()), reused: reused || reusedRecord } satisfies WorkbenchStaticRun;
     },
     async listExperiments(context, asset, reuseFromId) {
       const state = workspace(context);
-      assertAsset(state, asset);
+      assertAsset(asset);
       clearFinishedCancellations(state);
       const relevant = [...state.experiments.values()].filter(record =>
         record.asset.name === asset.name && record.asset.version === asset.version);
@@ -736,100 +519,16 @@ export function createWorkbenchEvaluationMock(options: {
         experiment: experimentView(record, now()), grayscaleTaskId: record.experiment.grayscaleTaskId, selectedCaseIds: record.caseIds,
       }) satisfies WorkbenchCreatedExperiment;
     },
-    async generateTriggerDataset(context, skillName, modelConfigId, key) {
-      assertSkill(skillName);
+    async generateTriggerDataset(context, skillName, modelConfigId, key, datasetName, skillVersion) {
+      assertSkill(skillName, skillVersion);
       const state = workspace(context);
-      return runOnce(state, 'trigger-dataset:' + skillName, key, modelConfigId, () => {
+      return runOnce(state, 'trigger-dataset:' + skillName, key, { modelConfigId, datasetName, skillVersion }, () => {
         const dataset = sampleDataset(workbenchMockIds.dataset + randomUUID(), now(), true);
+        if (datasetName) dataset.name = datasetName;
+        if (skillVersion) dataset.tags = ['skill-trigger', 'skill-version:' + skillVersion];
         state.datasets.set(dataset.id, dataset);
         return summarizeDataset(dataset);
       }).result;
-    },
-    async listSessions(context) {
-      const state = workspace(context);
-      return [...state.sessions.keys()].map(id => {
-        const { id: sessionId, title, skillName, workVersion, stage, source, updatedAt } = sessionView(state, id);
-        return { id: sessionId, title, skillName, workVersion, stage, source, updatedAt };
-      });
-    },
-    async createSession(context, title) {
-      const state = workspace(context);
-      const id = workbenchMockIds.session + randomUUID();
-      const session: WorkbenchSession = { id, title, skillName: null, workVersion: null, source: null, activeView: 'detail',
-        stage: 'empty', updatedAt: timestamp(now()), files: {}, tasks: [], messages: [] };
-      state.sessions.set(id, session);
-      return sessionView(state, id);
-    },
-    async getSession(context, id) {
-      return sessionView(workspace(context), id);
-    },
-    async bindSession(context, id, name, version) {
-      assertSkill(name, version);
-      const state = workspace(context);
-      const session = findSession(state, id);
-      state.sessions.set(id, { ...session, skillName: name, workVersion: version, source: 'management', stage: 'ready',
-        updatedAt: timestamp(now()), files: skillFiles(version) });
-      return sessionView(state, id);
-    },
-    async attachWorkspaceSkill(context, id, attachment) {
-      const state = workspace(context);
-      const { name, version, source, files } = attachment;
-      const current = findSession(state, id);
-      if (sessionView(state, id).stage === 'busy') throw conflict('Wait for the active workbench task.');
-      state.workspaceSkills.set(JSON.stringify([name, version]), structuredClone(files));
-      const bound = current.skillName === name && current.workVersion === version;
-      state.sessions.set(id, { ...current, skillName: name, workVersion: version, files: structuredClone(files),
-        source, stage: 'ready', updatedAt: timestamp(now()), optSessionId: bound ? current.optSessionId : undefined });
-      return sessionView(state, id);
-    },
-    async linkWorkspaceSession(context, id, kind, relatedId) {
-      const state = workspace(context);
-      const session = findSession(state, id);
-      const field = kind === 'generator' ? 'generatorSessionId' : 'optSessionId';
-      if (session[field] && session[field] !== relatedId) throw conflict('The workbench session is already linked.');
-      state.sessions.set(id, { ...session, [field]: relatedId, updatedAt: timestamp(now()) });
-      return sessionView(state, id);
-    },
-    async cancelWorkspaceOptimization(context, sessionId, taskId) {
-      const state = workspace(context);
-      const session = findSession(state, sessionId);
-      const repair = [...state.repairs.values()].find(item => item.sessionId === sessionId && item.taskId === taskId);
-      if (repair) {
-        if (repair.cancelledAt !== undefined) return { kind: 'settled', status: 'cancelled' };
-        if (now() >= repair.retestedAt) return { kind: 'settled', status: 'done' };
-        repair.cancelledAt = now();
-        return { kind: 'settled', status: 'cancelled' };
-      }
-      const task = session.tasks.find(item => item.id === taskId && item.type === 'optimization');
-      if (!task) throw notFound('Workbench optimization task not found.');
-      if (task.status === 'done' || task.status === 'failed' || task.status === 'cancelled') {
-        return { kind: 'settled', status: task.status };
-      }
-      const time = timestamp(now());
-      state.sessions.set(sessionId, { ...session, updatedAt: time,
-        tasks: session.tasks.map(item => item.id === taskId ? { ...item, status: 'cancelled', updatedAt: time } : item) });
-      return { kind: 'settled', status: 'cancelled' };
-    },
-    async registerWorkspaceTask(context, id, type, targetRef, expected) {
-      const state = workspace(context);
-      const session = findSession(state, id);
-      if (expected?.skillName !== undefined && expected.skillName !== session.skillName ||
-          expected?.version !== undefined && expected.version !== session.workVersion) throw conflict('The task does not match the current Skill.');
-      const current = session.tasks.find(task => task.type === type && task.targetRef === targetRef &&
-        (task.status === 'pending' || task.status === 'running'));
-      if (current) return { task: structuredClone(current), reused: true, blocked: sessionView(state, id).stage === 'busy' };
-      if (!session.skillName || session.workVersion === null) throw conflict('Link a Skill before registering a workbench task.');
-      if (session.tasks.length >= 64) throw conflict('The workbench task registry is full.');
-      const time = timestamp(now());
-      const task: WorkbenchTask = { id: 'workbench-mock-task-' + randomUUID(), type, status: 'pending',
-        skillName: session.skillName, version: session.workVersion, targetRef, createdAt: time, updatedAt: time };
-      state.sessions.set(id, { ...session, tasks: [...session.tasks, task], updatedAt: time });
-      return { task: structuredClone(task), reused: false, blocked: sessionView(state, id).stage === 'busy' };
-    },
-    async changeSessionView(context, id, activeView) {
-      const state = workspace(context);
-      state.sessions.set(id, { ...findSession(state, id), activeView, updatedAt: timestamp(now()) });
-      return sessionView(state, id);
     },
     async getDataset(context, id, revision) {
       const { eligiblePresets, ...dataset } = datasetVersion(workspace(context), id, revision);

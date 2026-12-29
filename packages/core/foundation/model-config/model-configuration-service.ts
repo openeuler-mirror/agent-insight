@@ -18,6 +18,8 @@ export interface ModelUsage {
   maxOutputTokens?: number;
   durationMs: number;
   finishReason?: string;
+  failureCode?: string;
+  transportCode?: string;
   inputTokens?: number;
   outputTokens?: number;
   reasoningTokens?: number;
@@ -138,6 +140,8 @@ export interface ModelProxySummary {
 }
 
 export interface ModelForwardOptions extends ModelCallMetadata {
+  /** Preserve HTTP status and retryability for callers with an attempt policy. */
+  readonly reportHttpErrors?: boolean;
   readonly maxOutputTokens?: number;
   readonly timeoutMs?: number;
 }

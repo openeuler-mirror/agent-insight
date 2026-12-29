@@ -7,7 +7,7 @@ import { Button } from '@/components/shared/ui/button';
 import { ColumnResize } from '@/components/shared/ui/ColumnResize';
 import { StatusBadge, type StatusKind } from '@/components/shared/feedback/StatusBadge';
 import { PageContent } from '@/components/shared/layout/PageContainer';
-import { traceListSelectionId, traceProductSourceLabel, type ExecutionTag, type TraceRun } from '@/lib/api/modules/observation/trace-operations';
+import { traceAgentLabel, traceListSelectionId, traceProductSourceLabel, type ExecutionTag, type TraceRun } from '@/lib/api/modules/observation/trace-operations';
 import type { TraceTag } from '@/lib/api/modules/observation/version-management';
 import { TraceListTagCell } from './TraceListTagCell';
 import { TraceFrameworkTag, TraceSystemTag } from './TraceSystemTag';
@@ -211,7 +211,7 @@ export function TraceListTable({ projectId, items, loading, total, selection, sh
         return <span className="block truncate" title={task}>{task}</span>;
       }
       case 'agent': {
-        const agent = evaluationPublicText(item.agentLabel || item.agentName || item.agents?.[0] || item.framework || item.platform || '—');
+        const agent = evaluationPublicText(traceAgentLabel(item, t));
         const source = traceProductSourceLabel(item.sourceKind);
         return <>
           <span className="block truncate" title={agent}>{agent}</span>
@@ -241,8 +241,8 @@ export function TraceListTable({ projectId, items, loading, total, selection, sh
         const multiAgent = new Set(item.agents?.filter(Boolean)).size > 1;
         return <div className="flex flex-wrap gap-1">
           {item.isSubagent ? <span title={item.subagentName || item.subagentType}
-            className="rounded-sm border border-primary-border bg-primary-subtle px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-primary">SUB</span>
-            : multiAgent && <TraceSystemTag icon={Users} accent>Multi-Agent</TraceSystemTag>}
+            className="rounded-sm border border-primary-border bg-primary-subtle px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-primary">{t('common.childAgent')}</span>
+            : multiAgent && <TraceSystemTag icon={Users} accent>{t('common.multiAgent')}</TraceSystemTag>}
           {!!item.skills?.some(Boolean) && <TraceSystemTag icon={Layers} accent>Skills</TraceSystemTag>}
           <TraceFrameworkTag framework={item.framework} />
         </div>;

@@ -78,7 +78,7 @@ export interface SpecializedEvaluationService extends OwnedEvaluationStopService
   readTriggerSets(context: CallContext, name: string, versionId?: string): Promise<{ readonly set: TriggerSet | null; readonly versions: readonly Omit<TriggerSet, 'items'>[] }>;
   saveTriggerSet(context: CallContext, name: string, draft: TriggerSetDraft, operationKey: string): Promise<TriggerSet>;
   uploadTriggerSet(context: CallContext, name: string, items: readonly TriggerCaseDraft[], note: string | undefined, operationKey: string): Promise<TriggerSet>;
-  draftTriggerSet(context: CallContext, name: string, modelConfigId: string | undefined, operationKey: string): Promise<TriggerSet>;
+  draftTriggerSet(context: CallContext, name: string, modelConfigId: string | undefined, operationKey: string, skillVersion?: number): Promise<TriggerSet>;
   deleteTriggerSets(context: CallContext, name: string): Promise<void>;
   listTriggerRuns(context: CallContext, name: string, version?: number, limit?: number): Promise<readonly TriggerEvaluationRun[]>;
   startTrigger(context: CallContext, name: string, command: TriggerRunCommand, operationKey: string): Promise<TriggerEvaluationRun>;

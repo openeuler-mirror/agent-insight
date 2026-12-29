@@ -15,6 +15,7 @@ x-platform-api: &platform-api
     CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
     WEB_PORT: ${WEB_PORT:-4311}
     PLATFORM_PUBLIC_URL: ${PLATFORM_PUBLIC_URL:-}
+    EVALUATION_HARBOR_STORE: ${EVALUATION_HARBOR_STORE:-/data/harbor}
     EVALUATION_HARBOR_IMPORTS: ${EVALUATION_HARBOR_IMPORTS:-}
   volumes:
     - platform-data:/data
@@ -65,7 +66,7 @@ services:
     image: ${AGENT_INSIGHT_WEB_IMAGE:-agent-insight-web:local}
     environment:
       AGENT_INSIGHT_INFERENCE_ANALYSIS_ORIGIN: ${AGENT_INSIGHT_INFERENCE_ANALYSIS_ORIGIN:-}
-    # Share the API loopback so the built Web rewrite also works for local HTTP.
+    # Web reaches the API at its default loopback address in this shared network.
     network_mode: service:api
     depends_on:
       api:

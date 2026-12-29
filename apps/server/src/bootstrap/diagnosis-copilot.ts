@@ -1,18 +1,15 @@
 import type { AgentRuntime } from '../../../../packages/core/foundation/agent-runtime/interfaces/agent-runtime';
-import { randomUUID } from 'node:crypto';
 import type { CallContext, WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import type { TransactionRunner } from '../../../../packages/core/foundation/storage/interfaces/transactional/session';
-import type { WorkbenchTransactionalRecords } from '../../../../packages/core/evaluation/interfaces/internal/workbench-native-records';
-import { workbenchNativeIds } from '../../../../packages/core/evaluation/application/workbench-native';
 import type {
-  ClaimedEvaluationTask, EvaluationTaskRecord, EvaluationTaskRecords, EvaluationTaskTransactionalRecords,
+  ClaimedEvaluationTask, EvaluationTaskRecords, EvaluationTaskTransactionalRecords,
 } from '../../../../packages/core/evaluation/interfaces/internal/evaluation-task-records';
 import type {
-  OptimizationSessionTransactionalRecords, StoredOptimizationSession,
+  OptimizationSessionTransactionalRecords,
 } from '../../../../packages/core/optimization/interfaces/internal/skill-optimization-sessions';
 import { registerTransactions } from '../../../../packages/core/foundation/storage/runtime/operation-host';
 import {
-  confirmedDiagnosisPlan, createDiagnosisCopilot, diagnosisOptimizationKind as kind, diagnosisRunActive, runDiagnosisPlan,
+  diagnosisOptimizationKind as kind, runDiagnosisPlan,
 } from '../../../../packages/core/optimization/application/diagnosis-copilot';
 import type {
   DiagnosisRunDraft, DiagnosisRunEvent, DiagnosisRunInput,
@@ -20,9 +17,9 @@ import type {
 import type { ApiError } from '../../../../packages/core/foundation/common/errors/safe-error';
 import { diagnosisCandidate } from '../../../../packages/core/optimization/application/skill-candidates';
 import type {
-  CandidateTransactionalRecords, OptimizationDiagnosis, StoredCandidate,
+  CandidateTransactionalRecords, StoredCandidate,
 } from '../../../../packages/core/optimization/interfaces/internal/skill-candidates';
-import type { CandidateRetest, DiagnosisOptimizationRun, SkillFiles, SkillReference } from '../../../../packages/core/optimization/interfaces/skill-optimization-service';
+import type { CandidateRetest, SkillFiles, SkillReference } from '../../../../packages/core/optimization/interfaces/skill-optimization-service';
 import { missing, skillWorkspaceError } from '../../../../packages/core/optimization/validation/skill-workspace-input';
 import { scanWorkbenchStatic } from '../../../../packages/core/evaluation/application/workbench-static-check';
 
@@ -30,18 +27,9 @@ type DiagnosisOutcome = { draft: DiagnosisRunDraft; candidate: StoredCandidate }
 
 const lostLease = Symbol('diagnosis-optimization-lease-lost');
 
-function runView(task: EvaluationTaskRecord): DiagnosisOptimizationRun {
-  const history = task.view as Array<DiagnosisOptimizationRun['events'][number] | { kind: 'restart'; sequence: number }>;
-  const offset = history.reduce((start, event, index) => event.kind === 'restart' ? index + 1 : start, 0);
-  const events = history.slice(offset) as DiagnosisOptimizationRun['events'];
-  return { id: task.id, state: task.state, events, error: task.error,
-    candidateId: (task.result as { candidateId?: string } | undefined)?.candidateId };
-}
-
+// Finish already queued diagnosis jobs without accepting new workbench sessions.
 export function composeDiagnosisCopilot(options: {
-  projectId: string;
   runner: TransactionRunner<WorkspaceContext>;
-  workbench: WorkbenchTransactionalRecords;
   sessions: OptimizationSessionTransactionalRecords;
   tasks: EvaluationTaskTransactionalRecords;
   candidates: CandidateTransactionalRecords;
@@ -49,33 +37,10 @@ export function composeDiagnosisCopilot(options: {
   reportRetestError(error: unknown, context: WorkspaceContext, runId: string): ApiError;
   runtime?: Pick<AgentRuntime, 'runWorkspace'>;
   instructions: string;
-  diagnose(context: WorkspaceContext, id: string): Promise<OptimizationDiagnosis>;
   resolveVersion(context: CallContext, asset: SkillReference): Promise<{ name: string; version: number; files: SkillFiles }>;
 }) {
-  const { workbench, sessions, tasks } = options;
+  const { sessions, tasks } = options;
   const storage = registerTransactions(options.runner, 'workspace', 'optimization.diagnosis-copilot');
-  const insert = storage.transaction('import-plan', async (db, context, row: StoredOptimizationSession, files: SkillFiles) => {
-    const id = row.diagnosisSource!.workbenchId;
-    if (!await sessions.insertIn(db, context, row)) return workbench.getSessionIn(db, context, id);
-    return workbench.createSessionIn(db, context, {
-      id, diagnosisId: row.diagnosisSource!.id, title: row.title, skillName: row.skillName, workVersion: row.baseVersion, activeView: 'optimization',
-      optSessionId: row.id, stage: 'ready', source: 'management', updatedAt: row.updatedAt, files, messages: [], tasks: [],
-    });
-  });
-  const start = storage.transaction('confirm-plan', (db, context, sessionId: string, workbenchId: string, planId: string) =>
-    sessions.updateIn(db, context, sessionId, async row => {
-      if (row.diagnosisSource?.workbenchId !== workbenchId || row.plan?.id !== planId) throw missing();
-      const prior = row.diagnosisRunId && await tasks.readIn(db, context, kind, row.diagnosisRunId);
-      if (prior && (diagnosisRunActive(prior.state) || prior.state === 'succeeded')) return runView(prior);
-      if (!options.runtime) throw skillWorkspaceError('OPTIMIZATION_RUNTIME_REQUIRED', 'unsupported-operation',
-        'Configure the platform Agent runtime before confirming a diagnosis optimization plan.');
-      const input = confirmedDiagnosisPlan(row, planId);
-      const id = 'skill-opt-run-' + randomUUID();
-      const task = await tasks.enqueueIn(db, context, { id, kind, scopeKey: row.id, key: id,
-        fingerprint: planId, input, view: [] });
-      row.diagnosisRunId = task.id;
-      return runView(task);
-    }));
   const finish = storage.transaction('save-run-draft', (db, context, task: ClaimedEvaluationTask, outcome: DiagnosisOutcome) => {
     const owner = { ...context, principalId: task.ownerId };
     const { draft, candidate } = outcome;
@@ -90,40 +55,7 @@ export function composeDiagnosisCopilot(options: {
     });
   });
 
-  function workspace(input: CallContext): WorkspaceContext {
-    if (input.projectId !== options.projectId || !input.principalId ||
-        ('workspaceId' in input && input.workspaceId !== options.projectId)) throw missing();
-    return { ...input, workspaceId: options.projectId };
-  }
-  async function linkedSession(context: WorkspaceContext, id: string) {
-    const session = await workbench.getSession(context, id);
-    if (!session.optSessionId) throw missing();
-    return session.optSessionId;
-  }
   return {
-    importPlan: createDiagnosisCopilot({ ...options, workbenchIdPrefix: workbenchNativeIds.session, insert }),
-    async list(input: CallContext, diagnosisId: string) {
-      return (await workbench.listSessions(workspace(input), diagnosisId)).map(
-        ({ id, title, skillName, workVersion, source, stage, updatedAt, diagnosisId }) =>
-          ({ id, title, skillName, workVersion, source, stage, updatedAt, diagnosisId }));
-    },
-    async readRun(context: WorkspaceContext, id: string) {
-      const task = await tasks.read(context, kind, id);
-      return task ? runView(task) : undefined;
-    },
-    async start(input: CallContext, id: string, planId: string) {
-      const context = workspace(input);
-      return start(context, await linkedSession(context, id), id, planId);
-    },
-    async cancel(input: CallContext, id: string, runId: string) {
-      const context = workspace(input);
-      const scope = await linkedSession(context, id);
-      const row = await sessions.read(context, scope);
-      if (row.diagnosisSource?.workbenchId !== id || row.diagnosisRunId !== runId) throw missing();
-      const task = await tasks.cancel(context, kind, runId, scope);
-      if (!task) throw missing();
-      return runView(task);
-    },
     workerRecords: {
       ...tasks,
       async finish(context, task, outcome) {

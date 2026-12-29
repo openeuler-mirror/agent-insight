@@ -6,7 +6,9 @@ from hashlib import sha256
 from hmac import compare_digest
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hmac
 import json
+import os
 from pathlib import Path
 import re
 from secrets import token_urlsafe
@@ -46,6 +48,27 @@ def private_json(path):
     if path.is_symlink() or not path.is_file() or path.stat().st_mode & 0o077:
         raise ValueError("Enterprise Harbor configuration must be a private regular file")
     return json.loads(path.read_text())
+
+
+def write_trace_route(root, session, data):
+    if not (root / "trace-routing-v1.ready").is_file():
+        raise ValueError("Worker has not loaded the Trace routing extension")
+    route = data.get("traceRoute")
+    proof = data.get("traceProof")
+    if not all(isinstance(x, str) and re.fullmatch(r"[0-9a-f]{64}", x) for x in (route, proof)):
+        raise ValueError("Invalid Trace registration")
+    # The target is provisioned by the operator, never supplied by the caller.
+    target = private_json(root / f"trace-target-{route}.json")
+    token = hmac.new(target["token"].encode(), ("jiuwen-trace-v1\n" + target["project"]).encode(), sha256).hexdigest()
+    expected = hmac.new(token.encode(), session.encode(), sha256).hexdigest()
+    if not compare_digest(sha256(token.encode()).hexdigest(), route) or not compare_digest(expected, proof):
+        raise ValueError("Trace registration rejected")
+    # A plain session marker activates the sandbox Rail. Trace-only sessions must never create one.
+    marker = session_marker(root, session)
+    path = marker.with_name("trace-" + marker.name)
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as out:
+        json.dump({"route": route, "proof": proof}, out)
+    return {"traceRoute": route}
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -90,19 +113,31 @@ class Relay:
         self.change = Condition()
         self.bindings = {}
 
+    def register_trace(self, session, data):
+        try:
+            return 200, write_trace_route(self.root, session, data)
+        except FileExistsError:
+            return 409, {"error": "Trace route already bound"}
+        except (KeyError, AttributeError, OSError, TypeError, ValueError):
+            return 403, {"error": "Trace registration rejected"}
+
     def dispatch(self, action, token, data):
         from_rail = action in ("preflight", "invoke", "hook")
         expected = self.rail_token if from_rail else self.client_token
         if not compare_digest(token, expected):
             return 403, {"error": "Invalid relay credential"}
         if action == "ready":
-            return 200, {"version": RELAY_VERSION, "reliabilityVersion": RELIABILITY_VERSION}
+            return 200, {"version": RELAY_VERSION, "reliabilityVersion": RELIABILITY_VERSION, "traceRouting": 1}
         session = identifier(data["session"])
         with self.change:
             for sid, binding in list(self.bindings.items()):
                 if binding.expires <= monotonic():
                     del self.bindings[sid]
             binding = self.bindings.get(session)
+            if action == "trace":
+                if binding or session_marker(self.root, session).exists():
+                    return 409, {"error": "Session already bound"}
+                return self.register_trace(session, data)
             if action == "bind":
                 if binding or len(self.bindings) >= 64:
                     return 409, {"error": "Session conflict or relay capacity reached"}
@@ -115,13 +150,20 @@ class Relay:
                 if type(reliability) is not bool:
                     raise ValueError("Invalid Harbor reliability flag")
                 marker = session_marker(self.root, session)
+                if marker.exists() or marker.with_name("trace-" + marker.name).exists():
+                    return 409, {"error": "Session has already been used"}
+                receipt = {}
+                if "traceRoute" in data or "traceProof" in data:
+                    status, receipt = self.register_trace(session, data)
+                    if status != 200:
+                        return status, receipt
                 try:
                     marker.touch(mode=0o600, exist_ok=False)
                 except FileExistsError:
                     return 409, {"error": "Session has already been used for Harbor"}
                 lease = token_urlsafe(32)
                 self.bindings[session] = Binding(trial, lease, monotonic() + 3600, probe, cwd, reliability)
-                return 200, {"lease": lease}
+                return 200, {"lease": lease, **receipt}
             if binding is None:
                 return 410, {"error": FAILURE}
             if not from_rail and not compare_digest(data["lease"], binding.lease):

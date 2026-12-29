@@ -1,8 +1,46 @@
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { clearSession, exchangeSession, pageLoginRedirect } from '../../../../../apps/web/src/lib/api/modules/project-auth/session';
 
 const request = (origin = 'http://localhost:4311') => new Request('http://localhost:4311/session', { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ token: 'onboarding-token-private' }) });
+
+test('the Web proxy uses the runtime API URL before checking page sessions', async t => {
+  const requireWeb = createRequire(new URL('../../../../../apps/web/package.json', import.meta.url));
+  const { NextRequest } = requireWeb('next/server');
+  const { unstable_doesMiddlewareMatch: matches, getRewrittenUrl } = requireWeb('next/experimental/testing/server');
+  const { config, proxy } = await import('../../../../../apps/web/src/proxy');
+  const previous = process.env.AGENT_INSIGHT_API_URL;
+  t.after(() => {
+    if (previous === undefined) delete process.env.AGENT_INSIGHT_API_URL;
+    else process.env.AGENT_INSIGHT_API_URL = previous;
+  });
+  const web = 'https://web.example.com';
+  const forward = async (path: string) => {
+    const url = web + path;
+    assert.ok(matches({ config, url }), path);
+    return getRewrittenUrl(await proxy(new NextRequest(url)));
+  };
+
+  delete process.env.AGENT_INSIGHT_API_URL;
+  assert.equal(await forward('/v1/auth/login-mode'), 'http://127.0.0.1:4310/v1/auth/login-mode');
+  process.env.AGENT_INSIGHT_API_URL = 'http://api:4310/';
+  assert.equal(await forward('/v1'), 'http://api:4310/v1');
+  assert.equal(await forward('/v1/traces?key=a%2Fb&id=1&id=2'), 'http://api:4310/v1/traces?key=a%2Fb&id=1&id=2');
+  assert.equal(await forward('/install?os=linux'), 'http://api:4310/install?os=linux');
+  process.env.AGENT_INSIGHT_API_URL = 'https://api.example.com/base';
+  assert.equal(await forward('/v1/auth/login-mode'), 'https://api.example.com/base/v1/auth/login-mode');
+  for (const path of ['/v10', '/install/other', '/session']) {
+    assert.equal(matches({ config, url: web + path }), false, path);
+  }
+  const page = await proxy(new NextRequest(web + '/accessconfig/install'));
+  assert.equal(page.headers.get('location'), web + '/login?returnTo=%2Faccessconfig%2Finstall');
+
+  for (const invalid of ['file:///tmp', 'https://user:password@api', 'http://api?key=value', 'bad-url']) {
+    process.env.AGENT_INSIGHT_API_URL = invalid;
+    await assert.rejects(forward('/install'), /AGENT_INSIGHT_API_URL/);
+  }
+});
 
 test('redirects signed-out page visits to login while preserving the original link and query', async () => {
   const options = { apiUrl: 'http://127.0.0.1:4310', projectId: 'default', transport: async () => assert.fail('No session to check') };

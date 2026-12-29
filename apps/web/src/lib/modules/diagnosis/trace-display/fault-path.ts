@@ -16,6 +16,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { createTranslator, resolveLocale } from '../../../../i18n/messages';
 import {
     buildAgentCallTree,
     type AgentEvent,
@@ -353,7 +354,8 @@ function makeAnchor(step: FaultPathStep, matchMethod: FailureTraceAnchor['match_
 
 function formatAgentMeta(agentNode: AgentNode, locale: string): string {
     const pieces: string[] = [];
-    if (agentNode.agentName) pieces.push(agentNode.agentName);
+    pieces.push(agentNode.agentName || createTranslator(resolveLocale(locale))(
+        agentNode.depth === 0 ? 'common.agent' : 'common.childAgent'));
     if (agentNode.subagentType) pieces.push(`type ${agentNode.subagentType}`);
     const counts = [
         agentNode.stats.llmCalls ? `${agentNode.stats.llmCalls} LLM` : '',
@@ -362,7 +364,7 @@ function formatAgentMeta(agentNode: AgentNode, locale: string): string {
         agentNode.stats.taskCalls ? `${agentNode.stats.taskCalls} task` : '',
     ].filter(Boolean).join(' · ');
     if (counts) pieces.push(counts);
-    return pieces.join(' · ') || (locale === 'zh' ? '执行 Agent' : 'Agent');
+    return pieces.join(' · ');
 }
 
 function semanticEventLabel(event: AgentEvent, locale: string): { name: string; meta: string } {
@@ -390,10 +392,10 @@ function semanticEventLabel(event: AgentEvent, locale: string): { name: string; 
         };
     }
     if (event.kind === 'task') {
-        const subType = event.args?.subagent_type || event.args?.subagentType || 'subagent';
+        const subType = event.args?.subagent_type || event.args?.subagentType;
         return {
             name: zh ? '调度子任务' : 'Dispatch subtask',
-            meta: `spawn ${subType}`,
+            meta: subType ? `spawn ${subType}` : createTranslator(resolveLocale(locale))('common.childAgent'),
         };
     }
     const toolName = event.name || 'tool';

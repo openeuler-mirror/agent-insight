@@ -90,14 +90,14 @@ function Overview() {
   const rows = matching.slice((currentPage - 1) * pageSize, currentPage * pageSize).map(run => {
     const [zhStatus, enStatus, kind] = resultLabels[resultOf(run)];
     const href = runHref(run);
-    return { key: run.executionId, traceId: run.executionId, agent: run.trace?.agent, task: run.title,
+    return { key: run.runId, traceId: run.executionId, agent: run.trace?.agent, task: run.title,
       timestamp: run.trace?.timestamp ?? run.createdAt, faults: run.modes.map(mode => modeLabel(mode, run.modeNames??names)),
       status: { kind, label: zh ? zhStatus : enStatus }, href, onSelect: () => router.push(href) };
   });
 
   return <PageContainer>
     <TraceListStats>
-      <TraceListStat label={zh ? ui("diagnosis.workbench.b9111583a9") : 'Diagnosed traces'} value={runs ? String(matching.length) : '—'}
+      <TraceListStat label={ui("diagnosis.workbench.b9111583a9")} value={runs ? String(matching.length) : '—'}
         sub={runs ? (zh ? ui("diagnosis.workbench.cfd1e55dd2",{value0:(traces.length)}) : `of ${traces.length}`) : undefined} />
       <TraceListStat label={zh ? ui("diagnosis.workbench.e1cb99790a") : 'Fault modes'} value={runs ? String(modes.size) : '—'} />
       <TraceListStat label={zh ? ui("diagnosis.workbench.ae4e194b13") : 'Top mode'} value={topMode ? modeLabel(topMode[0], names) : '—'}
@@ -105,7 +105,7 @@ function Overview() {
       <TraceListStat label={zh ? ui("diagnosis.workbench.379b290807") : 'Faults found'} value={runs ? String(matching.filter(run => resultOf(run) === 'found').length) : '—'} accent="error" />
     </TraceListStats>
     <PageToolbar className="border border-border bg-background-secondary rounded-md p-2 mb-3">
-      {agents.length > 0 && <Select label="Agent" value={agent} active={agent !== 'all'}
+      {agents.length > 0 && <Select label={ui('common.agent')} value={agent} active={agent !== 'all'}
         options={[{ value: 'all', label: t('common.all') }, ...agents.map(value => ({ value, label: value }))]}
         onChange={value => { setAgent(value); setPage(1); }} />}
       <Select label={zh ? ui("diagnosis.workbench.a6e898ae8c") : 'Diagnosis result'} value={status} active={status !== 'all'}
@@ -124,15 +124,15 @@ function Overview() {
         }}><X className="size-3" />{ui.label(zh ? ui("diagnosis.workbench.3d81345303") : 'Reset')}</Button>}
     </PageToolbar>
     <div className="mb-[9px] flex justify-between">
-      <h1 className="ai-section-title">{ui.label(zh ? ui("diagnosis.workbench.45f61154f8") : 'Diagnosed traces')}
+      <h1 className="ai-section-title">{ui("diagnosis.workbench.45f61154f8")}
         {runs && <span className="ml-2 font-normal text-foreground-muted">{ui.label(matching.length)}</span>}
       </h1>
-      <span className="ai-section-hint">{ui.label(zh ? ui("diagnosis.workbench.e9e549e990") : 'Latest diagnosis per trace')}</span>
+      <span className="ai-section-hint">{ui("diagnosis.workbench.e9e549e990")}</span>
     </div>
     {loadError ? <p role="alert" className="ai-card p-4 text-warning">
-      {ui.label(zh ? ui("diagnosis.workbench.6e4fceb8a0") : 'The trace list is unavailable.')}
+      {ui("diagnosis.workbench.6e4fceb8a0")}
     </p> : <TraceListTable rows={rows} loading={!runs} locale={locale} statusLabel={zh ? ui("diagnosis.workbench.a6e898ae8c") : 'Result'}
-      emptyLabel={zh ? ui("diagnosis.workbench.00d31bbc95") : 'No matching diagnosis traces.'} />}
+      emptyLabel={ui("diagnosis.workbench.00d31bbc95")} />}
     {matching.length > 0 && <TraceListPagination page={currentPage} totalPages={totalPages} pageSize={pageSize}
       total={matching.length} onPage={setPage} onPageSize={value => { setPageSize(value); setPage(1); }} locale={locale} />}
   </PageContainer>;

@@ -256,7 +256,7 @@ export function parseTraceImport(input: unknown, seed: string): { spans: Observa
     const spanId = idFor(seed, id, 16);
     const session = node.session == null ? {} : object(node.session);
     const end = milliseconds(session.endTime ?? execution.traceCompletedAt ?? execution.trace_completed_at);
-    const executionAttributes = selectedAttributes(execution, ['taskId', 'agentSessionId', 'agentName', 'subagentName', 'subagentType', 'framework', 'query', 'finalResult',
+    const executionAttributes = selectedAttributes(execution, ['taskId', 'agentSessionId', 'agentName', 'host.name', 'hostname', 'hostName', 'hostIp', 'host.ip', 'device.id', 'deviceId', 'subagentName', 'subagentType', 'framework', 'query', 'finalResult',
       'model', 'tokens', 'inputTokens', 'outputTokens', 'cost', 'latency', 'toolCallCount', 'toolCallErrorCount', 'llmCallCount', 'skills', 'label',
       'executionStatus', 'execution_status', 'traceStatus', 'trace_status']);
     spans.push({ traceId, spanId, parentSpanId: parent ? idFor(seed, parent, 16) : undefined,

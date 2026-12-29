@@ -413,6 +413,11 @@ function SnapshotSection({ label, count, subtitle, defaultOpen = true, children 
 function HierarchicalSpanSnapshot({ event }: { event: TraceModelEvent }) {
     const { t } = useI18n();
     const { history, currentInput, output, ordinal, agentName, eventIndex } = event;
+    if (event.evaluatorTimingOnly) {
+        return <p className="rounded-md border border-border px-3 py-2 text-xs text-foreground-muted">
+            {t('traceLlm.evaluatorTimingOnly')}
+        </p>;
+    }
     const system = history.some(message => message.role === 'system');
     const prior = history.some(message => message.role !== 'system');
     const historySubtitle = prior

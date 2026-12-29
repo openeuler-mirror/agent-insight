@@ -1,11 +1,13 @@
+import { experimentAgentName, experimentHarness } from '../../../../../../../packages/core/evaluation/interfaces/experiment-agent-identity';
 import { createUiError } from '../../../../i18n/client-message';
+import type { Translate } from '../../../../i18n/messages';
 import { parseTraceClauses } from './trace-clauses';
 import { requestJson, requestResponse } from '../../shared/json-request';
 import type { TraceTag } from './version-management';
 
 export const traceFilterKeys = [
   'query', 'timeFrom', 'timeTo', 'tagIds', 'framework', 'agentName', 'skill',
-  'sourceKind', 'traceUser', 'ownership', 'scope', 'status', 'anomaly', 'sort', 'dir', 'filters',
+  'sourceKind', 'traceUser', 'traceHost', 'ownership', 'scope', 'status', 'anomaly', 'sort', 'dir', 'filters',
 ] as const;
 
 export type TraceFilters = Partial<Record<typeof traceFilterKeys[number], string>>;
@@ -85,6 +87,7 @@ export interface TraceRun {
   anomaly?: 'normal' | 'detecting' | 'abnormal';
   observedIp?: string;
   traceUser?: string;
+  traceHost?: string;
   framework?: string;
   sourceKind?: string;
   agents?: readonly string[];
@@ -92,6 +95,15 @@ export interface TraceRun {
   latencyMs?: number;
   tokens?: number;
   tags?: ExecutionTag[];
+}
+
+export function traceAgentLabel(item: TraceRun, t: Translate): string {
+  const name = item.agentLabel || item.agentName || item.agents?.[0];
+  const harness = experimentHarness(item.framework) || experimentHarness(item.platform);
+  if (name && harness === 'xiaoo' && experimentAgentName(harness, name.trim()) === 'xiaoo') {
+    return t('tracePage.xiaooDefaultAgent');
+  }
+  return name || item.framework || item.platform || '—';
 }
 
 export function traceListSelectionId(item: TraceRun): string | undefined {
@@ -104,6 +116,7 @@ export interface TraceFilterOptions {
   sources: string[];
   agents: string[];
   users?: string[];
+  hosts?: string[];
 }
 
 const traceFacetColumns = ['skill', 'subagentType', 'framework', 'sourceKind', 'agentName', 'model'] as const;
@@ -199,7 +212,7 @@ export function createTraceOperations(transport: typeof fetch = fetch) {
       const data = await requestJson(transport, `${observation(projectId)}/observation-data?${query}`, signal) as
         { filterOptions?: TraceFilterOptions } | undefined;
       const options = data?.filterOptions;
-      if (!options || ![options.frameworks, options.sources, options.agents, options.users ?? []]
+      if (!options || ![options.frameworks, options.sources, options.agents, options.users ?? [], options.hosts ?? []]
           .every(items => Array.isArray(items) && items.every(value => typeof value === 'string'))) {
         throw createUiError('web.errors.traceOperations.apiResponseError', 'WEB_API_RESPONSE_ERROR');
       }

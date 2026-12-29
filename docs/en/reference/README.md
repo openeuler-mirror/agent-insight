@@ -32,6 +32,6 @@ After HTTP registration the device uses its credential to upgrade `/v1/projects/
 | Observation | [Trace browsing and import](../../../apps/server/rest-interfaces/observation/observation.openapi.json) · [Tags](../../../apps/server/rest-interfaces/observation/trace-tags.openapi.json) |
 | Evaluation | [Evaluation](../../../apps/server/rest-interfaces/evaluation/evaluation.openapi.json) · [Custom evaluators](../../../apps/server/rest-interfaces/evaluation/custom-evaluators.openapi.json) · [Experiments](../../../apps/server/rest-interfaces/evaluation/experiment-management.openapi.json) |
 | Diagnosis | [Trace](../../../apps/server/rest-interfaces/diagnosis/diagnosis.openapi.json) · [Case](../../../apps/server/rest-interfaces/diagnosis/experiment-case-diagnosis.openapi.json) |
-| Skills | [Workbench](../../../apps/server/rest-interfaces/optimization/skill-workbench.openapi.json) · [Candidates](../../../apps/server/rest-interfaces/optimization/skill-candidates.openapi.json) · [Static evaluation](../../../apps/server/rest-interfaces/evaluation/workbench-evaluation.openapi.json) |
+| Skills | [Skill library](../../../apps/server/rest-interfaces/optimization/skill-library.openapi.json) · [Candidates](../../../apps/server/rest-interfaces/optimization/skill-candidates.openapi.json) · [Static evaluation](../../../apps/server/rest-interfaces/evaluation/workbench-evaluation.openapi.json) |
 
 Check security, parameters and implementation status on each operation. Contract-only entries may not be available.

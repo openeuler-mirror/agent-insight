@@ -1,5 +1,5 @@
-import type { SkillExperimentComparison } from '../../../../../../../packages/core/evaluation/interfaces/experiment-service';
-import type { ExperimentTraceAgent } from '../../../modules/evaluation/experiment-agent-choices';
+import type { ExperimentListSummary, SkillExperimentComparison } from '../../../../../../../packages/core/evaluation/interfaces/experiment-service';
+import type { ExperimentTraceAgent, ExperimentWatchScope } from '../../../../../../../packages/core/evaluation/interfaces/experiment-agent-identity';
 import { createUiError } from '../../../../i18n/client-message';
 import { ApiRequestError } from '../../../shared/errors/api-request';
 import type { ApiError } from '../../../shared/errors/api-request';
@@ -116,7 +116,7 @@ type ExperimentExecutionPlan = { concurrency?: number; agentTimeoutSeconds?: num
 export type ExperimentPlan = BenchmarkPlan | (ExperimentPlanBase & (
   | ({ mode: 'score_only'; evidence: ExperimentEvidence[] } & (
       { dataset?: ExperimentDatasetRef; sourceAgent?: ExperimentTraceAgent; watch?: never; comparison?: never; comparisonPairs?: never }
-      | { dataset?: never; sourceAgent?: never; watch: ExperimentTraceAgent; comparison?: never; comparisonPairs?: never }
+      | { dataset?: never; sourceAgent?: never; watch: ExperimentWatchScope; comparison?: never; comparisonPairs?: never }
       | { dataset?: ExperimentDatasetRef; sourceAgent?: never; watch?: never; comparison: ExperimentTraceAgent & { modelA: string; modelB: string }; comparisonPairs?: ExperimentComparisonPair[] }
     ))
   | (ExperimentExecutionPlan & { mode: 'execute_then_score' })
@@ -131,10 +131,13 @@ export interface ExperimentDraft {
 type JobState = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
 
 export interface Experiment extends ExperimentDraft {
+  skill?: { disabled?: boolean; name: string; version: number; preset: 'use-case' | 'trigger' | 'skill-ab'; model?: string;
+    failedCases?: number; draft?: Experiment['optimization'] };
+  optimization?: { taskId: string; round: number; maxRounds: number; sourceExperimentId: string };
   id: string;
   createdAt: string;
   state: 'draft' | JobState;
-  listSummary?: { caseCount: number; overallScore: number | null; partial: boolean; agentName?: string; watchMode?: boolean; cancellationPending?: boolean };
+  listSummary?: ExperimentListSummary;
 }
 
 export interface ExperimentJob {
@@ -232,8 +235,12 @@ export function createEvaluationClient(transport: typeof fetch = fetch) {
         `/v1/projects/${encodeURIComponent(projectId)}/evaluation/execution-targets`, { signal },
       );
     },
-    listExperiments(projectId: string, signal?: AbortSignal, page?: { limit: number; offset: number }) {
-      const query = page ? '?' + new URLSearchParams({ limit: String(page.limit), offset: String(page.offset) }) : '';
+    listExperiments(projectId: string, signal?: AbortSignal, page?: {
+      limit: number; offset: number; search?: string; kind?: string; group?: 'task'; taskId?: string;
+    }) {
+      const query = page ? '?' + new URLSearchParams({ limit: String(page.limit), offset: String(page.offset),
+        ...(page.search && { search: page.search }), ...(page.kind && { kind: page.kind }),
+        ...(page.group && { group: page.group }), ...(page.taskId && { taskId: page.taskId }) }) : '';
       return request<{ items: Experiment[]; total?: number }>(experiments(projectId) + query, { signal });
     },
     createExperiment(projectId: string, draft: ExperimentDraft, key: string, signal?: AbortSignal) {

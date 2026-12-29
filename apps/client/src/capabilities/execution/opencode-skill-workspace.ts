@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { copyFile, mkdir, realpath, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { ApplicationError } from '../../../../../packages/core/foundation/common/errors/runtime';
 import type { DeviceSkillExecution } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
@@ -12,26 +12,20 @@ const unavailable = () => new ApplicationError({ code: 'DEVICE_SKILL_ISOLATION_U
 const unverified = () => new ApplicationError({ code: 'DEVICE_SKILL_NOT_VERIFIED', category: 'invalid-content',
   safeMessage: '未能验证 OpenCode 加载了本次任务指定的 Skill 文件。', retryable: false });
 
-export async function prepareOpenCodeSkillWorkspace(binary: string, temporary: string, agent: string,
+export async function prepareOpenCodeSkillWorkspace(binary: string, cwd: string, skillsDir: string | undefined, agent: string,
   execution: DeviceSkillExecution, sourceEnv: NodeJS.ProcessEnv, signal?: AbortSignal) {
   const profile = await readOpenCodeSkillProfile(binary, agent, signal);
   if (!profile) throw unavailable();
-  const root = await realpath(temporary);
-  const cwd = join(root, 'workspace');
-  const skills = join(cwd, '.opencode', 'skills');
+  const root = dirname(cwd);
   const configRoot = join(root, 'config', 'opencode');
   const home = join(root, 'home');
   const collector = join(configRoot, 'plugins', 'opencode-collector.js');
-  await Promise.all([mkdir(skills, { recursive: true }), mkdir(dirname(collector), { recursive: true }), mkdir(home)]);
+  await Promise.all([mkdir(dirname(collector), { recursive: true }), mkdir(home)]);
   await copyFile(profile.collector, collector);
   const snapshot = execution.skill;
-  const directory = snapshot ? join(skills, snapshot.name) : undefined;
-  if (snapshot && directory) {
-    for (const [path, content] of Object.entries(snapshot.files)) {
-      const file = join(directory, path);
-      await mkdir(dirname(file), { recursive: true });
-      await writeFile(file, content, { flag: 'wx', mode: path.startsWith('scripts/') ? 0o700 : 0o600 });
-    }
+  const directory = snapshot && skillsDir ? join(skillsDir, snapshot.name) : undefined;
+  if (snapshot && (!directory || await readFile(join(directory, 'SKILL.md'), 'utf8').catch(() => undefined) !== snapshot.files['SKILL.md'])) {
+    throw unverified();
   }
   const allow = (action: string, resource = '*') => ({ action, resource, effect: 'allow' });
   const permissions = [{ action: '*', resource: '*', effect: 'deny' },
@@ -46,7 +40,7 @@ export async function prepareOpenCodeSkillWorkspace(binary: string, temporary: s
     : 'This is the control group. Do not load or read any Skill. Use only the model and ordinary tools.';
   const system = [profile.agent?.system, instruction, 'Run without asking the user for confirmation.'].filter(Boolean).join('\n');
   const config = { providers: profile.providers, model: profile.model,
-    agents: { [agent]: { ...profile.agent, system, permissions } }, permissions, policies, skills: [skills] };
+    agents: { [agent]: { ...profile.agent, system, permissions } }, permissions, policies, skills: skillsDir ? [skillsDir] : [] };
   const configPath = join(configRoot, 'opencode.json');
   await writeFile(configPath, JSON.stringify(config), { mode: 0o600 });
   const originalHome = sourceEnv.HOME || sourceEnv.USERPROFILE;
@@ -61,7 +55,7 @@ export async function prepareOpenCodeSkillWorkspace(binary: string, temporary: s
   const pinned = snapshot && directory ? { name: snapshot.name, version: snapshot.version, directory,
     contentSha256: createHash('sha256').update(snapshot.files['SKILL.md']).digest('hex') } : undefined;
   return {
-    cwd, env,
+    env,
     async verify(run: OpenCodeRun) {
       let loaded = false;
       for (const message of run.interactions) {

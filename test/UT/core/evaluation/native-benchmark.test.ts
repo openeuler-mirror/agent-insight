@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
+import { createHarborAdditionalWorker, queueHarborAdditionalEvaluation } from '../../../../packages/core/evaluation/application/harbor-additional-evaluation';
 import { createNativeBenchmark, parseBenchmarkManifest } from '../../../../packages/core/evaluation/application/benchmark-native';
 import type { NativeBenchmarkConfig } from '../../../../packages/core/evaluation/interfaces/internal/benchmark-native';
 
@@ -19,7 +20,7 @@ test('the native Benchmark manifest validates immutable cases and prevents dupli
     /Invalid Benchmark manifest/);
 });
 
-test('Harbor exposes only reported OpenCode Agents while accepting the legacy runtime selection', async () => {
+test('Harbor only exposes and prepares named OpenCode Agents reported by the device', async () => {
   const context = { projectId: 'default', workspaceId: 'default', principalId: 'owner', requestId: 'targets' };
   const model = 'local/test-model';
   const benchmarkAgents: { id: string; models: string[] }[] = [];
@@ -52,7 +53,8 @@ test('Harbor exposes only reported OpenCode Agents while accepting the legacy ru
   for (const agent of ['build', 'plan', 'opencode']) {
     const preparation = await service.prepare(context, { mode: 'trigger', requestId: agent, datasetId: manifest.id,
       clientId: 'device', platform: 'opencode', agent, model, caseIds: ['case-1'], concurrency: 1 });
-    assert.equal(preparation.state, 'ready');
+    assert.equal(preparation.state, agent === 'opencode' ? 'needs_action' : 'ready');
+    if (agent === 'opencode') assert.equal(preparation.issues[0]?.code, 'DEVICE_HARBOR_OPENCODE_AGENT_UNAVAILABLE');
   }
 });
 
@@ -120,4 +122,40 @@ test('native callback retries one reserved artifact and records missing required
   await assert.rejects(() => service.upload(claimed, corrupt), /artifact content or reference does not match/);
   assert.deepEqual(await service.upload(claimed, file), saved);
   assert.equal(writes, 2);
+});
+
+test('additional scoring uses the original input for native cases and reliability slots, and never invents missing output', async () => {
+  const context = { projectId: 'default', workspaceId: 'default', principalId: 'owner', requestId: 'additional' };
+  const ref = { key: 'preset-result-answer', version: '1.0.0' };
+  for (const adapterKey of ['orders', 'harbor']) {
+    for (const traceId of ['a'.repeat(32), null]) {
+      const caseId = adapterKey === 'orders' ? 'case-1' : 'slot-2';
+      const row = {
+        ...(adapterKey === 'harbor' && { harborAnchorId: 'anchor', datasetCaseId: 'case-1' }),
+        result: { caseId, execution: { traceId }, score: 0, runStatus: 'evaluated' },
+      } as Parameters<typeof queueHarborAdditionalEvaluation>[0];
+      const plan = { adapterKey, additionalEvaluators: [ref] } as Parameters<typeof queueHarborAdditionalEvaluation>[1];
+      queueHarborAdditionalEvaluation(row, plan, Date.now());
+      const work = createHarborAdditionalWorker({
+        dueAdditional: async () => ({ context, id: 'row', experimentId: 'experiment' }),
+        getExperiment: async () => ({ manifest, experiment: { plan } }),
+        changeCase: async (_locator, change) => change(row, Date.now()),
+      } as Parameters<typeof createHarborAdditionalWorker>[0], {
+        freezeTrace: async () => ({ output: 'Shipped', artifact: { id: 'artifact', projectId: 'default', sizeBytes: 1, digest: 'sha256:' + 'a'.repeat(64) } }),
+        evaluators: { list: () => [], get: () => ({ ...ref, required: ['output'],
+          async evaluate(_ctx, input) {
+            assert.equal(input.taskInput, manifest.cases[0].input);
+            assert.equal(input.output, 'Shipped');
+            return { caseId: input.caseId, evaluator: ref, status: 'scored', score: 75, minimum: 0, maximum: 100 };
+          },
+        }) },
+      });
+      assert.ok(await work(context));
+      assert.equal(row.additionalEvaluation?.state, 'completed');
+      const [result] = row.additionalEvaluation!.results;
+      assert.equal(result.caseId, caseId);
+      assert.equal(result.status === 'scored' ? result.score : result.reason, traceId ? 75 : 'BENCHMARK_ADDITIONAL_TRACE_MISSING');
+      assert.equal(row.result.score, 0);
+    }
+  }
 });

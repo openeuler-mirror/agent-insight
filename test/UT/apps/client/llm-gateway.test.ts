@@ -220,4 +220,3 @@ test('the installation enables the gateway for the OpenCode global configuration
     assert.equal(await readFile(file, 'utf8'), JSON.stringify(original));
   }
 });
-

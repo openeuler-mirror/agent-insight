@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { stringify as stringifyYaml } from 'yaml';
 import { deviceManagementError, rasPlatform } from '../../../../../../packages/core/foundation/device-management/device-management-input';
 import type { RasCapabilityService, RasGlobalEnvelope } from '../../../../../../packages/core/foundation/device-management/ras-capability-service';
 import { json, readJsonBody, type ProjectRequest } from '../../../http/shared/project-request';
@@ -55,7 +56,7 @@ export function createRasCapabilityController(
     if (collector) json(res, 200, { status: 'ok', ...envelope, config: envelope.syncEnabled ? envelope.config : null });
     else if (url.searchParams.get('format') === 'yaml') {
       res.writeHead(200, { 'Content-Type': 'text/yaml; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end(JSON.stringify(envelope, null, 2) + '\n');
+      res.end(stringifyYaml(envelope));
     } else json(res, 200, { status: 'ok', envelope });
     return true;
   };

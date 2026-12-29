@@ -70,13 +70,50 @@ function nativeMainTurn(span: ObservationSpan) {
     && a['agent_insight.session_turn'] !== true && !!text(a, 'gen_ai.conversation.id') && isJiuwenSpan(span);
 }
 
-// Native exporters can wrap a turn in an HTTP server span. Keep its children and
-// move the transport envelope under the turn only in the read projection.
-export function projectJiuwenRoot(spans: ObservationSpan[], indexedRoot?: string) {
+const primaryRoles = ['main_agent', 'team_leader'];
+
+export function provisionalJiuwenChild(span: ObservationSpan) {
+  return !!span.parentSpanId && span.attributes['openjiuwen.trace.root'] !== true && isJiuwenSpan(span) &&
+    (['team_member', 'subagent'].includes(roleOf(span)) || !!text(span.attributes, subjectParent));
+}
+
+// The native turn often finishes last and has no name. Only an unambiguous
+// top-level subject may supply it, regardless of iteration or receipt order.
+function primaryName(root: ObservationSpan, spans: readonly ObservationSpan[], indexedName?: string | null) {
+  if (!isJiuwenSpan(root) || text(root.attributes, subjectParent) ||
+      ['subagentName', 'agentName', 'agent.name', agentName].some(key => text(root.attributes, key))) return;
+  // A page can omit the named invocation or a conflicting report.
+  if (indexedName !== undefined) return indexedName === root.attributes['service.name'] ? undefined : indexedName;
+  const expected = roleOf(root) || (root.attributes['openjiuwen.agent.mode'] === 'team' ? 'team_leader' : '');
+  let role: string | undefined;
+  let id = text(root.attributes, subjectId)?.trim();
+  let name: string | undefined;
+  for (const span of spans) {
+    const fields = span.attributes;
+    const candidate = roleOf(span);
+    if ((expected && candidate !== expected) || !primaryRoles.includes(candidate) || text(fields, subjectParent) || !isJiuwenSpan(span)) continue;
+    const key = text(fields, subjectId)?.trim();
+    if (!key) continue;
+    const label = text(fields, agentName)?.trim();
+    if ((role && role !== candidate) || (id && id !== key) || (name && label && name !== label)) return;
+    role = candidate;
+    id = key;
+    name ??= label;
+  }
+  return name === root.attributes['service.name'] ? undefined : name;
+}
+
+export function projectJiuwenRoot(spans: ObservationSpan[], indexedRoot?: string, indexedName?: string | null) {
   const turn = indexedRoot ? undefined : spans.filter(nativeMainTurn).sort(compareSpans)[0];
   const id = indexedRoot ?? turn?.spanId;
-  if (!id || (!indexedRoot && !turn?.parentSpanId)) return spans;
+  const root = turn ?? (id ? spans.find(span => span.spanId === id) : spans.filter(span => !span.parentSpanId).sort(compareSpans)[0]);
+  const label = root && primaryName(root, spans, indexedName);
+  const relocate = indexedRoot || turn?.parentSpanId;
+  if (!label && !relocate) return spans;
   return spans.map(span => {
+    if (label && span === root) span = { ...span, attributes: { ...span.attributes, 'agent.name': label } };
+    // Native exporters can wrap a turn in an HTTP server span.
+    if (!relocate) return span;
     if (span.spanId === id && span.parentSpanId && nativeMainTurn(span)) {
       return { ...span, parentSpanId: undefined, attributes: { ...span.attributes, kind: 'agent', [operation]: 'invoke_agent' } };
     }
@@ -88,6 +125,28 @@ export function projectJiuwenRoot(spans: ObservationSpan[], indexedRoot?: string
 export function jiuwenFrameworkSql(fields: string) {
   const frameworks = jiuwenFrameworkKeys.map(key => `lowerUTF8(JSONExtractString(${fields}, '${key}'))`).join(',');
   return `hasAny([${frameworks}], [${jiuwenFrameworks.map(value => `'${value}'`).join(',')}])`;
+}
+
+export function jiuwenPrimaryReportsSql() {
+  const field = (key: string) => `trimBoth(JSONExtractString(s.6,'${key}'))`;
+  const role = `JSONExtractString(s.6,'${subjectKind}')`;
+  const expected = `coalesce(nullIf(JSONExtractString(root_span.6,'${subjectKind}'),''),
+    if(JSONExtractString(root_span.6,'openjiuwen.agent.mode')='team','team_leader',''))`;
+  return `arrayDistinct(arrayMap(s -> tuple(${role},${field(subjectId)},${field(agentName)}),
+    arrayFilter(s -> ${role} IN ('${primaryRoles.join("','")}') AND (${expected}='' OR ${expected}=${role}) AND notEmpty(${field(subjectId)})
+      AND empty(${field(subjectParent)}) AND ${jiuwenFrameworkSql('s.6')},
+      if(${jiuwenFrameworkSql('root_span.6')} AND empty(trimBoth(JSONExtractString(root_span.6,'${subjectParent}'))),trace_spans,[]))))`;
+}
+
+export function jiuwenPrimaryNameSql(explicit: string, service: string) {
+  const id = `trimBoth(JSONExtractString(attributes,'${subjectId}'))`;
+  const provisional = `NOT is_subagent AND notEmpty(current_span.2) AND NOT JSONExtractBool(attributes,'openjiuwen.trace.root')
+    AND (JSONExtractString(attributes,'${subjectKind}') IN ('team_member','subagent')
+      OR notEmpty(trimBoth(JSONExtractString(attributes,'${subjectParent}')))) AND ${jiuwenFrameworkSql('attributes')}`;
+  const inferred = `if(NOT is_subagent AND length(jiuwen_names)=1
+    AND arrayUniq(arrayMap(r -> tuple(r.1,r.2),jiuwen_reports))=1
+    AND (${id}='' OR ${id}=jiuwen_reports[1].2), jiuwen_names[1], NULL)`;
+  return `if(${provisional},${service},coalesce(${explicit},${inferred},${service}))`;
 }
 
 export function jiuwenSkillLoaderSql(fields: string) {
@@ -126,7 +185,7 @@ export function jiuwenProcessAgentStepSql(fields: string, name: string, parent: 
 export function presentJiuwenProcessRoot(span: ObservationSpan): ObservationSpan {
   const fields = span.attributes;
   if (span.parentSpanId || fields[recordKind] !== 'turn' || !isJiuwenSpan(span) || !isJiuwenProcessMain(fields)) return span;
-  const label = text(fields, agentName) ?? text(fields, subjectDisplayName) ?? 'main_agent';
+  const label = text(fields, agentName) ?? text(fields, 'agent.name') ?? text(fields, subjectDisplayName) ?? 'main_agent';
   return { ...span, attributes: { ...fields, 'agent.name': label } };
 }
 
@@ -397,7 +456,7 @@ function addAlias(aliases: Map<string, string | null>, value: string | undefined
   if (value) aliases.set(value, !aliases.has(value) || aliases.get(value) === id ? id : null);
 }
 
-function syntheticAgent(subject: string, source: ObservationSpan, usedIds: Set<string>, leader: boolean, rootName?: string): ObservationSpan {
+function syntheticAgent(subject: string, source: ObservationSpan, usedIds: Set<string>, root?: ObservationSpan, label?: string): ObservationSpan {
   const a = source.attributes;
   let spanId: string;
   let suffix = 0;
@@ -405,11 +464,11 @@ function syntheticAgent(subject: string, source: ObservationSpan, usedIds: Set<s
     spanId = createHash('sha256').update(JSON.stringify(['jiuwen-agent', source.traceId, subject, suffix++])).digest('hex').slice(0, 16);
   } while (usedIds.has(spanId) || /^0+$/.test(spanId));
   usedIds.add(spanId);
-  const name = text(a, agentName) ?? subject;
+  const name = label ?? text(a, agentName) ?? subject;
   const session = text(a, subjectSession) ?? text(a, 'gen_ai.conversation.id');
   const traceUser = text(a, 'traceUser');
   return {
-    traceId: source.traceId, spanId, name: leader ? rootName ?? name : name, startTimeUnixNano: source.startTimeUnixNano,
+    traceId: source.traceId, spanId, name: root?.name ?? name, startTimeUnixNano: source.startTimeUnixNano,
     attributes: { [framework]: 'jiuwen', kind: 'agent', 'agent.name': name, [agentName]: name, [subjectId]: subject,
       [subjectKind]: roleOf(source), ...(session && { 'gen_ai.conversation.id': session }), ...(traceUser && { traceUser }) },
   };
@@ -478,7 +537,11 @@ export function projectJiuwenAgents(input: readonly ObservationSpan[], originalR
     const source = id === mainSubjectId ? nativeRoot : reports.find(isAgent);
     if (!team && !source) continue;
     const first = source ?? reports[0];
-    const span = source ?? syntheticAgent(id, first, ids, id === rootSubjectId, nativeRoot?.name);
+    const root = id === rootSubjectId ? nativeRoot : undefined;
+    const label = root && !root.parentSpanId && !roleOf(root) && isJiuwenSpan(root)
+      ? text(root.attributes, 'agent.name') ?? text(root.attributes, agentName) ?? primaryName(root, reports) ?? text(root.attributes, 'service.name')
+      : undefined;
+    const span = source ?? syntheticAgent(id, first, ids, root, label);
     subjects.set(id, { id, role: roleOf(first), span, source });
   }
   const rootSubject = subjects.get(rootSubjectId);

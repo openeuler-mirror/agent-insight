@@ -13,6 +13,7 @@ export interface ObservedExecution extends ExecutionArchiveEntry {
   readonly framework?: string;
   readonly sourceKind?: string;
   readonly traceUser?: string;
+  readonly traceHost?: string;
   readonly observedIp?: string;
   readonly ownership: 'user' | 'system';
   readonly isSubagent: boolean;
@@ -88,6 +89,7 @@ export interface ObservedExecutionQuery {
   readonly agentHarnesses?: readonly string[];
   readonly sourceKind?: string;
   readonly traceUser?: string;
+  readonly traceHost?: string;
   readonly ownership?: ObservedExecution['ownership'];
   readonly scope?: 'main' | 'subagent' | 'all';
   readonly status?: ObservedExecution['traceStatus'] | ObservedExecution['status'];
@@ -110,6 +112,7 @@ export interface TraceFilterOptions {
   readonly sources: readonly string[];
   readonly agents: readonly string[];
   readonly users?: readonly string[];
+  readonly hosts?: readonly string[];
 }
 
 export const traceFacetColumns = ['skill', 'subagentType', 'framework', 'sourceKind', 'agentName', 'model'] as const;

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { ApiError } from '../../../../../packages/core/foundation/common/errors/safe-error';
 import { filePath, invalid, skillFiles, skillName, skillWorkspaceError } from '../../../../../packages/core/optimization/validation/skill-workspace-input';
 import type {
-  PlanItemUpdate, SkillCatalogQuery, SkillDraft, SkillCatalogService, SkillOptimizationSessions, SkillOptimizationWorkspace, SkillReference, SkillRetestPlan,
+  SkillCatalogQuery, SkillCatalogService, SkillOptimizationWorkspace, SkillReference, SkillRetestPlan, TraceVerificationTarget,
 } from '../../../../../packages/core/optimization/interfaces/skill-optimization-service';
 import type { GeneratorChat, SkillGeneratorService } from '../../../../../packages/core/optimization/interfaces/skill-generator-service';
 import type { WorkspaceContext } from '../../../../../packages/core/foundation/common/context/call-context';
@@ -20,11 +20,8 @@ interface Route {
 
 const segment = '([^/]+)';
 const ids = '((?:mock-optimization-[a-z]+-[^/]+|skill-candidate-[0-9a-f]{48}))';
-const sessionId = '((?:mock-optimization-session-[^/]+|skill-opt-session-[0-9a-f-]{36}))';
-const planItemId = '((?:mock-optimization-item-[^/]+|skill-opt-item-[0-9a-f-]{36}-[0-9a-f-]{36}))';
 const generatorIds = '((?:mock-optimization-generator|skill-generator)-[0-9a-f-]{36})';
 const versionRoute = '/skills/' + segment + '/versions/([0-9]+)';
-const session = '/skill-opt/sessions/' + sessionId;
 const candidates = '/skill-workbench/skills/' + segment + '/optimizations';
 const exact = (path: string) => new RegExp('^' + path + '$');
 
@@ -76,20 +73,30 @@ function texts(value: unknown, field: string) {
   return value.map(item => text(item, field));
 }
 
+function traceTargets(value: unknown): TraceVerificationTarget[] {
+  const fields = ['sourceExperimentId', 'agent', 'executionTarget', 'model', 'agentTimeoutSeconds'];
+  if (!Array.isArray(value) || value.length > 30) throw invalid('traceTargets');
+  return value.map(item => {
+    const target = object(item, 'traceTargets');
+    if (Object.keys(target).some(field => !fields.includes(field)) || typeof target.agentTimeoutSeconds !== 'number') {
+      throw invalid('traceTargets');
+    }
+    return {
+      sourceExperimentId: text(target.sourceExperimentId, 'sourceExperimentId'),
+      agent: text(target.agent, 'agent'),
+      executionTarget: text(target.executionTarget, 'executionTarget'),
+      ...(target.model !== undefined && { model: text(target.model, 'model') }),
+      agentTimeoutSeconds: positive(target.agentTimeoutSeconds, 'agentTimeoutSeconds', 300, 30),
+    };
+  });
+}
+
 function filesObject(input: unknown) {
   const files = object(input, 'files');
   return skillFiles(Object.fromEntries(Object.entries(files).map(([path, value]) => {
     if (typeof value !== 'string') throw invalid('file content');
     return [filePath(path), value];
   })));
-}
-
-function readDraft(body: ObjectBody): SkillDraft {
-  return {
-    summary: text(body.summary, 'summary', 1024), files: filesObject(body.files),
-    ...(body.resolvedIssueIds === undefined ? {} : { resolvedIssueIds: texts(body.resolvedIssueIds, 'resolvedIssueIds') }),
-    ...(body.appliedPlanItemIds === undefined ? {} : { appliedPlanItemIds: texts(body.appliedPlanItemIds, 'appliedPlanItemIds') }),
-  };
 }
 
 export function reference(input: unknown): SkillReference {
@@ -191,7 +198,7 @@ function operationKey(req: IncomingMessage) {
   return key;
 }
 
-async function streamReply(res: ServerResponse, body: { text: string; draft: SkillDraft } | GeneratorChat,
+async function streamReply(res: ServerResponse, body: GeneratorChat,
   reportError: (error: unknown) => ApiError) {
   res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' });
   if ('completion' in body) {
@@ -223,14 +230,13 @@ async function streamReply(res: ServerResponse, body: { text: string; draft: Ski
       res.write('data: ' + JSON.stringify({ mode: event.event + '_answered', payload: { requestId: event.data.requestId } }) + '\n\n');
     }
   }
-  const event = 'done' in body ? { mode: await body.done } : { mode: 'done', payload: { draft: body.draft } };
+  const event = { mode: await body.done };
   if (!res.destroyed) res.end('data: ' + JSON.stringify(event) + '\n\n');
 }
 
-export function createSkillOptimizationController(service: SkillCatalogService | SkillOptimizationWorkspace | (SkillCatalogService & SkillOptimizationSessions),
+export function createSkillOptimizationController(service: SkillCatalogService | SkillOptimizationWorkspace,
   authorize: ProjectRequest, maxBodyBytes: number, generator?: SkillGeneratorService,
   reportError?: (error: unknown, context: WorkspaceContext) => ApiError) {
-  const optimization = 'listSessions' in service ? service : undefined;
   const candidatesService = 'listCandidates' in service ? service : undefined;
   async function read(req: IncomingMessage, optional = false) {
     if (optional && req.headers['content-type'] === undefined && !req.headers['transfer-encoding'] &&
@@ -335,105 +341,70 @@ export function createSkillOptimizationController(service: SkillCatalogService |
     routes.push(
       { method: 'POST', path: exact('/candidates'), async handle(context, _, req) {
         const body = await read(req);
+        if (body.sourcePoints !== undefined) {
+          if (!candidatesService.proposeFromExperiments || !Array.isArray(body.sourcePoints) || body.diagnosisId !== undefined ||
+            body.selection !== undefined || !body.sourcePoints.length || body.sourcePoints.length > 30) throw invalid('sourcePoints');
+          const points = body.sourcePoints.map(value => {
+            const point = object(value, 'sourcePoint');
+            if (Object.keys(point).length !== 2 || typeof point.findingIndex !== 'number') throw invalid('sourcePoint');
+            return { diagnosisId: text(point.diagnosisId, 'diagnosisId'),
+              findingIndex: positive(point.findingIndex, 'findingIndex', Number.MAX_SAFE_INTEGER, 0) };
+          });
+          const mode = body.verificationMode;
+          if (mode !== undefined && mode !== 'manual' && mode !== 'platform') throw invalid('verificationMode');
+          return [201, await candidatesService.proposeFromExperiments(context, reference(body.skill), points,
+            optionalText(body.constraints, 'constraints', 8000), operationKey(req), mode)];
+        }
         const selection = body.selection === undefined ? undefined : findingSelection(body.selection);
         return [201, await candidatesService.proposeFromDiagnosis(context, text(body.diagnosisId, 'diagnosisId'),
           reference(body.skill), operationKey(req), selection)];
       } },
       { method: 'POST', path: exact('/candidates/' + ids + '/retests'), async handle(context, [id], req) {
         const body = await read(req);
+        const plan = object(body.plan, 'plan');
+        if (plan.mode === 'source_experiments') {
+          if (!candidatesService.verifyFromExperiments || typeof plan.protect !== 'boolean' ||
+            typeof plan.early !== 'boolean') throw invalid('source_experiments');
+          if (plan.scoreThreshold !== undefined && typeof plan.scoreThreshold !== 'number') throw invalid('scoreThreshold');
+          const settings = { maxRounds: positive(plan.maxRounds, 'maxRounds', 10), goal: positive(plan.goal, 'goal', 100),
+            ...(plan.scoreThreshold !== undefined && { scoreThreshold: positive(plan.scoreThreshold, 'scoreThreshold', 100, 0) }),
+            patience: positive(plan.patience, 'patience', 10, 0), sources: texts(plan.sources, 'sources'),
+            ...(plan.traceTargets !== undefined && { traceTargets: traceTargets(plan.traceTargets) }),
+            protect: plan.protect, early: plan.early };
+          return [202, await candidatesService.verifyFromExperiments(context, id, settings, operationKey(req),
+            body.files === undefined ? undefined : filesObject(body.files))];
+        }
         return [202, await candidatesService.retestWithPlan(context, id, retestPlan(body.plan), operationKey(req))];
       } },
-    );
-  }
-  if (optimization) {
-    routes.push(
-      { method: 'GET', path: exact('/skill-sessions'), accepts: query => query.get('kind') === 'opt', async handle(context, _, _req, query) {
-        return [200, { kind: 'opt', sessions: await optimization.listSessions(context, skillName(query.get('skillName')), positive(query.get('baseVersion'), 'baseVersion')) }];
-      } },
-      { method: 'GET', path: exact(session), async handle(context, [id]) {
-        return [200, { session: await optimization.getSession(context, id) }];
-      } },
-      { method: 'POST', path: exact('/skill-opt/sessions'), async handle(context, _, req) {
-        const body = await read(req);
-        return [201, { session: await optimization.openSession(context, skillName(body.skillName), positive(body.baseVersion, 'baseVersion'), req.headers['idempotency-key'] === undefined ? undefined : operationKey(req)) }];
-      } },
-      { method: 'PATCH', path: exact(session), async handle(context, [id], req) {
-        return [200, { session: await optimization.renameSession(context, id, text((await read(req)).title, 'title', 120)) }];
-      } },
-      { method: 'DELETE', path: exact(session), async handle(context, [id]) {
-        await optimization.closeSession(context, id);
-        return [204];
-      } },
-      { method: 'GET', path: exact('/skill-opt/plan'), accepts: query => exact(sessionId).test(query.get('sessionId') ?? ''), async handle(context, _, _req, query) {
-        return [200, { plan: await optimization.getPlan(context, text(query.get('sessionId'), 'sessionId')) }];
-      } },
-      { method: 'POST', path: exact('/skill-opt/plan'), async handle(context, _, req) {
-        const body = await read(req);
-        return [200, { plan: await optimization.createPlan(context, text(body.sessionId, 'sessionId'), skillName(body.skillName), positive(body.baseVersion, 'baseVersion')) }];
-      } },
-      { method: 'PATCH', path: exact('/skill-opt/plan/items/' + planItemId), async handle(context, [id], req) {
-        const body = await read(req);
-        const change: PlanItemUpdate = {};
-        if (body.route !== undefined) change.route = choice(body.route, 'route', ['core', 'reference', 'backlog']);
-        if (body.status !== undefined) change.status = choice(body.status, 'status', ['pending', 'dismissed', 'deferred']);
-        if (body.conflictResolution !== undefined) change.conflictResolution = text(body.conflictResolution, 'conflictResolution');
-        if (!Object.keys(change).length) throw invalid('plan item');
-        return [200, { item: await optimization.editPlanItem(context, id, change) }];
-      } },
-      { method: 'POST', path: exact('/skill-opt/chat'), async handle(context, _, req) {
-        const body = await read(req);
-        const planId = optionalText(body.planId, 'planId');
-        const userFeedback = planId && body.userFeedback === '' ? '' : text(body.userFeedback, 'userFeedback', 8192);
-        return [200, await optimization.chat(context, { threadId: text(body.threadId, 'threadId'), skillName: skillName(body.skillName),
-          baseVersion: positive(body.baseVersion, 'baseVersion'), userFeedback, planId }), 'text/event-stream'];
-      } },
-      { method: 'POST', path: exact(session + '/iterations'), async handle(context, [id], req) {
-        return [201, { iteration: await optimization.saveIteration(context, id, readDraft(await read(req))) }];
-      } },
-      { method: 'POST', path: exact(session + '/iterations/([0-9]+)/apply'), async handle(context, [id, draft], req) {
-        if (Object.keys(await read(req, true)).length) throw invalid('body');
-        return [200, await optimization.applyIteration(context, id, positive(draft, 'draftNumber'))];
-      } },
-      { method: 'GET', path: exact('/skill-library/' + segment + '/optimization-points'), async handle(context, [name], _req, query) {
-        return [200, { issues: await optimization.listPoints(context, skillName(name), positive(query.get('version'), 'version'),
-          queryFlag(query.get('includeResolved'), 'includeResolved')) }];
-      } },
-      { method: 'PATCH', path: exact('/skill-library/' + segment + '/optimization-points/resolve'), async handle(context, [name], req) {
-        const body = await read(req);
-        return [200, { resolvedCount: await optimization.resolvePoints(context, skillName(name), text(body.threadId, 'threadId'), texts(body.ids, 'ids')) }];
-      } },
-    );
-  }
-  if (candidatesService) {
-    routes.push(
       { method: 'GET', path: exact(candidates), async handle(context, [name], _req, query) {
-        if (query.has('downloadDraft')) {
-          if (query.getAll('downloadDraft').length !== 1 || query.getAll('sessionId').length !== 1 ||
-              query.has('downloadCandidate') || query.has('diagnosisId')) throw invalid('downloadDraft');
-          return [200, await candidatesService.downloadDraft(context, skillName(name), positive(query.get('version'), 'version'),
-            text(query.get('sessionId'), 'sessionId'), positive(query.get('downloadDraft'), 'downloadDraft')), 'application/zip'];
+        if (query.has('diagnosisPoints')) {
+          if (query.get('diagnosisPoints') !== 'true' || !candidatesService.listDiagnosisPoints ||
+            [...query.keys()].some(key => !['version', 'diagnosisPoints', 'cursor'].includes(key) || query.getAll(key).length !== 1)) {
+            throw invalid('query');
+          }
+          const cursor = query.has('cursor') ? text(query.get('cursor'), 'cursor', 2048) : undefined;
+          return [200, await candidatesService.listDiagnosisPoints(context, skillName(name), positive(query.get('version'), 'version'), cursor)];
         }
+        if ([...query.keys()].some(key => !['version', 'downloadCandidate', 'diagnosisId'].includes(key))) throw invalid('query');
         if (query.has('downloadCandidate')) {
           const id = text(query.get('downloadCandidate'), 'downloadCandidate');
-          if (!exact(ids).test(id) || query.getAll('downloadCandidate').length !== 1 || query.has('sessionId') || query.has('diagnosisId')) {
+          if (!exact(ids).test(id) || query.getAll('downloadCandidate').length !== 1 || query.has('diagnosisId')) {
             throw invalid('downloadCandidate');
           }
           return [200, await candidatesService.downloadCandidate(context, skillName(name), positive(query.get('version'), 'version'), id), 'application/zip'];
         }
         const diagnosisId = query.has('diagnosisId') ? text(query.get('diagnosisId'), 'diagnosisId') : undefined;
-        return [200, { records: await candidatesService.listCandidates(context, skillName(name), positive(query.get('version'), 'version'),
-          optionalText(query.get('sessionId'), 'sessionId'), diagnosisId) }];
-      } },
-      { method: 'POST', path: exact(candidates), async handle(context, [name], req) {
-        const body = await read(req);
-        return [201, { record: await candidatesService.createCandidate(context, skillName(name), { sessionId: text(body.sessionId, 'sessionId'),
-          summary: text(body.summary, 'summary', 1024), baseVersion: positive(body.baseVersion, 'baseVersion'), candidateFiles: filesObject(body.candidateFiles),
-          sourceKind: choice(body.sourceKind, 'sourceKind', ['evaluation', 'experiment', 'user']),
-          sourceExperimentId: optionalText(body.sourceExperimentId, 'sourceExperimentId'), staticEvaluationId: optionalText(body.staticEvaluationId, 'staticEvaluationId') }) }];
+        return [200, { records: await candidatesService.listCandidates(context, skillName(name), positive(query.get('version'), 'version'), diagnosisId) }];
       } },
       { method: 'POST', path: exact(candidates + '/' + ids + '/retest'), async handle(context, [name, id], req) {
         if (Object.keys(await read(req, true)).length) throw invalid('body');
         return [200, await candidatesService.retestCandidate(context, skillName(name), id)];
+      } },
+      { method: 'POST', path: exact(candidates + '/' + ids + '/confirm-manual'), async handle(context, [name, id], req) {
+        const body = await read(req);
+        if (body.confirmed !== true || Object.keys(body).length !== 1) throw invalid('confirmation');
+        if (!candidatesService.confirmManualVerification) throw invalid('candidate');
+        return [200, { record: await candidatesService.confirmManualVerification(context, skillName(name), id) }];
       } },
       { method: 'POST', path: exact(candidates + '/' + ids + '/publish'), async handle(context, [name, id], req) {
         const body = await read(req);
@@ -538,32 +509,19 @@ export function createSkillOptimizationController(service: SkillCatalogService |
       if (route.method !== req.method || route.accepts && !route.accepts(url.searchParams)) continue;
       const parts = route.path.exec(path);
       if (!parts) continue;
-      const caller = await authorize(req, projectId, requestId);
-      const cancellation = path === '/skill-opt/chat' ? new AbortController() : undefined;
-      if (cancellation && res.destroyed) return true;
-      const onClose = () => { if (!res.writableEnded) cancellation?.abort(); };
-      if (cancellation) res.once('close', onClose);
-      const context = cancellation ? { ...caller, signal: caller.signal
-        ? AbortSignal.any([caller.signal, cancellation.signal]) : cancellation.signal } : caller;
-      try {
-        const [status, body, mediaType] = await route.handle(context, parts.slice(1).map(decode), req, url.searchParams);
-        if (cancellation?.signal.aborted) return true;
-        if (status === 204) {
-          res.writeHead(status, { 'Cache-Control': 'no-store' }).end();
-        } else if (mediaType === 'text/event-stream') {
-          await streamReply(res, body as { text: string; draft: SkillDraft } | GeneratorChat, error =>
-            reportError?.(error, context) ?? { code: 'OPTIMIZATION_GENERATION_FAILED', error_id: randomUUID(),
-              request_id: context.requestId, message: 'The Skill generation request did not complete.', retryable: false });
-        } else if (mediaType) {
-          res.writeHead(status, { 'Content-Type': mediaType, 'Content-Disposition': mediaType === 'application/zip' ? 'attachment; filename="skill.zip"' : 'attachment', 'Cache-Control': 'no-store' });
-          res.end(body as Uint8Array);
-        } else {
-          json(res, status, body);
-        }
-      } catch (error) {
-        if (!cancellation?.signal.aborted) throw error;
-      } finally {
-        if (cancellation) res.off('close', onClose);
+      const context = await authorize(req, projectId, requestId);
+      const [status, body, mediaType] = await route.handle(context, parts.slice(1).map(decode), req, url.searchParams);
+      if (status === 204) {
+        res.writeHead(status, { 'Cache-Control': 'no-store' }).end();
+      } else if (mediaType === 'text/event-stream') {
+        await streamReply(res, body as GeneratorChat, error =>
+          reportError?.(error, context) ?? { code: 'OPTIMIZATION_GENERATION_FAILED', error_id: randomUUID(),
+            request_id: context.requestId, message: 'The Skill generation request did not complete.', retryable: false });
+      } else if (mediaType) {
+        res.writeHead(status, { 'Content-Type': mediaType, 'Content-Disposition': mediaType === 'application/zip' ? 'attachment; filename="skill.zip"' : 'attachment', 'Cache-Control': 'no-store' });
+        res.end(body as Uint8Array);
+      } else {
+        json(res, status, body);
       }
       return true;
     }

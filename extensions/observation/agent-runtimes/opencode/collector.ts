@@ -1181,7 +1181,7 @@ export function createOpenCodeV2Adapter(context: any, record: (value: any) => vo
         const queue = pendingRequests.get(sid) || []
         pendingRequests.delete(sid)
         const request = queue.length === 1 ? queue[0] : undefined
-        if (request && request.attempts.size && request.agent === d.agent && request.model.providerID === d.model.providerID && request.model.id === d.model.id) {
+        if (request && request.attempts.size && request.agent === d.agent && request.model && d.model && request.model.providerID === d.model.providerID && request.model.id === d.model.id) {
           request.messageID = mid
           for (const attempt of request.attempts.values()) publish(request, attempt)
         } else if (queue.length) {

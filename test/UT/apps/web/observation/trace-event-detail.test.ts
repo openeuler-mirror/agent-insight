@@ -93,6 +93,13 @@ test('follows captured task-to-child Agent edges and rejects ambiguous session l
   assert.equal(traceSpawnedChild(index, otherTask), undefined);
 });
 
+test('shows the resolved Leader on a Jiuwen Team root without a separate Agent row', () => {
+  const fields = { 'agent_insight.framework': 'jiuwen', 'openjiuwen.agent.mode': 'team', 'agent.name': '发布助手' };
+  assert.equal(traceSpanName(span('team.demo', fields)), '发布助手');
+  assert.equal(traceSpanName(span('step', fields, 'parent')), 'step');
+  assert.equal(traceSpanName(span('other', { ...fields, 'agent_insight.framework': 'other' })), 'other');
+});
+
 test('keeps Jiuwen task iterations within their reporting Agent and resolves actual delegated subjects', () => {
   const main = { 'openjiuwen.execution.subject.id': 'main', 'openjiuwen.execution.subject.kind': 'main_agent' };
   const childSubject = { 'openjiuwen.execution.subject.id': 'researcher',

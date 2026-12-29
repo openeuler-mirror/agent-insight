@@ -1,10 +1,11 @@
 import type { PinnedTrajectoryEvaluator } from './trajectory-custom-evaluators';
 import type { WorkspaceContext } from '../../../foundation/common/context/call-context';
 import type { ArtifactRef } from '../../../foundation/common/shared-interfaces/artifact-ref';
-import type { ReadSession, WriteSession } from '../../../foundation/storage/interfaces/transactional/session';
 import type { EvaluationAsset, EvaluationValue, EvaluatorRef, EvaluatorResult } from '../evaluation-service';
-import type { CaseTraceSelection, ExperimentDeviceSelection } from '../experiment-service';
-import type { WorkbenchAsset, WorkbenchExperimentDraft, WorkbenchSession } from '../workbench-evaluation-service';
+import type { PendingTraceLink } from './experiment-trace-links';
+import type { ExperimentCaseFailure } from '../experiment-management-service';
+import type { ScoreExperimentCase, OrdinaryCaseExecution, ExperimentCase, ExperimentDeviceSelection, FrozenExperimentPlan } from '../experiment-service';
+import type { WorkbenchAsset, WorkbenchExperimentDraft } from '../workbench-evaluation-service';
 
 export interface WorkbenchCaseTemplate {
   id: string;
@@ -14,31 +15,44 @@ export interface WorkbenchCaseTemplate {
 
 export interface NativeWorkbenchCase extends WorkbenchCaseTemplate {
   recordedInput?: string;
+  evaluationInputs?: Omit<ExperimentCase, 'id' | 'input' | 'recordedInput' | 'reference' | 'artifact' | 'traceId' | 'output'>;
   templateId: string;
   comparisonSide?: 'a' | 'b';
   comparisonVersion?: number;
   executionAttempt?: string;
-  selection?: CaseTraceSelection;
+  selection?: ScoreExperimentCase;
   artifact?: ArtifactRef;
   output?: EvaluationValue;
   runtimeTraceId?: string;
+  progress?: OrdinaryCaseExecution;
+  traceLink?: PendingTraceLink;
+  sourceTrial?: ArtifactRef;
   state: 'pending' | 'completed' | 'failed' | 'cancelled';
+  failure?: ExperimentCaseFailure;
   retryEvaluator?: EvaluatorRef;
   results: readonly EvaluatorResult[];
 }
 
 export interface NativeWorkbenchExperiment {
+  traceReplay?: Pick<FrozenExperimentPlan, 'evaluatorSettings' | 'evaluatorDefaults'> & {
+    ordinary: boolean;
+    digest: string;
+  };
+  findings?: import('../workbench-evaluation-service').ExperimentFinding[];
+  optimization?: import('../experiment-service').OptimizationRound;
+  replayedDraft?: import('../experiment-service').OptimizationRound;
   id: string;
   asset: WorkbenchAsset;
   name: string;
   draft: WorkbenchExperimentDraft;
-  dataset: EvaluationAsset;
+  dataset?: EvaluationAsset;
   templates: readonly WorkbenchCaseTemplate[];
   evaluators: readonly EvaluatorRef[];
   customEvaluatorSnapshots?: readonly PinnedTrajectoryEvaluator[];
   cases: readonly NativeWorkbenchCase[];
   createdAt: string;
   runId?: string;
+  runningCaseIds?: readonly string[];
   cancelled?: boolean;
   deleted?: boolean;
   watch?: { since: string; cursor: string; dueAt: string };
@@ -60,11 +74,18 @@ export interface WorkbenchOperation {
   digest: string;
 }
 
+export interface TraceSkillReview {
+  digest: string;
+  experiment: import('../workbench-evaluation-service').WorkbenchExperiment;
+}
+
+export interface TraceSkillReviewRecords {
+  list(context: WorkspaceContext, skillDigest: string, id?: string): Promise<TraceSkillReview[]>;
+  save(context: WorkspaceContext, skillDigest: string, review: TraceSkillReview): Promise<void>;
+}
+
 export interface WorkbenchRecords {
-  createSession(context: WorkspaceContext, session: WorkbenchSession): Promise<WorkbenchSession>;
-  listSessions(context: WorkspaceContext): Promise<readonly WorkbenchSession[]>;
-  getSession(context: WorkspaceContext, id: string): Promise<WorkbenchSession>;
-  updateSession<R>(context: WorkspaceContext, id: string, update: (session: WorkbenchSession) => { session: WorkbenchSession; result: R }): Promise<R>;
+  readonly traceReviews?: TraceSkillReviewRecords;
   operation<R>(context: WorkspaceContext, operation: WorkbenchOperation): Promise<R | undefined>;
   createExperiment(context: WorkspaceContext, experiment: NativeWorkbenchExperiment, operation: WorkbenchOperation): Promise<NativeWorkbenchExperiment>;
   listExperiments(context: WorkspaceContext, asset: WorkbenchAsset): Promise<readonly NativeWorkbenchExperiment[]>;
@@ -73,11 +94,10 @@ export interface WorkbenchRecords {
     update: (experiment: NativeWorkbenchExperiment) => { experiment: NativeWorkbenchExperiment; result: R }): Promise<R>;
   claim(context: WorkspaceContext, token: string): Promise<WorkbenchClaim | undefined>;
   renew(context: WorkspaceContext, claim: WorkbenchClaim): Promise<boolean>;
+  checkpoint(context: WorkspaceContext, claim: WorkbenchClaim, update: (experiment: NativeWorkbenchExperiment) => NativeWorkbenchExperiment): Promise<boolean>;
   finish(context: WorkspaceContext, claim: WorkbenchClaim, update: (experiment: NativeWorkbenchExperiment) => NativeWorkbenchExperiment): Promise<void>;
 }
 
 export interface WorkbenchTransactionalRecords extends WorkbenchRecords {
-  listSessions(context: WorkspaceContext, diagnosisId?: string): Promise<readonly WorkbenchSession[]>;
-  getSessionIn(db: ReadSession, context: WorkspaceContext, id: string): Promise<WorkbenchSession>;
-  createSessionIn(db: WriteSession, context: WorkspaceContext, session: WorkbenchSession): Promise<WorkbenchSession>;
+  listCatalog(context: WorkspaceContext, ids?: readonly string[]): Promise<readonly NativeWorkbenchExperiment[]>;
 }

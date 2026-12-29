@@ -267,3 +267,23 @@ test('does not ascribe a deduplicated OpenCode system prompt when several prior 
   assert.deepEqual(ambiguous.history, []);
   assert.deepEqual(ambiguous.currentInput.map(item => item.content), ['A user question']);
 });
+
+test('preset judges show their actual stage and separate timed-only history from captured messages', () => {
+  const root = span(agent, 0, { 'agent.framework': 'evaluator', 'agent.name': 'preset-result-answer', output: '80' }, '');
+  const old = span(firstCall, 1, { kind: 'llm', 'gen_ai.operation.name': 'chat' });
+  const fresh = span(secondCall, 2, { kind: 'llm', 'gen_ai.operation.name': 'chat', 'evaluation.judge.stage': 'relevance-verdict',
+    'gen_ai.input.messages': JSON.stringify([{ role: 'system', content: 'Check relevance' }, { role: 'user', content: 'Answer' }]),
+    'gen_ai.output.messages': JSON.stringify([{ role: 'assistant', content: '{"verdict":true}' }]),
+    'gen_ai.request.model': 'judge-model', 'gen_ai.usage.total_tokens': 15 });
+  const spans = [root, old, fresh];
+  assert.equal(traceModelEvent(old, spans).evaluatorTimingOnly, true);
+  assert.equal(traceModelEvent(old).evaluatorTimingOnly, undefined);
+  assert.equal(traceModelSummary(fresh, [], () => ''), 'relevance-verdict');
+  const event = traceModelEvent(fresh, spans);
+  assert.equal(event.evaluatorTimingOnly, undefined);
+  assert.equal(event.history[0].content, 'Check relevance');
+  assert.equal(event.currentInput[0].content, 'Answer');
+  assert.equal(event.output?.content, '{"verdict":true}');
+  assert.equal(event.model, 'judge-model');
+  assert.equal(event.usage.total, 15);
+});

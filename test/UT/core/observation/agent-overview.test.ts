@@ -31,6 +31,14 @@ test('platform sorting groups Agents by platform and sorts each group by Agent n
   const sorted = await service.listAgents(context, { sort: 'platformAsc' });
   assert.deepEqual(sorted.items.map(({ platform, name }) => [platform, name]),
     [['hermes', 'Gamma'], ['opencode', 'Alpha'], ['opencode', 'Zulu']]);
+  const judge = trace('ba', 'Alpha', 'evaluator');
+  judge.spans[0].attributes = { 'agent.name': 'Alpha', 'agent.framework': 'evaluator' };
+  traces.push(judge);
+  const query = { agentName: 'Alpha', limit: 10 };
+  assert.equal((await service.getTraceListStatistics(context, query)).total, 2);
+  const experiment = { ...query, view: 'experiment' as const };
+  assert.equal((await service.getTraceListStatistics(context, experiment)).total, 1);
+  assert.deepEqual((await service.listExecutions(context, experiment)).items.map(row => row.platform), ['opencode']);
   traces.push(trace('ae', 'Personal', 'jiuwen'), trace('af', 'Enterprise', 'openjiuwen'));
   for (const platform of ['openJiuwen', 'jiuwen', 'jiuwenswarm']) {
     const filtered = await service.listAgents(context, { platform, sort: 'nameAsc' });

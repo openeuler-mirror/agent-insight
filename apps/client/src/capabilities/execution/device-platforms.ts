@@ -24,7 +24,25 @@ function modelNames(names: unknown[]) {
 const selectionUnavailable = 'DEVICE_HARBOR_AGENT_OR_MODEL_UNAVAILABLE';
 const harborModelOverridden = () => Boolean(process.env.HARBOR_MODEL_API_KEY_NAME || process.env.INSIGHT_HARBOR_MODEL_CONFIG);
 
+// OpenCode standalone probes share a local SQLite database, even with separate configuration directories.
+const openCodeProbes = new Map<string, Promise<void>>();
+
 async function queryOpenCodeData(binary: string, args: string[], signal?: AbortSignal, isolated?: { cwd: string; env: NodeJS.ProcessEnv }): Promise<unknown[] | undefined> {
+  const previous = openCodeProbes.get(binary) ?? Promise.resolve();
+  const probe = previous.then(() => {
+    signal?.throwIfAborted();
+    return readOpenCodeData(binary, args, signal, isolated);
+  });
+  const settled = probe.then(() => {}, () => {});
+  openCodeProbes.set(binary, settled);
+  try {
+    return await probe;
+  } finally {
+    if (openCodeProbes.get(binary) === settled) openCodeProbes.delete(binary);
+  }
+}
+
+async function readOpenCodeData(binary: string, args: string[], signal?: AbortSignal, isolated?: { cwd: string; env: NodeJS.ProcessEnv }): Promise<unknown[] | undefined> {
   const options = {
     cwd: process.env.DEVICE_OPENCODE_WORKING_DIRECTORY,
     maxBuffer: 8 * 1024 * 1024, timeout: 15_000, signal,
@@ -112,15 +130,41 @@ function openCodeAgent(value: unknown): value is OpenCodeAgent {
     (agent.mode === 'all' || agent.mode === 'primary') && !agent.disabled;
 }
 
-async function openCodeAgents(binary: string, signal?: AbortSignal, includeHidden = false) {
+async function openCodeAgentCatalog(binary: string, signal?: AbortSignal) {
   const catalog = await queryOpenCodeData(binary, ['api', 'agent.list'], signal);
   // Some standalone servers return an empty location catalog even though the CLI can run agents there.
   const debug = catalog?.length ? undefined : await queryOpenCodeData(binary, ['debug', 'agents'], signal);
-  return (debug?.length ? debug : catalog)?.filter(openCodeAgent).filter(agent => includeHidden || !agent.hidden);
+  return debug?.length ? debug : catalog;
+}
+
+async function openCodeAgents(binary: string, signal?: AbortSignal, includeHidden = false) {
+  return (await openCodeAgentCatalog(binary, signal))?.filter(openCodeAgent).filter(agent => includeHidden || !agent.hidden);
+}
+
+function unmodifiedBuiltIn(entries: unknown[], id: string) {
+  let readable = false;
+  for (const row of entries) {
+    if (!openCodeObject(row)) return false;
+    if (row.type === 'directory') continue;
+    if (row.type !== 'document' || !openCodeObject(row.info)) return false;
+    readable = true;
+    for (const settings of [row.info.agent, row.info.agents]) {
+      if (settings !== undefined && (!openCodeObject(settings) || Object.hasOwn(settings, id))) return false;
+    }
+  }
+  return readable;
 }
 
 export async function resolveOpenCodeAgent(binary: string | undefined, id: string, signal: AbortSignal) {
-  const agent = binary && (await openCodeAgents(binary, signal))?.find(row => row.id === id);
+  if (!binary) throw new Error('DEVICE_OPENCODE_AGENT_UNAVAILABLE');
+  const catalog = await openCodeAgentCatalog(binary, signal);
+  // Discovery also offers build on v2 devices with an empty catalog. Preserve --agent and check the resulting trace.
+  if (id === 'build' && catalog?.length === 0) {
+    const version = await probeCommand(binary, ['--version'], { signal });
+    if (/^(?:opencode\s+)?v?2\./i.test(version ?? '') &&
+        unmodifiedBuiltIn(await openCodeData(binary, ['api', 'config.get'], signal), id)) return JSON.stringify({ mode: 'primary' });
+  }
+  const agent = catalog?.filter(openCodeAgent).find(row => row.id === id && !row.hidden);
   if (!agent) throw new Error('DEVICE_OPENCODE_AGENT_UNAVAILABLE');
   const definition = JSON.stringify(openCodeAgentDefinition(agent));
   if (Buffer.byteLength(definition) > 32 * 1024) throw new Error('DEVICE_OPENCODE_AGENT_UNAVAILABLE');
@@ -132,15 +176,12 @@ function openCodeAgentDefinition({ system, description, mode, request, color, st
 }
 
 export async function resolveHarborOpenCodeModel(binary: string | undefined, model: string, signal: AbortSignal,
-  { mounted = false, verifyCatalog = false, entries }: { mounted?: boolean; verifyCatalog?: boolean; entries?: unknown[] } = {}) {
-  const overridden = !mounted && harborModelOverridden();
-  if (overridden && !verifyCatalog) return;
+  { verifyCatalog = false, entries }: { verifyCatalog?: boolean; entries?: unknown[] } = {}) {
   const missing = () => new Error('DEVICE_HARBOR_OPENCODE_MODEL_UNAVAILABLE');
   if (!binary) throw missing();
   const catalog = await openCodeModelCatalog(binary, signal, entries);
   const row = catalog.find(item => openCodeModelId(item) === model);
   if (!row) throw verifyCatalog ? new Error(selectionUnavailable) : missing();
-  if (overridden) return;
   return openCodeConnectionResolver(binary, signal)(row);
 }
 
@@ -205,12 +246,13 @@ function mergeOpenCodeSettings(config: OpenCodeSettings, source: OpenCodeSetting
 }
 
 export async function readOpenCodeSkillProfile(binary: string, agent: string, signal?: AbortSignal) {
-  const [entries, agents] = await Promise.all([
+  const [entries, catalog] = await Promise.all([
     openCodeData(binary, ['api', 'config.get'], signal),
-    openCodeAgents(binary, signal),
+    openCodeAgentCatalog(binary, signal),
   ]);
-  const definition = agents?.find(item => item.id === agent);
-  if ((!definition && agent !== 'build' && agent !== 'plan') || !entries.length) return;
+  const definition = catalog?.filter(openCodeAgent).find(item => item.id === agent && !item.hidden);
+  if (!entries.length || (!definition && (catalog?.length !== 0 || (agent !== 'build' && agent !== 'plan') ||
+      !unmodifiedBuiltIn(entries, agent)))) return;
   const directories: string[] = [];
   let config: OpenCodeSettings = {};
   for (const entry of entries) {
@@ -302,20 +344,14 @@ export async function resolveMountedHarborOpenCode(binary: string | undefined, a
   ]);
   const [selectAgent, connection] = await Promise.all([
     readMountedOpenCodeProfile(binary, agents, entries, signal),
-    resolveHarborOpenCodeModel(binary, model, signal, { mounted: true, verifyCatalog, entries }),
+    resolveHarborOpenCodeModel(binary, model, signal, { verifyCatalog, entries }),
   ]);
-  if (!connection) throw openCodeProfileUnavailable();
   return { connection, ...selectAgent(agent) };
 }
 export async function checkHarborOpenCodeSelection(binary: string | undefined, configuredModel: string | undefined,
   agent: string, model: string, signal: AbortSignal) {
   if (!binary || configuredModel && !modelNames([configuredModel]).includes(model)) throw new Error(selectionUnavailable);
-  const options = { verifyCatalog: !configuredModel };
-  if (agent !== 'opencode') {
-    await resolveMountedHarborOpenCode(binary, agent.replace(/^opencode-host\./, ''), model, signal, options);
-  } else {
-    await resolveHarborOpenCodeModel(binary, model, signal, options);
-  }
+  await resolveMountedHarborOpenCode(binary, agent.replace(/^opencode-host\./, ''), model, signal, { verifyCatalog: !configuredModel });
 }
 
 async function xiaoOPlatform(script?: string, signal?: AbortSignal): Promise<DevicePlatformReport[number] | undefined> {

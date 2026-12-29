@@ -137,7 +137,9 @@ test('ordinary watch scores each new matching OpenCode Trace once across replica
     const administrator = 'watch-other-owner';
     const password = randomUUID() + 'Pw1';
     const env = {
-      PATH: process.env.PATH, LANG: 'en_US.UTF-8',
+      PATH: process.env.PATH, LANG: 'en_US.UTF-8', HOME: process.env.HOME, DOCKER_HOST: process.env.DOCKER_HOST,
+      EVALUATION_HARBOR_PYTHON: process.env.EVALUATION_HARBOR_PYTHON,
+      EVALUATION_HARBOR_VERIFIER_IMAGE: process.env.EVALUATION_HARBOR_VERIFIER_IMAGE,
       ...(sqlite ? { SQLITE_PATH: join(directory, 'platform.sqlite3') }
         : engine === 'mariadb' ? { MARIADB_URL: 'mariadb://obs_test:AcceptanceOnly9-@' + compose('port', engine, '3306') + '/observation?sslmode=disable' }
         : gauss ? { OPENGAUSS_URL: 'postgresql://obs_test:AcceptanceOnly9-@' + compose('port', engine, '5432') + '/observation' }
@@ -301,4 +303,63 @@ test('ordinary watch scores each new matching OpenCode Trace once across replica
     assert.equal(final.cases[0].actualOutput, 'Order shipped');
     assert.equal(final.results[0].score, 86);
     assert.deepEqual(judge.requests.map(item => item.caseInput), ['Observe the final order status', retryInput, retryInput, heldInput]);
+
+    await t.test('all agents watch scores pinned history first, then new owner traces from multiple agents', async () => {
+      const parent = openCodeTrace('Earlier review', { agent: 'review' });
+      const child = openCodeTrace('Verify shipping', { agent: 'verification' });
+      const packet = parent.packet();
+      packet.resourceSpans[0].scopeSpans[0].spans.push({
+        ...child.rootSpan, traceId: parent.traceId, parentSpanId: parent.rootId,
+      });
+      await request(a, exportPath, { method: 'POST', key: 'historical-child', body: packet });
+      const rootDetail = await indexed(archived, 'success');
+      const childDetail = await indexed(parent, 'success');
+      const originalInput = 'Check shipping from a linked dataset';
+      const { id, revision, digest } = (await request(b, base + '/evaluation/datasets', {
+        method: 'POST', key: 'linked-dataset', expected: 201, body: {
+          name: 'Watch history', cases: [{ id: 'linked', input: originalInput, expectedOutput: 'Shipped' }],
+        },
+      })).result;
+      const history = [
+        { caseId: 'old-build', traceId: archived.traceId, revision: rootDetail.revision, spanId: archived.rootId,
+          inputSource: { dataset: { id, revision, digest }, caseId: 'linked' }, referenceOutput: 'Shipped' },
+        { caseId: 'old-review-child', traceId: parent.traceId, revision: childDetail.revision, spanId: child.rootId,
+          executionSpanId: child.rootId, referenceOutput: 'Expected shipping status' },
+      ];
+      const all = (await request(a, experiments, { method: 'POST', key: 'all-draft', expected: 201, body: {
+        name: 'Watch all agents', plan: { mode: 'score_only', watch: { allAgents: true }, evidence: history, evaluators: [evaluator] },
+      } })).result;
+      const allPath = experiments + '/' + all.id;
+      await request(b, allPath + '/runs', { ...start, key: 'all-start' });
+      const initial = await waitFor('initial scores', async () => {
+        const detail = await read(a, allPath);
+        return detail.results.length === history.length && detail;
+      });
+      assert.equal(initial.watchMode, true);
+      assert.deepEqual(initial.cases.map(item => item.traceId), history.map(item => item.traceId));
+      assert.equal(initial.cases[0].input, originalInput);
+      assert.ok(judge.requests.some(item => item.caseInput === originalInput));
+      assert.equal(initial.cases[1].executionSpanId, child.rootId);
+      assert.deepEqual(initial.cases.map(item => item.expectedOutput), history.map(item => item.referenceOutput));
+      assert.deepEqual(initial.results.map(row => row.score), [86, 86]);
+      const incoming = [openCodeTrace('New build'), openCodeTrace('New review', { agent: 'review' })];
+      const foreign = openCodeTrace('Another owner');
+      await upload(b, foreign, 'foreign-owner', otherBearer);
+      await indexed(foreign, 'success', otherBearer);
+      for (const [i, trace] of incoming.entries()) {
+        await upload(a, trace, 'incoming-' + i);
+        await indexed(trace, 'success');
+      }
+      const expanded = await waitFor('scores from new agents', async () => {
+        const detail = await read(b, allPath);
+        return incoming.every(trace => detail.results.some(result => result.traceId === trace.traceId)) && detail;
+      });
+      assert.deepEqual(expanded.cases.map(item => item.traceId).sort(), [...history, ...incoming].map(item => item.traceId).sort());
+      assert.equal(expanded.results.length, 4);
+      const listed = (await read(a, listPath)).items.find(item => item.id === all.id);
+      assert.deepEqual(listed.plan.watch, { allAgents: true });
+      assert.equal(listed.listSummary.watchMode, true);
+      assert.equal((await request(b, listPath, { bearer: otherBearer })).result.items.some(item => item.id === all.id), false);
+      await request(b, allPath, { method: 'PATCH', body: { watchMode: false } });
+    });
   });

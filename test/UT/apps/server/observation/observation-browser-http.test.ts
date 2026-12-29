@@ -74,6 +74,7 @@ test('routes filter, paginate, edit and remove sample records; fleet reads refle
       [badRun.executionId, 'mock-observation-reviewed']);
     scopedAgents.set('agentHarnesses', 'different-harness');
     assert.equal((await request('/observation-data?' + scopedAgents)).items.length, 0);
+    assert.equal((await request('/observation-data?agentHarnesses=', 400)).code, 'OBSERVATION_FILTER_INVALID');
     assert.equal((await request('/observation-data?fields=light&executionId=' + badRun.executionId)).items[0].output, undefined);
     assert.equal((await request('/observation-data?view=experiment&traceId=' + traceId)).items[0].traceRevision, 'latest');
     assert.equal((await request('/observation-data?timeFrom=2027-01-01T00:00:00Z')).items.length, 0);

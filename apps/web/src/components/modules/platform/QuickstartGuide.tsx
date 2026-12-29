@@ -47,7 +47,7 @@ const getStages = (text: Translate) => ([
   { id: 'optimize', icon: Sparkles, label: text('optimize.label'), hint: text('optimize.hint'),
     description: text('optimize.description'), advice: text('optimize.advice'),
     capabilities: [
-      { name: text('optimize.skills.name'), description: text('optimize.skills.description'), href: '/skills', icon: LayoutGrid },
+      { name: text('optimize.skills.name'), description: text('optimize.skills.description'), href: '/skill-opt', icon: LayoutGrid },
     ],
   },
 ]);

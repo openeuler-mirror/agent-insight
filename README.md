@@ -51,7 +51,7 @@ Install Agent Insight locally and connect the agents I use. Run the commands you
 
 - 🧠Diagnose failures by correlating execution traces, runtime context, and anomaly events. Review the evidence behind each finding.
 
-- 🔁Optimize Skills by generating draft changes from diagnostic findings, reviewing file diffs, and validating improvements by rerunning test cases or running A/B tests.
+- 🔁Optimize Skills by generating draft changes from diagnostic findings, reviewing file diffs, and rerunning the original cases and comparing experiment results.
 
 - 🔌Connect JiuwenSwarm, xiaoO, OpenCode, DeepSeek Harness, and other agent frameworks and tools through plugins, hooks, or OTLP.
 
@@ -84,22 +84,31 @@ Check [Client Installation](docs/en/how-to/platform/client-install.md) for packa
 
 From this branch’s repository root, choose one method. See [deployment](docs/en/how-to/platform/deploy.md) for prebuilt images and offline installation.
 
-**Container images.** With Docker, Compose v2 and Buildx, build matching API and Web images locally. On ARM64, replace all three occurrences of `amd64` with `arm64`. Unless you supply an external ClickHouse URL, Compose starts ClickHouse alongside the platform.
+**Container images.** With Docker, Compose v2, Buildx and Python 3, build matching API, Web and verifier images locally. The API gets control of the deployment Docker daemon through its socket to start grading containers on demand. On ARM64, replace all occurrences of `amd64` with `arm64`. Unless you supply an external ClickHouse URL, Compose starts ClickHouse alongside the platform.
 
 ```bash
 bash scripts/build-images.sh amd64 --version demo --load-only
 AGENT_INSIGHT_API_IMAGE=agent-insight-api:demo-amd64 \
 AGENT_INSIGHT_WEB_IMAGE=agent-insight-web:demo-amd64 \
+EVALUATION_HARBOR_VERIFIER_IMAGE="agent-insight-verifier:$(python3 -IB deploy/images/verifier_version.py)-amd64" \
 bash scripts/start-image.sh
 ```
 
 **Source.** Prepare Node.js 22.13+, npm, Bash, Python 3.11+, pip and a running ClickHouse server. The default URL is `http://127.0.0.1:8123`. Install ClickHouse separately.
+
+Source startup checks the server Harbor grading API and dataset export command. It reuses a compatible installation or installs Harbor using uv or Python 3.12 with venv and pip. Startup stops if setup fails.
+
+Source startup skips verifier image builds. The API pulls missing images from the [default Huawei Cloud SWR repository](extensions/evaluation/benchmarks/harbor/verifier-image.json) using the verifier version and API architecture. To use another repository or a local image, set [`EVALUATION_HARBOR_VERIFIER_IMAGE`](docs/en/how-to/platform/deploy.md#prepare-the-verifier-image) in the deployment directory’s `.env`.
 
 ```bash
 bash scripts/start-source.sh
 ```
 
 **Stopping the server.** Press Ctrl+C in the source startup terminal. For containers, use Compose `stop` with the same deployment directory and environment file. See [backup and restore](docs/en/how-to/platform/backup-and-restore.md). Preserve the volumes.
+
+> **Docker requirements for experiments**
+> - **Server** — Ordinary experiments, grading recorded traces or Skill experiments, and additional Benchmark evaluators require a running Docker daemon. Give the API access to Docker and [prepare the verifier image](docs/en/how-to/platform/deploy.md#prepare-the-verifier-image). This also applies to source deployments.
+> - **Execution device** — Running a [Harbor Benchmark](docs/en/how-to/platform/harbor-benchmark.md) also requires Docker on the device. Collecting traces or generating answers locally for ordinary experiments does not.
 
 ### 2. Open the dashboard and connect an Agent
 
@@ -128,24 +137,19 @@ Open **Configuration → Model Registry → New Model**, choose a provider, ente
 
 ### Generate a Skill
 
-Under **Skill → New conversation**, choose **Generate a Skill**. Try “Create an order lookup Skill. Ask for a missing order ID and never invent a shipping status.” Review `SKILL.md` and scripts before saving and publishing. You can also upload an existing Skill.
-
-![Starting a Skill conversation](docs/images/skill-gen.en.png)
+Under **Configuration → Skill Management**, upload or generate a Skill. Try “Create an order lookup Skill. Ask for a missing order ID and never invent a shipping status.” Review `SKILL.md` and scripts before saving and publishing.
 
 ### Analyze a Skill
 
-1. Select the version under **Skill evaluation** and start the static check. Inspect the six scores, findings and supporting evidence.
-2. Under **Skill experiments**, choose **Trigger analysis**. Select or generate positive and negative cases, then confirm the trace source, model, expected answers and evaluator.
-3. Use **Case analysis** to check task results or **A/B test** to compare versions. See the [experiment guide](docs/en/how-to/evaluation/skill-experiments.md).
+1. Open [Static compliance analysis](docs/en/how-to/optimization/skills.md#create-and-inspect) for a version, select **Start scan** and review the criteria and evidence.
+2. Create a Skill trigger dataset and review the positive and negative cases. Run an experiment with this dataset.
+3. To compare two versions, copy the experiment and change only the Skill version. Select both experiments and a baseline, then [compare cases](docs/en/how-to/evaluation/skill-experiments.md).
 
-![Six dimensions of static analysis](docs/images/static.en.png)
-![Experiment types and history](docs/images/experiment-types.en.png)
+![Start scan and six analysis criteria for an order Skill](docs/images/static.en.png)
 
 ### Optimize a Skill
 
-Select a working version and describe the change in Skill Copilot. Inspect the modified files, download the draft ZIP, install it locally and score a new trace for the same case. Downloading leaves the active version unchanged. [Verification steps](docs/en/how-to/optimization/skills.md)
-
-![Download an optimization draft](docs/images/skill-optimization.en.png)
+Select **Open Skill optimization** in the root-cause report. Confirm the findings and configure a strategy. Dataset experiments reuse their settings. For trace experiments, select an execution target for replay. If no experiment can run again or dispatch fails, download the ZIP for manual verification. [Verification steps](docs/en/how-to/optimization/skills.md)
 
 ## Hands-On Tutorials: Trace → Diagnose → Fix → Evaluate → Optimize
 

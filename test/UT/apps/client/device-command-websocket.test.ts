@@ -150,7 +150,7 @@ test('renegotiates native lanes across new, old and new instances without replay
   await once(server, 'listening');
   const makeCommand = (id: string, type: string, input: object): DeviceSocketCommand => {
     const bytes = Buffer.from(JSON.stringify(input));
-    return { type, version: '1', messageId: id, correlationId: id, attempt: 1, input,
+    return { type, version: type === 'evaluation.execute' ? '5' : '1', messageId: id, correlationId: id, attempt: 1, input,
       payload: { id, projectId: 'default', revision: '1', sizeBytes: bytes.length, digest: 'sha256:' + createHash('sha256').update(bytes).digest('hex') } };
   };
   const commands = [
@@ -318,6 +318,9 @@ for (const [name, explicitInventory, runsEvaluations, sandbox] of [
     const platforms = explicitInventory || runsEvaluations
       ? [{ id: 'opencode', models: ['local/model'], ...(explicitInventory ? { version: '2.0.32' } : { evaluationAgents: [] }) }]
       : [];
+    if (runsEvaluations) {
+      await writeFile(join(root, 'python'), '#!' + process.execPath + '\nconsole.log("0.27.0")\n', { mode: 0o700 });
+    }
     if (explicitInventory) await writeFile(inventoryPath, JSON.stringify(platforms), { mode: 0o600 });
     const maybeReady = () => {
       if (observed.includes('READY') && observed.includes('device.capabilities')) sockets.emit('fixture-ready');
@@ -336,9 +339,8 @@ for (const [name, explicitInventory, runsEvaluations, sandbox] of [
         observed.push(frame.operation ?? frame.type);
         if (frame.type === 'READY') {
           assert.deepEqual(frame.capabilities, [
-            ...(runsEvaluations ? [{ type: 'evaluation.execute', version: '1' }] : []),
             ...(runsEvaluations && sandbox === 'available' ? [codingDemoCapability] : []),
-            { type: 'evaluation.execute', version: '2' },
+            ...(runsEvaluations ? [{ type: 'evaluation.execute', version: '5', inventory: { multiTurn: false, skillSnapshot: false, parallelSkillCases: true } }] : []),
           ]);
           maybeReady();
           return;

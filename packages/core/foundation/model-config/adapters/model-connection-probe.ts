@@ -3,7 +3,7 @@ import { checkModelFinish, modelConfigError, modelOutputLimit } from '../model-c
 import type {
   ModelCompletionOptions, ModelConnection, ModelForwardOptions, ModelForwardRequest, ModelProtocolPath, ModelProxySummary,
 } from '../model-configuration-service';
-import { forwardModelRequest, reportedTokens } from './model-proxy-forward';
+import { forwardModelRequest, reportedTokens, upstreamHttpError } from './model-proxy-forward';
 
 const builtInUrls: Record<string, string> = {
   openai: 'https://api.openai.com/v1',
@@ -57,8 +57,7 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
       const response = await request(config, target(config), JSON.stringify({ model: config.model, ...payload }), deadline.signal);
       if (!response.ok || !response.body) {
         await response.body?.cancel();
-        throw modelConfigError('MODEL_UPSTREAM_HTTP_ERROR', 'upstream-failure', 'The model service returned HTTP ' + response.status + '.',
-          response.status === 408 || response.status === 429 || response.status >= 500);
+        throw upstreamHttpError(response.status);
       }
       const reader = response.body.getReader();
       const chunks: Uint8Array[] = [];
@@ -67,7 +66,10 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
         const { value, done } = await reader.read();
         if (done) break;
         total += value.byteLength;
-        if (total > 512 * 1024) { await reader.cancel(); throw new Error('Model response too large'); }
+        if (total > 512 * 1024) {
+          await reader.cancel();
+          throw modelConfigError('MODEL_COMPLETION_INVALID_RESPONSE', 'upstream-failure', 'The model response exceeded the allowed response size.');
+        }
         chunks.push(value);
       }
       return JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -136,12 +138,13 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
         /^deepseek-(?:v4-(?:flash|pro)|flash)$/.test(config.model);
       const started = performance.now();
       const maxTokens = modelOutputLimit(config, options.maxOutputTokens);
-      let reported = false;
-      const report = (reason?: unknown, usage?: unknown, valid = false) => {
-        reported = true;
+      let reason: unknown;
+      let usage: unknown;
+      const report = (valid: boolean, failureCode?: string, transportCode?: string) => {
         const finishReason = typeof reason === 'string' && /^[a-zA-Z0-9_.-]{1,64}$/.test(reason) ? reason : undefined;
         options.onUsage?.({ model: config.model, maxOutputTokens: maxTokens, durationMs: Math.round(performance.now() - started),
-          finishReason, ...reportedTokens(usage), result: finishReason === 'length' || finishReason === 'max_tokens'
+          finishReason, ...(failureCode && { failureCode }), ...(transportCode && { transportCode }),
+          ...reportedTokens(usage), result: finishReason === 'length' || finishReason === 'max_tokens'
             ? 'truncated' : valid ? 'completed' : 'failed' });
       };
       try {
@@ -154,28 +157,42 @@ export function createModelConnectionProbe(transport: typeof fetch = fetch) {
             ...(options.system && config.protocol === 'anthropic' && { system: options.system }),
             ...(direct && { thinking: { type: 'disabled' } }),
             ...(options.json && config.protocol === 'openai-compatible' && { response_format: { type: 'json_object' } }) }, signal);
-        const reason = data?.stop_reason ?? data?.choices?.[0]?.finish_reason;
-        if (reason !== (config.protocol === 'anthropic' ? 'end_turn' : 'stop')) report(reason, data?.usage);
+        reason = data?.stop_reason ?? data?.choices?.[0]?.finish_reason;
+        usage = data?.usage;
         checkModelFinish(reason, maxTokens, options.retryOnTruncation);
         if (config.protocol === 'anthropic') {
-          if (data?.stop_reason !== 'end_turn' || !Array.isArray(data.content)) throw new Error('Incomplete model content');
+          if (data?.stop_reason !== 'end_turn' || !Array.isArray(data.content)) {
+            throw modelConfigError('MODEL_COMPLETION_INVALID_RESPONSE', 'upstream-failure', 'The model did not return a complete message.');
+          }
           const text = data.content.filter((item: { type?: string }) => item?.type === 'text')
             .map((item: { text?: string }) => item.text).join('');
-          if (!text.trim()) throw new Error('Empty model content');
-          report(reason, data?.usage, true);
+          if (!text.trim()) throw modelConfigError('MODEL_COMPLETION_EMPTY_RESPONSE', 'upstream-failure', 'The model returned no text.');
+          report(true);
           return text;
         }
         const choice = data?.choices?.[0];
         const content: unknown = choice?.message?.content;
-        if (choice?.finish_reason !== 'stop' || typeof content !== 'string' || !content.trim()) throw new Error('Incomplete model content');
-        report(reason, data?.usage, true);
+        if (choice?.finish_reason !== 'stop' || typeof content !== 'string') {
+          throw modelConfigError('MODEL_COMPLETION_INVALID_RESPONSE', 'upstream-failure', 'The model did not return a complete message.');
+        }
+        if (!content.trim()) throw modelConfigError('MODEL_COMPLETION_EMPTY_RESPONSE', 'upstream-failure', 'The model returned no text.');
+        report(true);
         return content;
       } catch (error) {
-        if (!reported) report();
-        if (signal?.aborted || error instanceof ApplicationError) throw error;
-        if (error instanceof DOMException && error.name === 'TimeoutError')
-          throw modelConfigError('MODEL_COMPLETION_TIMEOUT', 'upstream-failure', 'The model exceeded the task generation timeout.', true);
-        throw modelConfigError('MODEL_COMPLETION_FAILED', 'upstream-failure', 'The configured model did not return a complete text response.');
+        if (signal?.aborted) { report(false); throw error; }
+        const transportCause = error instanceof TypeError && error.cause && typeof error.cause === 'object' && 'code' in error.cause
+          ? error.cause.code : undefined;
+        const transportCode = typeof transportCause === 'string' && /^[A-Z0-9_]{1,64}$/.test(transportCause) ? transportCause : undefined;
+        const failure = error instanceof ApplicationError ? error :
+          error instanceof DOMException && error.name === 'TimeoutError'
+            ? modelConfigError('MODEL_COMPLETION_TIMEOUT', 'upstream-failure', 'The model exceeded the task generation timeout.', true)
+            : error instanceof SyntaxError
+              ? modelConfigError('MODEL_COMPLETION_INVALID_RESPONSE', 'upstream-failure', 'The model service returned invalid JSON.')
+              : error instanceof TypeError
+                ? modelConfigError('MODEL_COMPLETION_TRANSPORT_ERROR', 'upstream-failure', 'The connection to the model service failed.', true)
+                : modelConfigError('MODEL_COMPLETION_FAILED', 'upstream-failure', 'The configured model did not return a complete text response.');
+        report(false, failure.definition.code, transportCode);
+        throw failure;
       }
     },
   };

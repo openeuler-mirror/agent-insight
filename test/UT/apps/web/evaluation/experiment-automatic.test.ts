@@ -1,15 +1,27 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as experiment from '../../../../../apps/web/src/lib/modules/evaluation/experiment-automatic';
+import { createTranslator } from '../../../../../apps/web/src/i18n/messages';
 
-test('automatic Trace plans require a specific Agent and distinct models for comparison', () => {
-  assert.deepEqual(experiment.automaticTraceSource('watch', ' '), { error: 'selectAgent' });
-  assert.deepEqual(experiment.automaticTraceSource('watch', ' OpenCode '), { watch: { agentName: 'OpenCode' } });
-  assert.deepEqual(experiment.automaticTraceSource('comparison', 'OpenCode', 'model-a', ''), { error: 'selectModels' });
-  assert.deepEqual(experiment.automaticTraceSource('comparison', 'OpenCode', 'model-a', ' model-a '), { error: 'distinctModels' });
-  assert.deepEqual(experiment.automaticTraceSource('comparison', 'OpenCode', ' provider/a ', 'provider/b'), {
-    comparison: { agentName: 'OpenCode', modelA: 'provider/a', modelB: 'provider/b' },
-  });
+test('default experiment name uses the localized form-opening timestamp', () => {
+  const openedAt = new Date(2026, 0, 2, 3, 4, 59);
+  assert.equal(experiment.defaultExperimentName(createTranslator('zh'), openedAt), '智能体评测 2026-01-02 03:04');
+  assert.equal(experiment.defaultExperimentName(createTranslator('en'), openedAt), 'Agent evaluation 2026-01-02 03:04');
+});
+
+test('watch scope follows the Agent filter independently of the initial selection', () => {
+  assert.deepEqual(experiment.watchTraceSource(' ', {}), { allAgents: true });
+  const opencode = { agentName: 'build', agentHarness: 'opencode' };
+  assert.deepEqual(experiment.watchTraceSource(' build ', { agentHarness: 'opencode' }), opencode);
+  const row = experiment.traceRowAgent({ agentName: 'build', framework: 'OpenCode' });
+  assert.deepEqual(experiment.selectedTraceSource([row, opencode]), { mixed: false, agent: opencode });
+  const mixed = [row, { ...opencode, agentHarness: 'pi' }];
+  assert.deepEqual(experiment.selectedTraceSource(mixed), { mixed: true, agent: undefined });
+  assert.deepEqual(experiment.selectedTraceSource(mixed.slice(0, 1)).agent, opencode);
+  assert.equal(experiment.selectedTraceSource([row, experiment.traceRowAgent({ agentName: 'unknown' })]).agent, undefined);
+  assert.equal(experiment.selectedTraceSource([]).agent, undefined);
+  assert.deepEqual(experiment.traceRowAgent({ agentName: 'main_agent', framework: 'unknown', platform: 'Jiuwen' }),
+    { agentName: 'jiuwenswarm', agentHarness: 'openjiuwen', traceAgentName: 'main_agent' });
 });
 
 test('comparison metrics count complete pairs and retain valid zero scores', () => {
@@ -67,4 +79,15 @@ test('comparison group means weight scored evaluator results while verdicts comp
   assert.equal(experiment.comparisonPairVerdict(0, 0), 'tie');
   assert.equal(experiment.comparisonPairVerdict(undefined, 0), 'b');
   assert.equal(experiment.comparisonPairVerdict(undefined, undefined), 'pending');
+});
+
+test('initial watch evidence retains the pinned input and manual answers without carrying the whole dataset', () => {
+  const dataset = { id: 'd', revision: '2', digest: 'digest', name: 'do not include' };
+  const selected = { caseId: 'a', traceId: 't', revision: '3', spanId: 's' };
+  const initial = experiment.initialWatchEvidence(selected, dataset, 'expected');
+  assert.deepEqual(initial, { ...selected, inputSource: {
+    dataset: { id: 'd', revision: '2', digest: 'digest' }, caseId: 'a',
+  }, referenceOutput: 'expected' });
+  const overridden = { ...initial, referenceOutput: '', inputSource: { ...initial.inputSource!, caseId: 'other' } };
+  assert.deepEqual(experiment.initialWatchEvidence(overridden, dataset, 'expected'), overridden);
 });

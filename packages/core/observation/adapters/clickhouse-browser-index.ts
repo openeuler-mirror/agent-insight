@@ -147,7 +147,7 @@ function queryParameters(context: WorkspaceContext, request: TraceBrowserFindQue
   }
   for (const [field, value] of [
     ['execution_key', q.executionId], ['trace_key', q.traceId], ['task_key', q.taskId],
-    ['source_kind', q.sourceKind], ['trace_user', q.traceUser], ['ownership', q.ownership], ['anomaly', q.anomaly], ['model_name', q.model],
+    ['source_kind', q.sourceKind], ['trace_host', q.traceHost], ['trace_user', q.traceUser], ['ownership', q.ownership], ['anomaly', q.anomaly], ['model_name', q.model],
   ] as const) if (value !== undefined) terms.push(`${field} = ${param(value)}`);
   if(q.excludeExecutionSets?.keys.length) {
     const selection=q.excludeExecutionSets;
@@ -173,8 +173,11 @@ function queryParameters(context: WorkspaceContext, request: TraceBrowserFindQue
   }
   if (q.status) { const status = param(q.status); terms.push(`(trace_status=${status} OR score_status=${status})`); }
   if (q.scope && q.scope !== 'all') terms.push(q.scope === 'main' ? 'NOT is_subagent' : 'is_subagent');
+  if (q.view === 'experiment') {
+    agentTerms.push("lowerUTF8(trimBoth(ifNull(framework,''))) != 'evaluator' AND lowerUTF8(trimBoth(ifNull(platform,''))) != 'evaluator'");
+  }
   if (q.view === 'experiment' && q.scope === 'subagent') {
-    if (agentTerms.length) terms.push(`trace_key IN (SELECT trace_key FROM facts WHERE NOT is_subagent AND ${agentTerms.join(' AND ')})`);
+    terms.push(`trace_key IN (SELECT trace_key FROM facts WHERE NOT is_subagent AND ${agentTerms.join(' AND ')})`);
   } else {
     terms.push(...agentTerms);
     if (q.view === 'experiment') terms.push('NOT is_subagent');
@@ -190,7 +193,7 @@ type Fact = {
   trace_key: string; execution_key: string; span_key: string | null; timestamp_ms: string | number; task_key: string;
   span_name: string; is_subagent: 0 | 1 | boolean; span_count: string | number; framework: string | null; platform: string | null;
   agent_name: string | null; agent_label?: string | null; subagent_name: string | null; subagent_type: string | null;
-  input_text: string; output_text: string | null; trace_user: string | null; source_kind: string | null;
+  input_text: string; output_text: string | null; trace_user: string | null; trace_host: string | null; source_kind: string | null;
   ownership: ObservedExecution['ownership']; trace_status: ObservedExecution['traceStatus']; score_status: ObservedExecution['status'];
   anomaly: ObservedExecution['anomaly']; label: string | null; model_name: string | null; latency_ms: number | null;
   model_ms: number | null; tool_ms: number | null; input_tokens: number | null; output_tokens: number | null; tokens: number | null;
@@ -210,7 +213,7 @@ function indexedRow(row: Fact, revision: string): ObservedExecution {
     sourceKind: row.source_kind ?? undefined, agentName: row.agent_name ?? undefined, subagentName: row.subagent_name ?? undefined,
     agentLabel: row.agent_label ?? undefined,
     subagentType: row.subagent_type ?? undefined, input: row.input_text, output: row.output_text ?? undefined,
-    traceUser: row.trace_user ?? undefined, ownership: row.ownership, traceStatus: row.trace_status, status: row.score_status,
+    traceHost: row.trace_host ?? undefined, traceUser: row.trace_user ?? undefined, ownership: row.ownership, traceStatus: row.trace_status, status: row.score_status,
     anomaly: row.anomaly, label: row.label ?? undefined, model: row.model_name ?? undefined,
     latencyMs: row.latency_ms ?? undefined, modelTimeMs: row.model_ms ?? undefined, toolTimeMs: row.tool_ms ?? undefined,
     inputTokens: row.input_tokens ?? undefined, outputTokens: row.output_tokens ?? undefined, tokens: row.tokens ?? undefined,
@@ -475,7 +478,7 @@ export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<Work
       `SELECT count() AS total, countIf(trace_status='failed') AS failed, avg(ifNull(CAST(latency_ms AS Nullable(Float64)),0.0)) AS avg_ms,
         sum(toFloat64(tool_count)) AS tools, sum(toFloat64(tool_error_count)) AS tool_errors
         ${includeFilterOptions ? `, ${choices('coalesce(framework, platform)')} AS frameworks, ${choices('source_kind')} AS sources,
-          ${choices('agent_name')} AS agents, ${choices('trace_user')} AS users` : ''}
+          ${choices('agent_name')} AS agents, ${choices('trace_user')} AS users, ${choices('trace_host')} AS hosts` : ''}
         FROM facts WHERE ${terms.join(' AND ') || '1'}`,
       parameters,
     );
@@ -483,7 +486,7 @@ export function createClickHouseTraceBrowserIndex(runner: TransactionRunner<Work
     return {
       total: Number(row.total), failedCount: Number(row.failed), avgLatencyMs: row.avg_ms ?? 0,
       ...(includeFilterOptions ? { filterOptions: { frameworks: row.frameworks ?? [], sources: row.sources ?? [],
-        agents: row.agents ?? [], users: row.users ?? [] } } : {}),
+        agents: row.agents ?? [], users: row.users ?? [], ...(row.hosts?.length && { hosts: row.hosts }) } } : {}),
       toolErrorRate: row.tools ? Math.round(row.tool_errors * 1000 / row.tools) / 10 : 0,
     };
   });

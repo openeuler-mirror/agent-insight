@@ -91,8 +91,9 @@ test('agent filtering uses the identity of the experiment that produced the Trac
     assert.deepEqual(ids, [traceId]);
     return [{ traceId, agentId, agentLabel: 'Workspace Check', input: 'Reply OK' }];
   });
-  await data.index.page(context, { limit: 2, traceIds: [traceId], agentNames: [agentId], agentHarnesses: ['openjiuwen'] });
+  await data.index.page(context, { limit: 2, view: 'experiment', traceIds: [traceId], agentNames: [agentId], agentHarnesses: ['openjiuwen'] });
   const [query] = data.queries;
+  assert.match(query.sql, /ifNull\(framework,''\).*!= 'evaluator'.*ifNull\(platform,''\).*!= 'evaluator'/);
   assert.match(query.sql, /coalesce\(identity.agent_id,s.agent_name\) AS agent_name/);
   assert.match(query.sql, /s.execution_key=identity.trace_id/);
   assert.deepEqual(query.identities, [{ trace_id: traceId, agent_id: agentId, agent_label: 'Workspace Check', input_text: 'Reply OK' }]);

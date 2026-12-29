@@ -1,24 +1,53 @@
-import type { ExperimentTraceAgent } from './experiment-agent-choices';
-import type { ExperimentComparisonPair, ExperimentReport, ExperimentResult } from '../../api/modules/evaluation/evaluation';
+import { experimentAgentKey, experimentHarness, type ExperimentTraceAgent } from './experiment-agent-choices';
+import { experimentAgentName, type ExperimentWatchScope } from '../../../../../../packages/core/evaluation/interfaces/experiment-agent-identity';
+import type { TraceRun } from '../../api/modules/observation/trace-operations';
+import type { DatasetVersion, ExperimentEvidence, ExperimentComparisonPair, ExperimentReport, ExperimentResult } from '../../api/modules/evaluation/evaluation';
+import type { Translate } from '../../../i18n/messages';
 import { averageExperimentScore, effectiveExperimentScore } from './experiment-score';
-
-export type AutomaticExperimentMode = 'watch' | 'comparison';
 
 export function formatExperimentTimestamp(now: Date): string {
   const pad = (value: number) => String(value).padStart(2, '0');
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
 }
 
-export function automaticTraceSource(mode: AutomaticExperimentMode, agent: string, left = '', right = '', scope?: Omit<ExperimentTraceAgent, 'agentName'>) {
-  const agentName = agent.trim();
-  if (!agentName) return { error: 'selectAgent' } as const;
-  if (mode === 'watch') return { watch: { agentName, ...scope } } as const;
+export function defaultExperimentName(t: Translate, openedAt: Date): string {
+  return t('evaluation.experimentParity.defaultName', { time: formatExperimentTimestamp(openedAt) });
+}
 
-  const modelA = left.trim();
-  const modelB = right.trim();
-  if (!modelA || !modelB) return { error: 'selectModels' } as const;
-  if (modelA === modelB) return { error: 'distinctModels' } as const;
-  return { comparison: { agentName, ...scope, modelA, modelB } } as const;
+export function watchTraceSource(agent: string, scope: Omit<ExperimentTraceAgent, 'agentName'>): ExperimentWatchScope {
+  const agentName = agent.trim();
+  return agentName ? { agentName, ...scope } : { allAgents: true };
+}
+
+// A watch has no fixed dataset. Keep the input and reference of each linked historical case.
+export function initialWatchEvidence(selection: ExperimentEvidence,
+  dataset: Pick<DatasetVersion, 'id' | 'revision' | 'digest'>, expectedOutput: string): ExperimentEvidence {
+  const { id, revision, digest } = dataset;
+  return {
+    ...selection,
+    inputSource: selection.inputSource ?? { dataset: { id, revision, digest }, caseId: selection.caseId },
+    referenceOutput: selection.referenceOutput ?? expectedOutput,
+  };
+}
+
+export function traceRowAgent(row: Pick<TraceRun, 'agentName' | 'framework' | 'platform'>): ExperimentTraceAgent | undefined {
+  const traceAgentName = row.agentName?.trim();
+  if (!traceAgentName || traceAgentName.toLowerCase() === 'unknown') return;
+  const agentHarness = experimentHarness(row.framework) || experimentHarness(row.platform);
+  const agentName = experimentAgentName(agentHarness, traceAgentName);
+  return { agentName, agentHarness, ...(traceAgentName !== agentName && { traceAgentName }) };
+}
+
+// A filter may have changed since the user selected a row. Only pin an unambiguous source.
+export function selectedTraceSource(agents: readonly (ExperimentTraceAgent | undefined)[]) {
+  const sources = new Map<string, ExperimentTraceAgent>();
+  for (const agent of agents) {
+    if (agent) sources.set(experimentAgentKey(agent.agentHarness, agent.agentName), agent);
+  }
+  return {
+    mixed: sources.size > 1,
+    agent: sources.size === 1 && agents.every(Boolean) ? agents[0] : undefined,
+  };
 }
 
 function caseScoreAverages(results: readonly ExperimentResult[]) {

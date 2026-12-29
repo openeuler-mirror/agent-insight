@@ -472,7 +472,9 @@ SDK 草案中的四个方法名建议改得更明确：`report()` → `getReport
 
 普通实验按固定用例顺序执行。每完成一个用例，在同一事务保存该用例的全部结果并增加已完成用例数，写入时核对领取编号、有效期和用例位置。接管方从尚未完成的用例继续。取消或失败后保留已保存的用例结果。事务库升级调整结果字段的状态约束，草稿和排队状态仍无结果，完成和失败状态仍要求保存结果。升级保留已有实验记录。
 
-普通实验的持续评估沿用创建、启动和报告接口，可从空用例列表启动，也可先评估用户选中的已有 Trace。事务库按项目、工作区、所有者和实验保存监听启用时间、分页位置、下次扫描时间和领取有效期。后台只扫描该所有者已索引的 Trace，对启动后所选主 Agent 成功完成的 Trace 固定其版本与输出 Span 后评分。以实验和 Trace ID 去重，在同一事务更新实验用例、结果和完成数。停止监听沿用实验设置接口，持久停用监听并撤回领取资格，进行中的结果在写回时会再次检查。新增监听表保留普通实验原有的数据和接口。
+普通实验的持续评估沿用创建、启动和报告接口。首批 `evidence` 可以为空，也可包含用户勾选的多个智能体的已有轨迹、子轨迹和标准答案。若已有轨迹关联评测集，通过逐条记录的 `inputSource` 和 `referenceOutput` 保留原输入和标准答案。勾选持续监听时，`plan.watch` 只决定以后新增轨迹的范围。未选智能体时提交 `{"allAgents":true}`，已选时沿用 `{"agentName":"build","agentHarness":"opencode"}` 等指定智能体的配置。省略 `watch` 只评首批轨迹。主机、时间、标签等筛选条件只影响当前列表。
+
+事务库按项目、工作区、所有者和实验保存监听启用时间、分页位置、下次扫描时间和领取有效期。后台只扫描该所有者已索引的轨迹，对实验启动后开始、成功完成且有输出的主轨迹按监听范围固定其版本与输出 Span 后评分。以实验和 Trace ID 去重，在同一事务更新实验用例、结果和完成数。停止监听沿用实验设置接口，持久停用监听并撤回领取资格，进行中的结果在写回时会再次检查。
 
 ## 4. 扩展接入
 
@@ -861,12 +863,12 @@ Agent 概览的「评测版本」由评测模块提供。首次读取显示初�
 | Benchmark | EVALUATION_BENCHMARK_MOCK                                     | 示例评测集和目标、环境准备及进度、实验创建和启动、报告、提交物和证据下载、复制和取消、Skill 样本生成、故障模式查询。配置回调密钥后，支持执行端和评估端各自上报进度、上传产物及提交终态            | /experiments/new?datasetId=benchmark-mock-dataset&amp;revision=1                                                                    |
 | 实验式轨迹评测   | EVALUATION_EXPERIMENT_TRAJECTORY_MOCK                         | 按任务或用例配对创建、空批次和追加、批次与结果查询、取消和重评、移除、实验报告及用例读回                                                              | /skill-eval/trajectory?backend=experiment；可输入示例任务编号 mock-agent-debug-task                                                           |
 | Skill 生成  | OPTIMIZATION_WORKSPACE_MOCK；模型选项依赖 PLATFORM_MODEL_CONFIG_MOCK | 生成会话可选模型、通用或运维场景；Tavily 配置后可启用联网搜索。Mock 保存会话设置                                                            | 开启 PLATFORM_AGENT_RUNTIME_MOCK 后，以 `[mock:question]` 或 `[mock:permission]` 开头的消息可验证追问与权限应答                                          |
-| 工作台内嵌评测   | EVALUATION_WORKBENCH_MOCK                                     | 静态评测、生成触发评测集、创建与执行嵌入实验、查看报告及复用配置。失败时可发起 AI 修复、复测并发布候选版本。发布后待外部验证，登记通过后才能激活；Watch Mode 可追加一条模拟 Trace 并手动停止 | 通过样例 /skill-workbench?sessionId=workbench-mock-session-example；失败样例 /skill-workbench?sessionId=workbench-mock-session-static-repair |
-| Agent 调试  | DIAGNOSIS_AGENT_DEBUG_MOCK                                    | 报告提交、进度、重跑和删除，Skills 核验，两类流程对齐，以及导入为诊断报告                                                                  | /fault?executionId=mock-agent-debug-execution                                                                                       |
+| Skill 评测 | EVALUATION_WORKBENCH_MOCK | 正式版本的静态评测、触发评测集和实验报告 | 使用示例 Skill `workbench-mock-example`。实验从 `/experiments/new` 发起，优化流程用真实故障诊断与实验验证 |
+| Agent 调试 | DIAGNOSIS_DEBUG_WORKBENCH_MOCK | 提交、查看调试进度与报告、重跑和删除，导入为诊断报告 | `/diagnosis/debug` |
 
 手工维护的可靠性评测集与其他普通评测集共用事务存储和版本历史。创建或修改时，服务按故障模式目录校验每条用例的模式、子模式和参数。联调用 `EVALUATION_BENCHMARK_MOCK=1` 提供示例故障目录，评测集本身仍写入数据库。
 
-补充联调开关包括 `OBSERVATION_EXECUTION_ARCHIVE_MOCK`（示例执行选择、会话和可靠性证据）、`DIAGNOSIS_WORKSPACE_MOCK`（诊断运行、会话和 SSE）和 `EVALUATION_CUSTOM_EVALUATOR_MOCK`（自定义评估器目录、版本和发布）。[启动和回调说明](../../../docs/zh/how-to/platform/refactor-module-boundaries.md#联调-benchmark实验轨迹工作台及-agent-调试)
+补充联调开关包括 `OBSERVATION_EXECUTION_ARCHIVE_MOCK`（示例执行选择、会话和可靠性证据）、`DIAGNOSIS_WORKSPACE_MOCK`（诊断运行、会话和 SSE）和 `EVALUATION_CUSTOM_EVALUATOR_MOCK`（自定义评估器目录、版本和发布）。[启动和回调说明](../../../docs/zh/how-to/platform/refactor-module-boundaries.md#联调-benchmark实验轨迹skill-评测及-agent-调试)
 
 按页面操作核对 REST、Controller、Core 方法和装配状态后，再安排浏览器验收。真实实现和 Mock 使用同一业务契约。[业务流程与接口覆盖总表](目标REST接口总表与存量行为覆盖.md#按业务流程核对-core)
 
@@ -886,7 +888,7 @@ Agent 概览的「评测版本」由评测模块提供。首次读取显示初�
 
 普通实验通过评估器目录查询当前工作区已发布的自定义 LLM 版本。Core 冻结评估器定义、关联 Skill 文件引用及 `evaluatorSettings`，供首次评分、重评及追加用例复用。执行设置按已选版本保存，评估器按受支持的匹配参数评分，单次评估使用独立期限，可重试的错误按配置重试。绑定 Skill 的自定义评估器通过已注册模型读取附件和申请执行脚本，文件由评测适配器从快照读取，脚本由 Docker 提供隔离执行，逐评分点记录在评分结果中。内部定义和文件引用不通过普通实验计划响应返回。计划和结果复用现有持久化结构。
 
-普通实验可以按原来保存的评测集版本、Trace 和评估器复测。新实验及运行保留独立编号。提交用例诊断时保存确认的输入输出、Trace 证据版本、评分和人工修订。诊断页面可以在任务执行时查询评测证据、Trace 或 Benchmark 产物检查及报告生成的实际进度。页面选中和已记录 Skill 版本有明确关联的发现后，可使用该版本及所填约束生成候选草案。
+普通实验可以按原来保存的评测集版本、Trace 和评估器复测。新实验及运行保留独立编号。提交用例诊断时保存确认的输入输出、Trace 证据版本、评分和人工修订。诊断页面可以在任务执行时查询评测证据、Trace 或 Benchmark 产物检查及报告生成的实际进度。根因报告按已记录的 Skill 版本展示建议，点击「前往 Skill 优化」后带入对应版本和优化点。
 
 已有 Trace 的批量评测保存选定版本、参考答案及运行回执。执行方领取任务并按注册版本调用结果评估器，另一实例可在租约过期后继续处理。依赖参考答案的评估器缺少答案时记录用例错误。零分仍表示评分过程正常完成。数据集下发执行属于另外的评测流程。
 
@@ -896,7 +898,7 @@ Benchmark 将执行用例和评分输入在平台侧分别保存。设备使用�
 
 独立轨迹评测和实验式轨迹评测共用 Trace 证据和模型评分。实验式评测在提交时保存配对用例的评测集版本。任务领取、评分结果与取消状态保存在事务库，Trace 数据读自 ClickHouse。
 
-工作台保存本次评测使用的 Skill 版本、静态问题和模型产生的候选。候选用相同静态规则复测，通过后可写入待外部验证版本。内嵌用例评测使用已登记的评估器。Watch Mode 按账号、Skill 版本和用例输入匹配已索引 Trace，停止后保留已保存的结果。
+[Skill 优化](../../evaluation/dataset-parity.md#skill-优化点与诊断来源)只接收来自故障诊断的优化点。用户先确认优化点，再配置策略。平台按来源实验复测候选，轨迹实验需先补齐执行配置。没有可复测来源时可以下载候选自行验证。用户确认结果后再发布正式版本。
 
 Agent 调试从已索引 Trace 读取 Span 和 RAS 证据，保存报告与产物引用供其他实例读取。模型的诊断结论须引用实际证据。调试工作台的试运行由已配置的 Agent 执行。
 
@@ -949,6 +951,7 @@ Agent 调试从已索引 Trace 读取 Span 和 RAS 证据，保存报告与产�
 - 创建实验时核对评测集版本、摘要和评估器版本。使用已有 Trace 时，为用例选定 Trace 的版本和包含输出的 Span，并保存快照引用及输出。可以按 Trace 输入批量导入参考答案和缺少的 Tool/Skill 目录。已有标注及目录继续使用。本次导入的目录由评测后端读取指定的来源评测集版本，随用例保存并传给评估器。执行后评分使用平台登记的运行时和固定的用例输入。
 - 启动请求在事务库登记一次运行。平台实例领取带有效期的执行权，执行期间续期。失效实例无法写回。取消使当前租约失效，后台检测后中止执行。首轮在同一事务发布整份评分，实例退出时接管方从头执行该运行。
 - 页面通过实验列表、创建、启动、取消和报告接口访问。验收同时覆盖复用已有 Trace、用 OpenCode 执行后评分、重复启动、跨实例读回和跨项目拒绝。
+- Harbor 可靠性实验的列表与详情共用总体可靠性计算。列表的 `listSummary.overallScore` 仅返回总体可靠性百分数，无可用结果时显示「—」。详情顶部仅展示可靠性，附加评估器的均分和逐次得分在 Case 明细中展示。其他实验沿用原综合分。
 - 当前实验报告提供每个用例与评估器的得分或未评分原因。源码和 API 镜像均内置 OpenCode v2。平台运行时按任务所属账号读取模型注册配置，按次生成隔离配置，用后清理。同一 API 进程的 OpenCode 调用共享并发上限（`AGENT_RUNTIME_MAX_CONCURRENCY`，默认 2），普通执行、工具会话和工作区执行按调用顺序等待，取消时退出等待，清理后释放名额。设备下发和直接模型调用独立执行。普通平台文本用例禁用工具，诊断仅授权专用工具，设备执行沿用设备本机配置。 [实际 REST 契约](../../../apps/server/rest-interfaces/evaluation/evaluation.openapi.json)
 
 #### 设备执行与 Trace 归档
@@ -965,7 +968,7 @@ Benchmark 在同一连接使用 `PROGRESS` 回报进度，并通过 `RESULT` 引
 
 评测模块校验归属、投递次数、唯一根、Span 标识和父子关系，随后复用观测归档与既有用例证据读回。仍可受理此前设备提交的单 Span 回执。验收覆盖真实工具及子 Agent、跨实例读回、现有回执重放以及不属于该命令或断开的 Trace。
 
-普通评测可选择上报 `evaluationAgents` 的 xiaoO 或 JiuwenSwarm 执行客户端。平台向这些客户端下发 `evaluation.execute` 版本 2。xiaoO 通过本机回环接收本次 CLI 的采集结果，再按命令 Trace 标识提交。JiuwenSwarm 在网关创建新会话并回传会话编号，企业版同时回传请求编号。平台在实验所属项目内匹配已索引的 Trace，确认唯一关联后才评分。OpenCode 使用版本 1，旧设备可以继续完成既有任务。
+普通评测统一下发 `evaluation.execute` 版本 5，设备通过 Harbor 执行已发现的 OpenCode、xiaoO 或 JiuwenSwarm。OpenCode 和 xiaoO 回传 OTLP，JiuwenSwarm 回传原生会话编号和回答，企业版同时回传请求编号。成功回执包含源 Trial，平台核对证据后在安全沙箱内评分。升级要求见[客户端本机作答](../../../docs/zh/how-to/platform/harbor-benchmark.md#客户端本机作答)。
 
 实验按运行和用例生成稳定的命令编号及 Trace ID。设备使用独立凭据领取命令，持久保存后确认收件，再运行 OpenCode。设备保存包含起止时间和回答的根 Span，以及实际采集到的子 Agent、工具与模型 Span，再通过设备入口回传。平台核对命令编号、投递次数和 Trace 标识，受理归档后保存结果引用。评测模块等到指定回执索引完成，再从该回执的原始批次取输出评分。同一 Trace 新增的其他上报不会改变已选定的评分输入。报告从用例结果链接到 Trace 详情。
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { ChoiceSelect } from '@/components/shared/ui/choice-select';
 import Link from 'next/link';
 import { Check } from 'lucide-react';
 import { useRouter } from 'next/navigation';
@@ -12,7 +13,7 @@ import {
   type DatasetDeletion, type GenerationConfig, type GenerationProgress,
 } from '@/lib/api/modules/evaluation/dataset-generation';
 import { ApiRequestError, errorMessage, localizedServiceError } from '@/lib/shared/errors/api-request';
-import { InsightReadState, insightSelectClass, useInsightRead } from '../../shared/feedback/InsightReadState';
+import { InsightReadState, useInsightRead } from '../../shared/feedback/InsightReadState';
 import { useEvaluationMutation } from './useEvaluationMutation';
 import { useI18n } from '@/i18n/provider';
 import styles from './DatasetGeneration.module.css';
@@ -318,23 +319,27 @@ export function DatasetGeneration({ projectId, initialId, initialName, initialCo
           </label>
           <label className="block">{t('evaluation.datasetGeneration.description')}<Input name="description" maxLength={200} defaultValue={prefill?.description} /></label>
           <div className={styles.formGrid}>
-            <label className="grid gap-1">{t('evaluation.datasetGeneration.platform')}<select className={insightSelectClass} value={platform} required onChange={event => {
-              setPlatform(event.target.value); setAgentKey('');
-            }}>
-              <option value="">{t('evaluation.datasetGeneration.selectAPlatform')}</option>{options?.data?.platforms.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-            </select></label>
-            <label className="grid gap-1">Agent<select className={insightSelectClass} value={agentKey} required disabled={!platform} onChange={event =>
-              setAgentKey(event.target.value)}>
-              <option value="">{t('evaluation.datasetGeneration.selectAnAgent')}</option>{options?.data?.agents.map(item =>
-                <option key={item.agentKey} value={item.agentKey}>{t('evaluation.datasetGeneration.traces', { name: item.name, traceCount: item.traceCount })}</option>)}
-            </select></label>
+            <label className="grid gap-1">{t('evaluation.datasetGeneration.platform')}
+              <ChoiceSelect label={t('evaluation.datasetGeneration.platform')} className="w-full" value={platform} required
+                onValueChange={nextValue => {
+                  setPlatform(nextValue); setAgentKey('');
+                }}>
+                <option value="">{t('evaluation.datasetGeneration.selectAPlatform')}</option>{options?.data?.platforms.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+              </ChoiceSelect>
+            </label>
+            <label className="grid gap-1">{t('common.agent')}
+              <ChoiceSelect label={t('common.agent')} className="w-full" value={agentKey} required disabled={!platform} onValueChange={setAgentKey}>
+                <option value="">{t('evaluation.datasetGeneration.selectAnAgent')}</option>{options?.data?.agents.map(item =>
+                  <option key={item.agentKey} value={item.agentKey}>{t('evaluation.datasetGeneration.traces', { name: item.name, traceCount: item.traceCount })}</option>)}
+              </ChoiceSelect>
+            </label>
             <label className="grid gap-1">{t('evaluation.datasetGeneration.traceTimeRange')}
-              <select className={insightSelectClass} value={days} onChange={event => {
-                const duration = Number(event.target.value) as 1 | 7 | 30;
+              <ChoiceSelect label={t('evaluation.datasetGeneration.traceTimeRange')} className="w-full" value={days} onValueChange={nextValue => {
+                const duration = Number(nextValue) as 1 | 7 | 30;
                 setDays(duration); setRange(generationWindow(duration)); setAgentKey('');
               }}>
                 <option value="1">{t('evaluation.datasetGeneration.lastHours')}</option><option value="7">{t('evaluation.datasetGeneration.lastDays')}</option><option value="30">{t('evaluation.datasetGeneration.lastDays2')}</option>
-              </select>
+              </ChoiceSelect>
             </label>
             <label className="block">{t('evaluation.datasetGeneration.maximumCasesToGenerate')}
               <Input name="limit" type="number" min="1" max="500" value={limitInput} required onChange={event => setLimitInput(event.target.value)} />

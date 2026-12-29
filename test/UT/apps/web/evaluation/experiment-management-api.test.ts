@@ -53,7 +53,7 @@ test('case and result comments are scoped by resource, with identity held in the
 });
 
 test('ordinary progress follows the case attempt and only marks stages supported by evidence', async () => {
-  const { evaluatorFailureMessage, ordinaryCaseTimeline } = await import('../../../../../apps/web/src/lib/modules/evaluation/experiment-case-progress');
+  const { caseExecutionFailure, evaluatorFailureMessage, ordinaryCaseTimeline } = await import('../../../../../apps/web/src/lib/modules/evaluation/experiment-case-progress');
   const base = { id: 'case', input: 'question', state: 'completed' as const, traceId: 'original' };
   const result = { caseId: base.id, evaluator: { key: 'exact', version: '1' }, status: 'scored' as const, score: 0, minimum: 0, maximum: 100 };
   deepEqual(ordinaryCaseTimeline(base, [result], true, false).steps.map(step => step.state),
@@ -88,4 +88,12 @@ test('ordinary progress follows the case attempt and only marks stages supported
   equal(evaluatorFailureMessage(key => key, 'EXPERIMENT_JUDGE_OUTPUT_TRUNCATED'), 'evaluation.ordinaryCaseProgress.failure.truncated');
   equal(evaluatorFailureMessage(key => key, 'MODEL_COMPLETION_TRUNCATED'), 'evaluation.ordinaryCaseProgress.failure.truncated');
   equal(evaluatorFailureMessage(key => key, 'UNKNOWN', 'Safe detail'), 'Safe detail');
+  const failed = { ...base, state: 'failed' as const, progress: { ...progress, phase: 'result' as const } };
+  const historical = { caseId: base.id, evaluator: result.evaluator, status: 'unscored' as const, reason: 'MODEL_COMPLETION_FAILED' };
+  deepEqual(caseExecutionFailure(failed, [historical]), { code: 'MODEL_COMPLETION_FAILED', message: 'MODEL_COMPLETION_FAILED' });
+  equal(evaluatorFailureMessage(key => key, undefined, historical.reason), 'evaluation.ordinaryCaseProgress.failure.modelResponse');
+  deepEqual(caseExecutionFailure(failed, [{ ...historical, failureCode: 'MODEL_COMPLETION_TRANSPORT_ERROR', reason: 'Connection failed.' }]),
+    { code: 'MODEL_COMPLETION_TRANSPORT_ERROR', message: 'Connection failed.' });
+  deepEqual(caseExecutionFailure({ ...failed, progress: { ...progress, failure: { code: 'DEVICE_OPENCODE_TIMEOUT', message: 'Timed out.' } } }, [historical]),
+    { code: 'DEVICE_OPENCODE_TIMEOUT', message: 'Timed out.' });
 });

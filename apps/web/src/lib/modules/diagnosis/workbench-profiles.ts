@@ -2,6 +2,7 @@ import type { DiagnosisRun } from '../../api/modules/diagnosis/diagnosis';
 import { errorMessage, ApiRequestError } from '../../shared/errors/api-request';
 import { traceDiagnosisWorkbench, type WorkbenchText } from './trace-workbench';
 import { diagnosisDataProfile } from './plugin-view';
+import { diagnosisSkillGroups } from './diagnosis-navigation';
 import type { ModeNames } from './presentation';
 import type { WorkbenchReport, WorkbenchSnapshot, WorkbenchStageState, WorkbenchArtifactData } from './workbench-model';
 export interface DiagnosisWorkbenchProfile {
@@ -21,7 +22,19 @@ export function diagnosisWorkbenchProfile(run: DiagnosisRun | undefined): Diagno
 export function usesStructuredTraceData(run: DiagnosisRun | undefined): boolean { return diagnosisWorkbenchProfile(run).modeCatalog; }
 export function workbenchArtifactKeys(run: DiagnosisRun | undefined): readonly string[] { return diagnosisWorkbenchProfile(run).artifactKeys; }
 export function buildDiagnosisWorkbench(run: DiagnosisRun | undefined, data: WorkbenchArtifactData, names: ModeNames, url: string, text: WorkbenchText, error?: string): WorkbenchSnapshot {
-    return diagnosisWorkbenchProfile(run).normalize(run, data, names, url, text, error);
+    const snapshot = diagnosisWorkbenchProfile(run).normalize(run, data, names, url, text, error);
+    const report = snapshot.panels.find(panel => panel.kind === 'findings')?.report;
+    if (run && report) {
+        // The report can be sorted by severity. Eligibility refers to the original finding index.
+        const findings = new Map(report.findings.map(finding => [finding.index, finding]));
+        for (const group of diagnosisSkillGroups(run)) {
+            for (const { findingIndex } of group.suggestions) {
+                const finding = findings.get(findingIndex);
+                if (finding) finding.skillGroup = group;
+            }
+        }
+    }
+    return snapshot;
 }
 function genericWorkbench(run: DiagnosisRun | undefined, _data: WorkbenchArtifactData, _names: ModeNames, _url: string, text: WorkbenchText, error?: string): WorkbenchSnapshot {
     const p = run!.protocol;

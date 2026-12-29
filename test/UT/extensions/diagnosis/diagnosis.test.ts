@@ -4,6 +4,7 @@ import { createTraceDiagnosisAnalyzer, validDiagnosisCommand } from '../../../..
 import { spanBundle as coreBundle } from '../../../../packages/core/diagnosis/application/trace-diagnosis-source';
 import { spanBundle } from '../../../../extensions/diagnosis/analyzers/diagnosis/span-bundle';
 import { adaptTraceDiagnosisAnalyzer } from '../../../../extensions/diagnosis/analyzers/diagnosis/plugin';
+import { caseDiagnosisContext } from '../../../../packages/core/diagnosis/interfaces/case-diagnosis-context';
 import { collectDiagnosisSkills, resolveDiagnosisSkill } from '../../../../packages/core/diagnosis/application/analyze-trace';
 import { diagnosisRunCapabilities } from '../../../../packages/core/diagnosis/application/diagnosis-optimization-evidence';
 import type { ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
@@ -169,7 +170,7 @@ const load = (id: string, parentSpanId: string, name: string, success: boolean, 
     'skill.name': name, ...(pinned && { 'skill.version': baseline.version, 'skill.digest': baseline.digest }) },
 });
 async function diagnoseRun(source: ObservationSpan[], quote = 'Use only the first page.', spanId?: string,
-  readDigest?: (modelCalls: number) => string) {
+  readDigest?: (modelCalls: number) => string, dispatched?: typeof baseline, selectedTrace = traceId) {
   const model = protocolModel('finding');
   const runtime = createToolAgentRuntime({ logger, instanceId: 'unit', async complete(ctx, prompt) {
     const response = await model.complete(ctx, prompt);
@@ -181,6 +182,10 @@ async function diagnoseRun(source: ObservationSpan[], quote = 'Use only the firs
         ? async (_ctx, _name, _version, hash) => hash === undefined || hash === 'c'.repeat(64) ? readDigest(model.calls) : undefined
         : undefined)))).filter(skill => skill !== undefined));
   const result = await plugin.analyze(context, { protocolVersion: 1, executionId: spanId ? traceId + ':' + spanId : traceId, options: {},
+    ...(dispatched && { contexts: [caseDiagnosisContext({ experimentId: 'wb-native-exp-selected', caseId: 'order',
+      traceId: selectedTrace, traceRevision: '1', skill: dispatched, inputHash: 'input', interactionCount: 3,
+      input: 'Export all three rows.', actualOutput: 'Exported two rows.', referenceOutput: null,
+      results: [{ id: 'match', evaluator: 'match', score: 0 }] })] }),
     evidence: [{ traceId, artifact: { id: 'trace', revision: '1', digest: baseline.digest } }] }, {
     async readEvidence() { return { format: 'agent-insight.trace-bundle', version: 2, traceId, spans: source }; },
     async publish() {},
@@ -191,6 +196,17 @@ async function diagnoseRun(source: ObservationSpan[], quote = 'Use only the firs
 async function diagnose(...args: Parameters<typeof diagnoseRun>) {
   return (await diagnoseRun(...args)).findings[0].skill;
 }
+
+test('case diagnosis uses a verified dispatched Skill only for its own trace and respects conflicting trace evidence', async () => {
+  const unbound = [root, ...spans.slice(1)];
+  const withDispatch = (source: ObservationSpan[], selectedTrace = traceId) =>
+    diagnose(source, undefined, undefined, undefined, baseline, selectedTrace);
+  assert.deepEqual(await withDispatch(unbound), baseline);
+  assert.equal(await withDispatch(unbound, 'another-trace'), undefined);
+  assert.equal(await withDispatch(spans), undefined);
+  assert.equal(await withDispatch([{ ...root, attributes: { ...root.attributes, 'agent_insight.skill.binding_unverified': true } },
+    ...spans.slice(1)]), undefined);
+});
 
 test('default diagnosis keeps the root cause and all quoted evidence with the selected Agent', async () => {
   const child = { ...spans[1], spanId: '5'.repeat(16), name: 'member', attributes: { kind: 'agent' },

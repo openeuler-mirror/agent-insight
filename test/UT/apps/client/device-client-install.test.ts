@@ -134,10 +134,11 @@ test('reads the active OpenCode provider key from both credential export formats
       console.log(JSON.stringify(integration === 'legacy' ? { data } : data));
     } else process.exitCode = 1;
   `, { mode: 0o700 });
-  const signal = AbortSignal.timeout(10_000);
+  // Each resolution is a separate device request. Earlier CLI probes must not consume its timeout.
+  const requestSignal = () => AbortSignal.timeout(10_000);
   const platforms = await detectDevicePlatforms(binary, 'current/test-model');
   assert.deepEqual(platforms.find(row => row.id === 'opencode')?.evaluationAgents?.map(agent => agent.id), ['build', 'plan']);
-  assert.deepEqual(JSON.parse(await resolveOpenCodeAgent(binary, 'plan', signal)), { system: 'Plan changes', mode: 'primary' });
+  assert.deepEqual(JSON.parse(await resolveOpenCodeAgent(binary, 'plan', requestSignal())), { system: 'Plan changes', mode: 'primary' });
   await writeFile(binary + '.subcommand-flags', '');
   const currentCli = await detectDevicePlatforms(binary, undefined);
   assert.ok(currentCli.find(row => row.id === 'opencode')?.models?.includes('current/test-model'));
@@ -148,35 +149,37 @@ test('reads the active OpenCode provider key from both credential export formats
   assert.ok(settledOpenCode?.models?.includes('current/test-model'));
   assert.deepEqual(settledOpenCode?.evaluationAgents?.map(agent => agent.id), ['build', 'plan']);
   await rm(binary + '.cold-catalog');
-  await assert.rejects(resolveOpenCodeAgent(binary, 'hidden', signal), /DEVICE_OPENCODE_AGENT_UNAVAILABLE/);
-  const mounted = await resolveMountedHarborOpenCode(binary, 'build', 'current/test-model', signal);
+  await assert.rejects(resolveOpenCodeAgent(binary, 'hidden', requestSignal()), /DEVICE_OPENCODE_AGENT_UNAVAILABLE/);
+  const mounted = await resolveMountedHarborOpenCode(binary, 'build', 'current/test-model', requestSignal());
   assert.equal(mounted.adapter.definitions.hidden.mode, 'primary');
   assert.deepEqual(Object.keys(mounted.adapter.definitions).sort(), ['build', 'hidden', 'plan']);
-  await assert.rejects(resolveMountedHarborOpenCode(binary, 'hidden', 'current/test-model', signal), /DEVICE_OPENCODE_AGENT_UNAVAILABLE/);
+  await assert.rejects(resolveMountedHarborOpenCode(binary, 'hidden', 'current/test-model', requestSignal()), /DEVICE_OPENCODE_AGENT_UNAVAILABLE/);
   await writeFile(binary + '.no-agents', '');
   const defaultOnly = (await detectDevicePlatforms(binary, undefined)).find(row => row.id === 'opencode');
   assert.ok(defaultOnly?.models?.includes('current/test-model'));
   assert.equal(defaultOnly?.evaluationAgents, undefined);
+  assert.deepEqual(JSON.parse(await resolveOpenCodeAgent(binary, 'build', requestSignal())), { mode: 'primary' });
+  await assert.rejects(resolveOpenCodeAgent(binary, 'plan', requestSignal()), /DEVICE_OPENCODE_AGENT_UNAVAILABLE/);
   const debugAgents = binary + '.debug-agents';
   await writeFile(debugAgents, '');
   const debugOnly = (await detectDevicePlatforms(binary, 'current/test-model')).find(row => row.id === 'opencode');
   assert.deepEqual(debugOnly?.evaluationAgents?.map(agent => agent.id), ['build', 'plan']);
   assert.deepEqual(debugOnly?.benchmarkAgents, ['build', 'plan'].map(id => ({ id, models: ['current/test-model'] })));
-  assert.deepEqual(JSON.parse(await resolveOpenCodeAgent(binary, 'plan', signal)), { system: 'Plan changes', mode: 'primary' });
+  assert.deepEqual(JSON.parse(await resolveOpenCodeAgent(binary, 'plan', requestSignal())), { system: 'Plan changes', mode: 'primary' });
   const emptyModelCatalog = binary + '.empty-model-catalog';
   await writeFile(emptyModelCatalog, '');
   const configuredFallback = (await detectDevicePlatforms(binary, undefined)).find(row => row.id === 'opencode');
   const fallbackModels = ['configured/test-model', 'deepseek/test-model'];
   assert.deepEqual(configuredFallback?.models, fallbackModels);
   assert.deepEqual(configuredFallback?.benchmarkAgents, ['build', 'plan'].map(id => ({ id, models: fallbackModels })));
-  const configuredPlan = await resolveMountedHarborOpenCode(binary, 'plan', 'configured/test-model', signal);
+  const configuredPlan = await resolveMountedHarborOpenCode(binary, 'plan', 'configured/test-model', requestSignal());
   assert.equal(configuredPlan.adapter.agent, 'plan');
   assert.equal(configuredPlan.connection.baseURL, 'https://models.example.test/v1');
   assert.equal(configuredPlan.connection.apiKey, undefined);
-  const deepseekBuild = await resolveMountedHarborOpenCode(binary, 'build', 'deepseek/test-model', signal);
+  const deepseekBuild = await resolveMountedHarborOpenCode(binary, 'build', 'deepseek/test-model', requestSignal());
   assert.equal(deepseekBuild.connection.apiKey, 'active-fixture-key');
   assert.equal(deepseekBuild.connection.baseURL, 'https://deepseek.example.test/v1');
-  assert.equal((await resolveHarborOpenCodeModel(binary, 'deepseek/test-model', signal))?.apiKey, 'active-fixture-key');
+  assert.equal((await resolveHarborOpenCodeModel(binary, 'deepseek/test-model', requestSignal()))?.apiKey, 'active-fixture-key');
   const unavailableModel = (await detectDevicePlatforms(binary, 'missing/test-model')).find(row => row.id === 'opencode');
   assert.deepEqual(unavailableModel?.benchmarkAgents, []);
   await rm(emptyModelCatalog);
@@ -187,19 +190,19 @@ test('reads the active OpenCode provider key from both credential export formats
   assert.equal(configuredDefault?.evaluationAgents, undefined);
   for (const provider of ['current', 'legacy']) {
     const model = provider + '/test-model';
-    const settings = await resolveHarborOpenCodeModel(binary, model, signal);
+    const settings = await resolveHarborOpenCodeModel(binary, model, requestSignal());
     assert.equal(settings?.apiKey, 'active-fixture-key');
     assert.equal(JSON.parse(settings!.config).model, model);
   }
-  const keyless = await resolveHarborOpenCodeModel(binary, 'unconfigured/test-model', signal);
+  const keyless = await resolveHarborOpenCodeModel(binary, 'unconfigured/test-model', requestSignal());
   assert(keyless);
   assert.equal(keyless.apiKey, undefined);
   assert.equal(JSON.parse(keyless.config).model, 'unconfigured/test-model');
   for (const provider of ['broken-export', 'missing-key']) {
-    await assert.rejects(resolveHarborOpenCodeModel(binary, provider + '/test-model', signal), /DEVICE_HARBOR_OPENCODE_MODEL_UNAVAILABLE/);
+    await assert.rejects(resolveHarborOpenCodeModel(binary, provider + '/test-model', requestSignal()), /DEVICE_HARBOR_OPENCODE_MODEL_UNAVAILABLE/);
   }
   await writeFile(binary + '.offline', '');
-  await assert.rejects(resolveHarborOpenCodeModel(binary, 'unconfigured/test-model', signal), /MODEL_UNAVAILABLE/);
+  await assert.rejects(resolveHarborOpenCodeModel(binary, 'unconfigured/test-model', requestSignal()), /MODEL_UNAVAILABLE/);
 });
 
 test('reuses a compatible Harbor environment when the first candidate lacks ATIF', { skip: unsupported }, async t => {
@@ -403,11 +406,17 @@ process.exitCode=process.argv[2]==='print'?1:0;
   const args = ['--token', enrollment, '--work-dir', root, '--opencode-model', 'fixture/test'];
   const xiaooConfig = join(root, 'xiaoo config.toml');
   const benchmarkRuntime = join(root, 'existing Harbor');
+  await mkdir(join(benchmarkRuntime, 'bin'), { recursive: true });
+  for (const name of ['python', 'harbor']) {
+    await writeFile(join(benchmarkRuntime, 'bin', name), '#!' + process.execPath + '\nconsole.log("0.27.0")\n', { mode: 0o700 });
+  }
   const jiuwenEnterpriseConfig = join(root, 'enterprise config.json');
   const jiuwenWsUrl = 'ws://127.0.0.1:19900/ws';
   const first = await start(args, { XIAOO_CONFIG: xiaooConfig, AGENT_INSIGHT_BENCHMARK_RUNTIME: benchmarkRuntime, AGENT_INSIGHT_JIUWEN_ENTERPRISE_CONFIG: jiuwenEnterpriseConfig,
-    AGENT_INSIGHT_JIUWEN_WS_URL: jiuwenWsUrl });
+    AGENT_INSIGHT_JIUWEN_WS_URL: jiuwenWsUrl, AGENT_INSIGHT_JIUWEN_TRACE_ROUTING: '1' });
   assert.equal(first.code, 0, first.stderr);
+  assert.match(first.stdout, /Checking Harbor and harbor-atif2otel.*\nReusing existing Harbor at .*\nHarbor ready/);
+  assert.doesNotMatch(first.stdout, /uv tool install/);
   assert.equal(identityAvailable, true);
   const [register] = requests.filter(item => item.url.endsWith('/register'));
   assert.equal(register.auth, undefined);
@@ -430,9 +439,10 @@ process.exitCode=process.argv[2]==='print'?1:0;
   assert.equal(settings.insightHome, insight);
   assert.equal(settings.xdgConfigHome, env.XDG_CONFIG_HOME);
   assert.equal(settings.xiaooConfig, xiaooConfig);
-  assert.equal(settings.benchmarkRuntime, benchmarkRuntime);
+  assert.equal(settings.benchmarkRuntime, await realpath(benchmarkRuntime));
   assert.equal(settings.jiuwenEnterpriseConfig, jiuwenEnterpriseConfig);
   assert.equal(settings.jiuwenWsUrl, jiuwenWsUrl);
+  assert.equal(settings.jiuwenTraceRouting, true);
 
   const launchctlLog = collectorMarker + '.launchctl-log';
   const beforeReinstall = platformName === 'macos' ? await readFile(launchctlLog, 'utf8') : '';
@@ -448,9 +458,10 @@ process.exitCode=process.argv[2]==='print'?1:0;
   assert.notEqual(restarted.startId, settings.startId);
   assert.notEqual(restarted.readyFile, settings.readyFile);
   assert.equal(restarted.xiaooConfig, xiaooConfig);
-  assert.equal(restarted.benchmarkRuntime, benchmarkRuntime);
+  assert.equal(restarted.benchmarkRuntime, await realpath(benchmarkRuntime));
   assert.equal(restarted.jiuwenEnterpriseConfig, jiuwenEnterpriseConfig);
   assert.equal(restarted.jiuwenWsUrl, jiuwenWsUrl);
+  assert.equal(restarted.jiuwenTraceRouting, true);
   // Only service.json knows the binary on the second installation.
   const cleanPath = [shims, ...process.env.PATH!.split(delimiter).filter(dir => dir && !existsSync(join(dir, 'opencode')))].join(delimiter);
   const withoutOpenCodeOnPath = await start(args, { PATH: cleanPath });
@@ -644,6 +655,11 @@ async function checkStandaloneReadiness(t: TestContext, sandbox: 'available' | '
   await mkdir(binaries);
   await mkdir(join(insightHome, 'xiaoo-trace-collector'), { recursive: true });
   const fixture = (code: string) => `#!${process.execPath}\n${code}\n`;
+  if (sandbox === 'available') {
+    for (const name of ['harbor', 'python']) {
+      await writeFile(join(binaries, name), fixture("console.log('0.27.0')"), { mode: 0o700 });
+    }
+  }
   await Promise.all([
     writeFile(join(binaries, 'docker'), fixture("if (process.argv[2] === 'info') console.log('27.5.1');"), { mode: 0o700 }),
     writeFile(join(binaries, 'uv'), fixture("if (process.argv[2] === '--version') console.log('uv 0.9.0'); else process.exitCode = 1;"), { mode: 0o700 }),
@@ -732,12 +748,11 @@ async function checkStandaloneReadiness(t: TestContext, sandbox: 'available' | '
     if (frame.type === 'READY') {
       assert.equal(negotiated, true, 'fall back to the legacy READY after the old server rejects the new operation');
       assert.deepEqual(frame.capabilities, [
-        { type: 'evaluation.execute', version: '1' },
         ...(sandbox === 'available' ? [{ type: 'coding-demo.run', version: '1' }] : []),
-        { type: 'evaluation.execute', version: '3' },
-        { type: 'evaluation.execute', version: '4' },
-        { type: 'evaluation.execute', version: '2' },
-        { type: 'benchmark.execute', version: '1', inventory: { harborJob: true, harborPreparation: true } },
+        ...(sandbox === 'available' ? [
+          { type: 'evaluation.execute', version: '5', inventory: { multiTurn: true, skillSnapshot: true, xiaooSkillSnapshot: true, jiuwenSkillSnapshot: true, parallelSkillCases: true } },
+          { type: 'benchmark.execute', version: '1', inventory: { harborJob: true, harborPreparation: true, harborAgentSkill: true, harborSkillGroups: true } },
+        ] : []),
       ]);
       ready = true;
     } else if (frame.operation === 'device.commands.ready') {
@@ -758,7 +773,7 @@ async function checkStandaloneReadiness(t: TestContext, sandbox: 'available' | '
     benchmarkAgents: ['build', 'plan'].map(id => ({ id, models: ['local/opencode'] })),
     evaluationAgents: [{ id: 'build', label: 'build', models: [] }, { id: 'plan', label: 'plan', models: [] }] },
     { id: 'xiaoo', version: '0.1.0', models: ['local/xiaoo'],
-      evaluationAgents: [{ id: 'xiaoo', label: 'defaultagent', models: ['local/xiaoo'] }] },
+      evaluationAgents: [{ id: 'xiaoo', label: 'xiaoo', models: ['local/xiaoo'] }] },
     { id: 'openjiuwen', models: ['local-jiuwen'], benchmarkAgents: [{ id: 'jiuwenswarm', models: ['local-jiuwen'] }],
       evaluationAgents: [{ id: 'jiuwenswarm', label: 'jiuwenswarm', models: ['local-jiuwen'] }] }]);
   socket.send(JSON.stringify({ type: 'RECEIPT', requestId: inventory.requestId, data: { acceptedRevision: inventory.payload.revision } }));
@@ -767,7 +782,8 @@ async function checkStandaloneReadiness(t: TestContext, sandbox: 'available' | '
   const [assets] = await readdir(join(root, 'harbor-assets'));
   assert.equal((await stat(join(root, 'harbor-assets', assets, 'job.py'))).isFile(), true);
   const harbor = join(root, 'harbor-assets', assets);
-  for (const path of ['jiuwen_extension/extension.py', 'jiuwen_extension/extension.yaml',
+  for (const path of ['native_trial.py', 'insight_native.py', 'device_operations.py', 'opencode_v2.py', 'benchmark_skill.py',
+    'jiuwen_extension/extension.py', 'jiuwen_extension/extension.yaml',
     'install-jiuwen-enterprise.py', 'install-jiuwen-enterprise-rail.cjs',
     'xiaoo-trace-collector/hooks.json', 'xiaoo-trace-collector/hooker_main.py', 'xiaoo-trace-collector/otel_trace.py',
     'xiaoo-trace-collector/otel_spans.py', 'xiaoo-trace-collector/otlp_http.py', 'xiaoo-trace-collector/session_ids.py']) {
@@ -847,6 +863,7 @@ with TemporaryDirectory() as work:
 
     # The standalone adapter's sandbox and journal can run without installing the agent SDK.
     with patch.dict("sys.modules", {"harbor.agents.base": SimpleNamespace(BaseAgent=object),
+                                    "harbor.agents.capabilities": SimpleNamespace(AgentCapabilities=SimpleNamespace),
                                     "harbor.agents.options": SimpleNamespace(AgentOptions=object),
                                     "pydantic": SimpleNamespace(Field=lambda *, default_factory: default_factory())}):
         from jiuwen_enterprise_agent import Journal, sandbox_tool
@@ -1092,8 +1109,6 @@ with TemporaryDirectory() as work:
     { platform: 'opencode', agent: 'build', model: 'local/opencode', catalog: [], probes: [
       'opencode --version', 'opencode api --standalone config.get', 'opencode api --standalone agent.list',
       'opencode api --standalone model.list', 'check opencode', 'schema opencode_v2:OpenCodeMounted'] },
-    { platform: 'opencode', agent: 'opencode', model: 'local/opencode', catalog: [], probes: [
-      'opencode api --standalone model.list', 'check opencode', 'schema opencode_v2:OpenCodeV2'] },
     { platform: 'xiaoo', agent: 'xiaoo', model: 'local/xiaoo', catalog: [], probes: [
       'xiaoo --version', 'xiaoo-model', 'check xiaoo', 'schema xiaoo_agent:XiaoO'] },
     { platform: 'openjiuwen', agent: 'jiuwenswarm', model: 'local-jiuwen', catalog: ['personal'], probes: [
@@ -1109,6 +1124,8 @@ with TemporaryDirectory() as work:
     assert.deepEqual((await readFile(probeLog, 'utf8')).trim().split('\n').sort(), probes.sort(), agent);
   }
   assert.equal(runtimePreparations, checks.length);
+  assert.deepEqual(await check({ kind: 'harbor-prepare', platform: 'opencode', agent: 'opencode', model: 'local/opencode' },
+    AbortSignal.timeout(5000)), { kind: 'harbor-prepare', issue: 'DEVICE_HARBOR_OPENCODE_AGENT_UNAVAILABLE' });
   assert.deepEqual(await check({ kind: 'harbor-prepare', platform: 'openjiuwen', agent: 'jiuwenswarm-enterprise', model: 'missing' },
     AbortSignal.timeout(5000)), { kind: 'harbor-prepare', issue: 'DEVICE_HARBOR_AGENT_OR_MODEL_UNAVAILABLE' });
   assert.equal(runtimePreparations, checks.length);

@@ -1,9 +1,12 @@
 """Run the xiaoO CLI inside the Harbor task environment."""
 import json
+import benchmark_skill
+from device_operations import probe_device, run_device
 import os
 import re
 import subprocess
 import tomllib
+import tempfile
 from datetime import date, time
 from pathlib import Path
 import shlex
@@ -123,7 +126,7 @@ def rebase_hook_command(command, parent, packages, stage_argument):
     return re.sub(words, replace, command)
 
 
-def stage_xiaoo_profile(local, directory, config_path, instruction="", model_config=None, *, reliability=False):
+def stage_xiaoo_profile(local, directory, config_path, instruction="", model_config=None, *, reliability=False, isolate_skills=False):
     """Stage a sandbox profile while retaining the user's active extensions."""
     result = subprocess.run([local["executable"], "--cli", "--version"],
                             check=True, capture_output=True, text=True, timeout=5)
@@ -134,6 +137,8 @@ def stage_xiaoo_profile(local, directory, config_path, instruction="", model_con
         raise ValueError("xiaoO Agent 与本次派题不一致，请刷新后重试")
     with config_path.open("rb") as stream:
         config = tomllib.load(stream)
+    if isolate_skills:
+        config.pop("skills", None)
     directory.mkdir(mode=0o700)
     assets = {}
 
@@ -290,6 +295,8 @@ def stage_xiaoo_profile(local, directory, config_path, instruction="", model_con
 
 
 class XiaoOOptions(InstalledAgentOptions):
+    benchmark_skill: dict | None = None
+    device_agent: str | None = None
     native_agent: str | None = None
     binary_source: str | None = None
     binary_sha256: str | None = None
@@ -297,7 +304,7 @@ class XiaoOOptions(InstalledAgentOptions):
 
 class XiaoO(BaseInstalledAgent):
     options_model = XiaoOOptions
-    capabilities = AgentCapabilities(base_url=True)
+    capabilities = AgentCapabilities(base_url=True, skills=True)
     MODEL_CONNECTION = ModelConnectionSpec(
         default_provider="openai",
         agent_provider_access=ProviderAccess(api_key_candidate_names=["XIAOO_API_KEY"]),
@@ -311,6 +318,23 @@ class XiaoO(BaseInstalledAgent):
     @staticmethod
     def name():
         return XIAOO_AGENT
+
+    async def setup(self, environment):
+        if not self.options.device_agent:
+            if self.skills_dir and not getattr(self.options, "benchmark_skill", None):
+                raise ValueError("Unbound xiaoO Skill directory")
+            return await super().setup(environment)
+        self._version = await probe_device(environment, ["--cli", "--version"])
+        # The paired launcher sets XIAOO_CONFIG only for Skill trials (including controls).
+        if config_path := os.environ.get("XIAOO_CONFIG"):
+            with open(config_path, "rb") as stream:
+                profile = tomllib.load(stream)
+            profile.setdefault("skills", {}).update(dirs=[], disabled=[])
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8") as cfg:
+                for key, value in profile.items():
+                    print(toml_value(key), "=", toml_value(value), file=cfg)
+                cfg.flush()
+                await environment.upload_file(cfg.name, "/tmp/xiaoo.toml")
 
     def get_version_command(self):
         return f"{EXECUTABLE if self.options.binary_source else 'xiaoo'} --cli --version"
@@ -343,6 +367,12 @@ class XiaoO(BaseInstalledAgent):
 
     @with_prompt_template
     async def run(self, instruction, environment, context):
+        if getattr(getattr(self, "options", None), "device_agent", None):
+            args = ["--cli", "run", "--format", "json", "--agent", "defaultagent"]
+            if self.model_name:
+                provider, model = self.model_name.split("/", 1)
+                args.extend(["--provider", provider, "--model", model])
+            return await run_device(environment, args, instruction, self.logs_dir, skills_dir=self.skills_dir)
         if self.options.binary_source:
             return await self._run_mounted(instruction, environment)
         use_host_model = bool(os.environ.get("INSIGHT_HARBOR_MODEL_CONFIG"))
@@ -415,6 +445,11 @@ class XiaoO(BaseInstalledAgent):
             if body.return_code:
                 raise RuntimeError(f"无法读取已挂载的 xiaoO 命令 /{selected}")
             instruction = "\n\n".join(filter(None, (body.stdout.strip(), arguments)))
+        pinned = getattr(self.options, "benchmark_skill", None)
+        if pinned:
+            if not self._collector_ready:
+                raise RuntimeError("The xiaoO Skill collector is required")
+            instruction, entry, markdown = await benchmark_skill.prepare(self, environment, instruction, "xiaoo")
         prompt_arg = shlex.quote(f"--prompt={instruction}")
         command = (
             "set -eu; umask 077; cfg=$(mktemp -d); trap 'rm -rf \"$cfg\"' EXIT; "
@@ -431,6 +466,9 @@ class XiaoO(BaseInstalledAgent):
             f'for secret_file in llm_secrets.json .llm_secrets.json.key; do '
             f'if [ -f {profile}/"$secret_file" ]; then cp {profile}/"$secret_file" "$XDG_CONFIG_HOME/xiaoo/$secret_file"; fi; done; '
         )
+        if pinned:
+            section = "[skills]\ndirs = " + toml_value([self.skills_dir] if entry else []) + "\n"
+            command += f'printf %s {shlex.quote(section)} >> "$XDG_CONFIG_HOME/xiaoo/config.toml"; '
         for alias, target in inventory.get("homeLinks", {}).items():
             parent = shlex.quote(str(Path(alias).parent))
             command += f'mkdir -p "$HOME/.xiaoo"/{parent}; ln -s {shlex.quote(target)} "$HOME/.xiaoo"/{shlex.quote(alias)}; '
@@ -457,3 +495,6 @@ class XiaoO(BaseInstalledAgent):
             detail = (getattr(result, "stderr", "") or result.stdout or "").splitlines()
             reason = next((line for line in detail if line.startswith("xiaoO Hook ")), f"xiaoO exited with code {result.return_code}")
             raise NonZeroAgentExitCodeError(reason)
+        if pinned:
+            trace = await benchmark_skill.read_file(environment, self.environment_logs_dir / "xiaoo-trace.otlp.json")
+            benchmark_skill.attest(self, benchmark_skill.xiaoo_loaded(trace, entry, markdown))

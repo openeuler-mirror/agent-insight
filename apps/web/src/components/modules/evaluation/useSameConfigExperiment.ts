@@ -54,7 +54,7 @@ export function useSameConfigExperiment(projectId: string, id: string, run: Retu
     return createUiError(key);
   }
 
-  function start(needsPreparation: boolean) {
+  function start(needsPreparation: boolean, onCreated?: (id: string) => void) {
     void run('copy', async (signal, key) => {
       let environment: PreparationReference | undefined;
       setDuration(undefined);
@@ -88,7 +88,10 @@ export function useSameConfigExperiment(projectId: string, id: string, run: Retu
         try {
           const created = await management.copyExperiment(projectId, id, key, signal, environment);
           preparationKey.current = undefined;
-          if (!signal.aborted) router.push('/experiments/' + encodeURIComponent(created.id));
+          if (!signal.aborted) {
+            if (onCreated) onCreated(created.id);
+            else router.push('/experiments/' + encodeURIComponent(created.id));
+          }
         } catch (failure) {
           signal.throwIfAborted();
           if (failure instanceof ApiRequestError && failure.details.code === 'BENCHMARK_SELECTION_CHANGED') {

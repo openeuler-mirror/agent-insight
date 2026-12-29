@@ -23,6 +23,7 @@ from functools import cache, cached_property
 from urllib.parse import urlsplit
 
 if __package__:
+    from . import benchmark_skill
     from .harness_cache import (
         CUSTOM_AGENTS, HARNESSES, JIUWEN_AGENT, JIUWEN_ENTERPRISE_AGENT, OPENCODE_MOUNTED_IMPORT,
         XIAOO_AGENT, DockerPlatformProbe, docker_output, harness_arguments, jiuwen_installation,
@@ -32,6 +33,7 @@ if __package__:
     from .reliability import catalog as reliability_catalog, requested_rules
     from .reliability.evidence import CONTRACT, EVIDENCE_FILES, hook_summary, read_lines, summarize
 else:
+    import benchmark_skill
     from harness_cache import (
         CUSTOM_AGENTS, HARNESSES, JIUWEN_AGENT, JIUWEN_ENTERPRISE_AGENT, OPENCODE_MOUNTED_IMPORT,
         XIAOO_AGENT, DockerPlatformProbe, docker_output, harness_arguments, jiuwen_installation,
@@ -809,6 +811,9 @@ def trial_mirror_arguments(settings, task, harness_args):
 def agent_run_options(request, api_key_name=None, base_url=None, model_env=None, mounted=False, *, xiaoo_mounted=False, agent_config=None, public=None):
     agent = identifier(request["agent"])
     native_agent = agent.removeprefix("opencode-host.") if agent.startswith("opencode-host.") else None
+    # Never let a bundle identifier fall through to Harbor's built-in opencode-v2.
+    if agent == "opencode-v2" or native_agent is not None and (not mounted or not native_agent):
+        raise ValueError("本机 OpenCode 需要先准备沙箱挂载配置")
     agent_spec = OPENCODE_MOUNTED_IMPORT if native_agent else CUSTOM_AGENTS.get(agent, agent)
     reliability = request.get("reliability")
     if reliability is not None:
@@ -880,9 +885,6 @@ def answer(request_dir, client_dir, api_key_name=None, base_url=None, harness_ar
     name = request["taskId"]
     run = client_dir / run_id
     agent = identifier(request["agent"])
-    native_agent = agent.removeprefix("opencode-host.") if agent.startswith("opencode-host.") else None
-    if native_agent and not mounted:
-        raise ValueError("本机 OpenCode 需要先准备沙箱挂载配置")
     run.mkdir(parents=True, mode=0o700)
     config = harbor_agent_timeout_config(agent_timeout_seconds) if agent_timeout_seconds is not None else None
     agent_options, env = agent_run_options(
@@ -1079,6 +1081,11 @@ def matches_agent(result, request):
             return False
     expected_identity = dispatched_agent
     custom_import = CUSTOM_AGENTS.get(dispatched_agent)
+    if dispatched_agent == "opencode-v2":
+        # Read old receipts only. New trials require the selected device Agent above.
+        if reliability is not None or "native_agent" in kwargs:
+            return False
+        custom_import = "opencode_v2:OpenCodeV2"
     if dispatched_agent == XIAOO_AGENT and reliability is not None:
         expected_identity = "reliable-xiaoo-mounted"
         custom_import = RELIABLE_XIAOO_MOUNTED_IMPORT
@@ -1266,7 +1273,7 @@ def bundle_task_key(dataset_version, task_id):
 
 def expected_case_request(case):
     expected = {key: case[key] for key in ("runId", "taskId", "datasetVersion", "publicHash", "agent", "model")}
-    expected.update({key: case[key] for key in ("hub", "benchmarkKey", "reliability") if case.get(key) is not None})
+    expected.update({key: case[key] for key in ("hub", "benchmarkKey", "reliability", "skillGroup") if case.get(key) is not None})
     return expected
 
 
@@ -1440,7 +1447,7 @@ class HarborJobPreparation:
 
 def prepare_task_runtime(request, task, work, cache, opencode_config=None, xiaoo_config=None, *, job=None, reliability=None):
     agent = request["agent"]
-    if agent.startswith("opencode-host.") and not opencode_config:
+    if agent == "opencode-v2" or (agent.startswith("opencode-host.") and not opencode_config):
         raise ValueError("本机 OpenCode 需要先准备沙箱挂载配置")
     is_reliability = bool(request.get("reliability")) if reliability is None else bool(reliability)
     settings = job.mirrors(request) if job else mirror_settings(request)
@@ -1469,7 +1476,7 @@ def prepare_task_runtime(request, task, work, cache, opencode_config=None, xiaoo
                 if agent != f'opencode-host.{local["agent"]}':
                     raise ValueError("挂载的 OpenCode Agent 与派题不一致")
                 profile = work / "opencode-profile"
-                stage_opencode_profile(local, profile, instruction)
+                stage_opencode_profile(local, profile, instruction, isolate_skills=bool(request.get("skillGroup")))
             else:
                 if agent != XIAOO_AGENT:
                     raise ValueError("xiaoO 挂载配置与派题不一致")
@@ -1478,7 +1485,8 @@ def prepare_task_runtime(request, task, work, cache, opencode_config=None, xiaoo
                 if configured != model:
                     raise ValueError("xiaoO 模型与本次派题不一致，请刷新后重试")
                 profile = work / "xiaoo-profile"
-                stage_xiaoo_profile(local, profile, config_path, instruction, llm, reliability=is_reliability)
+                stage_xiaoo_profile(local, profile, config_path, instruction, llm, reliability=is_reliability,
+                                    isolate_skills=bool(request.get("skillGroup")))
             if job:
                 job.profiles[profile_key] = (local, profile)
 
@@ -1494,6 +1502,7 @@ def prepare_task_runtime(request, task, work, cache, opencode_config=None, xiaoo
         try:
             args = mounted_jiuwen_arguments(
                 cache, task, job.work / "jiuwen-profile", mount_platform, installation=job.jiuwen, shared_profile=True,
+                isolate_skills=bool(request.get("skillGroup")),
             )
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, tarfile.TarError):
             (job.work / "jiuwen-runtime-failed").touch(mode=0o600)
@@ -1649,6 +1658,7 @@ class HarborDatasetRuntime:
             raise ValueError("Harbor Job tasks differ from frozen Case selection")
         if len({trial.trial_name for trial in trials}) != len(trials):
             raise ValueError("Harbor Job produced colliding Trial names")
+        skill_root = benchmark_skill.stage_snapshot(work, plan)
         preparation = HarborJobPreparation(work)
         cache = Path(plan["harnessCache"])
         opencode_config = plan.get("opencodeConfig")
@@ -1682,6 +1692,8 @@ class HarborDatasetRuntime:
             trial.environment = EnvironmentConfig.model_validate(environment)
             trial.agent = trial.agent.model_copy(deep=True)
             trial.agent.kwargs.update(parse_kwargs(flags["--ak"]))
+            if skill_root:
+                benchmark_skill.bind_skill(trial, skill_root, plan["agentSkill"], case["skillGroup"])
             if case.get("reliability") is not None:
                 condition, rules = requested_rules(case["reliability"])
                 trial.agent.kwargs["reliability_condition"] = condition
@@ -1828,6 +1840,8 @@ def stage_dataset_trial(case, trial, ready):
             rel_files["summary.json"] = base64.b64encode(summary_bytes).decode("ascii")
             packet["reliabilityFiles"] = rel_files
         agent_dir = trial / "agent"
+        if case.get("skillGroup"):
+            packet["skillEvidence"] = read_json(agent_dir / "benchmark-skill.json")
         if agent_dir.is_dir():
             with tempfile.TemporaryDirectory() as agent_tmp:
                 written = keep_agent_output(agent_dir, Path(agent_tmp), secrets=secret_values(os.environ))
@@ -1862,6 +1876,7 @@ def validate_dataset_trial(file, request, evidence_dir, *, store=None):
     if (packet.get("runId") != request["runId"] or not trial_task_matches(result["task_name"], request["taskId"])
             or not result.get("finished_at") or not ran_agent or not matches_agent(result, request)):
         raise ValueError("Harbor Trial differs from the frozen Case")
+    benchmark_skill.verify_receipt(packet, request)
     evidence = packet["evidence"]
     if not isinstance(evidence, dict) or len(evidence) > 128:
         raise ValueError("Invalid Harbor Trial evidence")
@@ -1980,6 +1995,10 @@ def run_dataset_job(plan_path, harbor_cli="harbor"):
             if slot in slots:
                 raise ValueError("Harbor Job requires distinct reliability slots")
             slots.add(slot)
+    elif plan.get("agentSkill"):
+        slots = {(case["taskId"], case.get("skillGroup")) for case in cases}
+        if len(slots) != len(cases) or any(group not in ("control", "skill") for _, group in slots):
+            raise ValueError("Invalid Benchmark Skill slots")
     elif len({case["taskId"] for case in cases}) != len(cases):
         raise ValueError("Harbor Job requires distinct Cases and Task references")
     request = cases[0]

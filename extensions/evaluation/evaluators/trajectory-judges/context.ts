@@ -1,7 +1,8 @@
 import type { EvaluatorInput } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
 import type { ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
 import { evidenceText } from '../judge';
-import { enclosingAgent, firstText, isAgentSpan, isModelSpan, isToolSpan, toolIdentity, toolStatus, traceRoot } from '../trace-evidence';
+import { asRecord, enclosingAgent, firstText, isAgentSpan, isModelSpan, isToolSpan, structuredValue,
+  toolIdentity, toolStatus, traceRoot } from '../trace-evidence';
 import type { InteractionPart, InteractionUsage, RawInteraction, ToolCall } from './agent-trace';
 import type { EvaluatorCaseContext } from './catalog';
 
@@ -81,6 +82,18 @@ function session(span: ObservationSpan) {
   return firstText(span.attributes.subagentSessionId, span.attributes['task.id']) ?? span.spanId;
 }
 
+// Jiuwen reports model replies as OTel message parts. Never stringify reasoning or tool calls as an answer.
+function assistantText(value: unknown): string | undefined {
+  const messages = structuredValue(value);
+  if (!Array.isArray(messages)) return;
+  const message = asRecord(messages.at(-1));
+  if (message.role !== 'assistant' || !Array.isArray(message.parts)) return;
+  const text = message.parts.map(asRecord)
+    .filter(part => part.type === 'text' && typeof part.content === 'string')
+    .map(part => part.content).join('');
+  return firstText(text);
+}
+
 function spanInteractions(spans: readonly ObservationSpan[], includeRootQuery: boolean, legacyPointTimings: boolean): RawInteraction[] {
   const root = traceRoot(spans);
   if (!root) return [];
@@ -137,7 +150,8 @@ function spanInteractions(spans: readonly ObservationSpan[], includeRootQuery: b
     if (isModelSpan(span)) {
       if (!hasRootUser && !scope.subagent_session_id) addRootUser(firstText(attrs.input, attrs['gen_ai.input.message']), span);
       interactions.push({ ...scope, ...attachTools(toolsByModel.get(span.spanId) ?? []), role: scope.subagent_session_id ? 'subagent' : 'assistant',
-        trace_kind: 'llm', agent, content: firstText(attrs.content, attrs.output, attrs['output.value']),
+        trace_kind: 'llm', agent, content: firstText(attrs.content, attrs.output, attrs['output.value'])
+          ?? assistantText(attrs['gen_ai.output.messages']),
         model: firstText(attrs['gen_ai.request.model'], attrs.model), usage: usage(span), timeInfo: time,
         status: attrs['otel.status_code'] === 'ERROR' ? 'error' : undefined,
         error_summary: firstText(attrs['otel.status_description'], attrs['error.message']) });
