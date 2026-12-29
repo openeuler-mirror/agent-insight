@@ -13,6 +13,7 @@ export function FindingSource({ point }: { point: Omit<SourceFinding, 'digest'> 
   const { t } = useI18n();
   const experimentHref = findingExperimentHref(point);
   return <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+    {point.team && <span className="break-all text-xs font-medium">{point.team.member} · {point.caseIds.join(', ')}</span>}
     {point.diagnosisId ? <Link href={diagnosisReportHref(point.diagnosisId, experimentHref)}
       className={link} target="_blank" rel="noopener">{t(k + 'viewFindings')} ↗</Link>
       : <span className="text-xs text-foreground-muted">{t(k + 'legacyFinding')}</span>}

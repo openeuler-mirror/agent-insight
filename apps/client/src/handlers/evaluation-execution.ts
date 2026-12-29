@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import {
-  teamDeviceEvaluationVersion, isTeamExecution, isEnterpriseEvaluationAgent,
+  teamDeviceEvaluationVersion, isTeamCommand, isEnterpriseEvaluationAgent,
   harborDeviceEvaluationVersion, type EvaluationCapabilities, supportsDeviceSkill, isExecutionConversation, deviceEvaluationKind, isDeviceSkillExecution, isNativeEvaluationAgent, maximumDeviceEvaluationResultBytes, maximumDeviceEvaluationTraceSpans,
   type DeviceSourceTrial, type DeviceEvaluationCommand, type DeviceEvaluationInput, type DeviceEvaluationResult, type NativeEvaluationTrace,
 } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
@@ -24,7 +24,7 @@ function validateEvaluationCommand(value: DeviceSocketCommand, capabilities: Eva
   const multi = input?.conversation !== undefined;
   const skill = input?.skillExecution !== undefined;
   if (!input || command.type !== deviceEvaluationKind || command.version !== (team ? teamDeviceEvaluationVersion : harborDeviceEvaluationVersion) ||
-      (team ? input.executionMode !== undefined || !isTeamExecution(input.collaboration) ||
+      (team ? input.executionMode !== undefined || !isTeamCommand(input.collaboration) ||
         input.runtime?.platform !== 'openjiuwen' || !isEnterpriseEvaluationAgent(input.runtime.agent) ||
         input.reportAnswerSaved !== undefined : input.executionMode !== 'harbor' || input.collaboration !== undefined) || (multi && skill) ||
       (input.runtime !== undefined && !isNativeEvaluationAgent(input.runtime)) ||

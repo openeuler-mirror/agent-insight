@@ -274,6 +274,32 @@ test('indexes deferred leader and member history through the device and returns 
   assert.equal(executed.text, 'leader output');
   assert.equal(executed.traceId, traceId);
   assert.equal(teamTrace.resourceSpans[0].scopeSpans[0].spans.length, 3);
+  const trial = { member: 'collector', skill: { name: 'read', version: 1, files: { 'SKILL.md': 'candidate' } } };
+  const trialRun = { ...run, trial: { ...trial, directory: '/session' } };
+  const call = { ...member, timestamp: 1, event_type: 'chat.tool_call', tool_call: {
+    tool_call_id: 'read', name: 'read_file', arguments: { file_path: '/session/SKILL.md' } } };
+  const read = { ...member, timestamp: 2, event_type: 'chat.tool_result', tool_call_id: 'read',
+    tool_name: 'read_file', success: true, truncated: true, rendered_result: '     1\tcandidate',
+    result: "success=True data={'content': '     1\\tcandidate', 'file_path': '/sess" };
+  for (const row of [{ member_name: 'other' }, { success: false }, { rendered_result: '     1\tcand' },
+    { result: 'unrelated' }, { timestamp: 0.5 }]) {
+    assert.equal(encodeTeamHistory([call, { ...read, ...row }], trialRun), undefined);
+  }
+  assert.equal(encodeTeamHistory([call, read, { ...call, tool_call: {
+    tool_call_id: 'old', name: 'skill_tool', arguments: { skill_name: 'read' } } }], trialRun), undefined);
+  const trialTrace = encodeTeamHistory([call, read], trialRun);
+  assert.ok(trialTrace);
+  const replay = { ...collaboration, trial };
+  const gateway = fixture(runtime, true, undefined, '6', undefined, replay);
+  await assert.rejects(gateway.completeNative({ sessionId: 'web_session', requestId: 'request-identifier', text: 'unverified' }));
+  await assert.rejects(gateway.complete(result.trace));
+  const trialHandler = createEvaluationHandler({ execute: async () =>
+    ({ nativeTrace: { sessionId: run.session, requestId: run.request, text: 'verified' }, teamTrace: trialTrace }) }, { clientId: deviceId });
+  const answer = await trialHandler({ messageId, attempt, type: deviceEvaluationKind, version: '6', correlationId: input.runId,
+    input: { ...input, model: selection.model, traceId, spanId: rootId, runtime, collaboration: replay } });
+  assert.ok('trace' in answer);
+  await gateway.complete(answer.trace);
+  assert.equal((await gateway.execute()).text, 'verified');
 });
 
 test('preserves the Jiuwen capacity failure for an enterprise ordinary experiment', async () => {

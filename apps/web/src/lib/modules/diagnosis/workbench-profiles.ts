@@ -27,6 +27,14 @@ export function buildDiagnosisWorkbench(run: DiagnosisRun | undefined, data: Wor
     if (run && report) {
         // The report can be sorted by severity. Eligibility refers to the original finding index.
         const findings = new Map(report.findings.map(finding => [finding.index, finding]));
+        // Pinned team checks are appended after the model output and have no model artifact.
+        run.findings?.forEach((item, index) => {
+            if (findings.has(index) || !item.code.startsWith('TEAM_RULE_')) return;
+            const [name, ...summary] = item.explanation.split('\n');
+            const finding = { index, name, category: text.t('team.ruleFinding'), summary, badges: [], sections: [], more: [] };
+            report.findings.push(finding);
+            findings.set(index, finding);
+        });
         for (const group of diagnosisSkillGroups(run)) {
             for (const { findingIndex } of group.suggestions) {
                 const finding = findings.get(findingIndex);

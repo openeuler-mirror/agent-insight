@@ -100,7 +100,7 @@ export async function reviewTeamSkills({ context, spans, team, snapshot, evidenc
       const primary = loads.filter(s => !object(s.attributes['gen_ai.tool.call.arguments']).relative_file_path);
       const load = primary[0] ?? loads[0];
       const row: TeamSkillObservation = { name, agent: String(a['gen_ai.agent.name'] || owner), leader,
-        traceId: agent.traceId, spanId: load.spanId, checks: [] };
+        traceId: agent.traceId, executionSpanId: agent.spanId, subjectId: owner, spanId: load.spanId, checks: [] };
       rows.push(row);
       if (!complete || !direct || !unique || primary.length !== 1 ||
           loads.some(s => !s.endTimeUnixNano || isFailedJiuwenSkillLoad(s) || s.attributes['agent_insight.skill.owner_unresolved'])) continue;

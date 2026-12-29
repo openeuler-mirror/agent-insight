@@ -40,7 +40,8 @@ function rating(result: EvaluatorResult, scoreThreshold: number) {
 }
 
 // Previously submitted workflows used full marks, without looking at explicit verdicts.
-function fullMarks(item: NativeWorkbenchCase) {
+type ComparisonCase = Pick<NativeWorkbenchCase, 'id' | 'input' | 'expectedOutput' | 'output' | 'results'>;
+function fullMarks(item: ComparisonCase) {
   return item.results.every(result => result.status === 'scored' && result.score >= result.maximum);
 }
 
@@ -68,7 +69,7 @@ export function optimizationSource(record: NativeWorkbenchExperiment): Workbench
     model: 'model' in record.draft ? record.draft.model : undefined, evaluators: record.evaluators.map(ref => ref.key) };
 }
 
-function compareRatings(before: NativeWorkbenchCase, after: NativeWorkbenchCase, scoreThreshold: number) {
+function compareRatings(before: ComparisonCase, after: ComparisonCase, scoreThreshold: number) {
   const baseline = new Map(before.results.map(result => [resultKey(result), rating(result, scoreThreshold)]));
   return after.results.map(result => {
     const initial = baseline.get(resultKey(result));
@@ -107,6 +108,13 @@ function reviewSkillRuns(source: NativeWorkbenchExperiment, current: NativeWorkb
   if (!scored(source) || !scored(current) || current.optimization?.sourceExperimentId !== source.id ||
       source.traceReplay?.digest !== current.traceReplay?.digest || source.cases.length !== current.cases.length || !source.dataset || source.dataset.digest !== current.dataset?.digest ||
       fingerprint(source.evaluators) !== fingerprint(current.evaluators)) throw invalid();
+  return compareVerifiedCases(source, current, scoreThreshold, protect);
+}
+
+type ComparisonRun = { id: string; cases: readonly ComparisonCase[] };
+
+/** Callers first validate the complete case set, matching evaluators and execution environment. */
+export function compareVerifiedCases(source: ComparisonRun, current: ComparisonRun, scoreThreshold?: number, protect = true) {
   const byId = new Map(source.cases.map(item => [item.id, item]));
   const failedCaseIds: string[] = [];
   const protectedCaseIds: string[] = [];

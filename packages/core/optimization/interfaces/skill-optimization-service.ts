@@ -181,6 +181,8 @@ export type SourcePointRef = { diagnosisId: string; findingIndex: number };
 
 /** Existing workflows can still contain saved findings from before diagnosis references were required. */
 export interface SourceFinding {
+  team?: { member: string; traceId: string; spanId: string; executionSpanId?: string; subjectId?: string;
+    rootTraceId?: string; revision?: string; caseCount?: number };
   experimentId?: string;
   experimentName?: string;
   diagnosisId?: string;

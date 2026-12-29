@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import { isTeamDiagnosis, readCaseDiagnosisContext } from '../../diagnosis/interfaces/case-diagnosis-context';
+import { teamFindingOwner, isTeamDiagnosis, readCaseDiagnosisContext } from '../../diagnosis/interfaces/case-diagnosis-context';
 import type { DiagnosisRun } from '../../diagnosis/interfaces/diagnosis-service';
 import type { DiagnosisPointOptions, DiagnosisPointReader, DiagnosisPointTarget, DiagnosisVerificationSource,
   StoredCandidate, VerificationOptions } from '../interfaces/internal/skill-candidates';
@@ -52,12 +52,14 @@ function targetsBySource({ sources, traceTargets = [] }: VerificationSettings) {
 
 export function createDiagnosisPointReader(options: DiagnosisPointOptions): DiagnosisPointReader {
   function diagnosisPoints(run: DiagnosisRun, asset: DiagnosisPointTarget): SourceFinding[] {
-    // A single-Skill workflow (including manual verification) cannot validate a team run.
-    if (isTeamDiagnosis(run)) return [];
+    const cluster = isTeamDiagnosis(run);
     const source = readCaseDiagnosisContext(run);
     const { recordedFindings } = options.evidence(run, source?.experimentId);
     return recordedFindings.flatMap(({ index, skill, explanation, code, evidence }) => {
       if (skill.name !== asset.name || skill.version !== asset.version || skill.digest !== asset.digest || !explanation.trim()) return [];
+      const owner = cluster && teamFindingOwner(run, index);
+      if (cluster && !owner) return [];
+      const team = owner && { ...owner, rootTraceId: source?.traceId, revision: source?.traceRevision };
       const guidance = run.findings?.[index]?.correctionGuidance?.trim();
       const [summary, ...details] = explanation.trim().split(/\r?\n/);
       const traces = evidence.some(item => item.traceId) ? evidence : run.evidence ?? [];
@@ -65,7 +67,8 @@ export function createDiagnosisPointReader(options: DiagnosisPointOptions): Diag
       if (source?.traceId) traceIds.add(source.traceId);
       return [{
         id: hash(['diagnosis', run.id, index]), diagnosisId: run.id, findingIndex: index, category: 'diagnosis',
-        digest: hash([run.id, index, skill, code, explanation, evidence, ...(guidance ? [guidance] : [])]),
+        digest: hash([run.id, index, skill, code, explanation, evidence, ...(guidance ? [guidance] : []), ...(team ? [team] : [])]),
+        ...(team && { team }),
         title: (details.length ? summary : code.trim() || summary).slice(0, 180),
         change: (guidance || details.join('\n').trim() || summary).slice(-1200),
         traceIds: [...traceIds], caseIds: source?.caseId ? [source.caseId] : [],
@@ -94,9 +97,10 @@ export function createDiagnosisPointReader(options: DiagnosisPointOptions): Diag
 
 export function createSourceVerification(options: VerificationOptions) {
   const { runtime, records } = options;
-  async function readDiagnosisSource(context: WorkspaceContext, asset: DiagnosisPointTarget, id: string) {
+  async function readDiagnosisSource(context: WorkspaceContext, asset: DiagnosisPointTarget, id: string, team?: SourceFinding["team"]) {
     try {
-      const source = await runtime.diagnosisSource?.(context, id, { name: asset.name, version: asset.version });
+      const backend = team ? runtime.team?.(asset, team) : runtime;
+      const source = await backend?.diagnosisSource?.(context, id, { name: asset.name, version: asset.version });
       if (source && source.id === id && source.skill === asset.name && source.version === asset.version &&
           (!source.skillFiles || filesDigest(source.skillFiles) === asset.digest)) return source;
     } catch (error) {
@@ -114,14 +118,15 @@ export function createSourceVerification(options: VerificationOptions) {
       const { traceSource: _previous, ...point } = original;
       const id = point.experimentId;
       if (!id || !point.caseIds.length) { linked.push(point); continue; }
-      if (!sources.has(id)) sources.set(id, await readDiagnosisSource(context, asset, id));
-      const source = sources.get(id);
+      const key = JSON.stringify([id, point.team]);
+      if (!sources.has(key)) sources.set(key, await readDiagnosisSource(context, asset, id, point.team));
+      const source = sources.get(key);
       if (!source || !point.caseIds.every(caseId => {
         const trace = source.failedCases.get(caseId);
         return source.failedCases.has(caseId) && (!trace || point.traceIds?.includes(trace));
       })) { linked.push(point); continue; }
       digests.set(id, source.digest);
-      linked.push({ ...point, traceSource: source.traceSource, experimentName: source.name });
+      linked.push({ ...point, ...(point.team && { team: { ...point.team, caseCount: source.caseCount } }), traceSource: source.traceSource, experimentName: source.name });
     }
     return { points: linked, digests };
   }
@@ -183,12 +188,18 @@ export function createSourceVerification(options: VerificationOptions) {
       selectedPoints.push(await diagnosisFinding(context, target, diagnosisId, findingIndex));
     }
     const { points, digests } = await resolveDiagnosisSources(context, target, selectedPoints);
+    const team = points.find(point => point.team)?.team;
+    if (team && (verificationMode === 'manual' || points.some(point => !point.traceSource ||
+        point.team?.member !== team.member || point.team.subjectId !== team.subjectId))) {
+      throw skillWorkspaceError('TEAM_RETEST_REQUIRED', 'conflict', 'Select verified findings for one team member and run a complete team replay.');
+    }
     if (!digests.size && verificationMode === 'platform') throw conflict();
     const mode = verificationMode ?? (digests.size ? 'platform' : 'manual');
     const draft = await options.generate(context, { original: base.files, findings: uniqueInstructions(points), constraints });
     const verification = validate(draft.files, base.files);
     const saved = await records.put(context, { id, name: base.name, fingerprint, base: asset, baseVersion: base.version,
       original: base.files, files: draft.files, summary: draft.summary, verification, verificationMode: mode,
+      ...(team && { requiresTeamRetest: true as const }),
       hasRetestableSource: mode === 'platform', constraints,
       ...(digests.size && { diagnosisSourceDigests: Object.fromEntries(digests) }),
       workflow: { points, rounds: [] }, candidateVersionLabel: 'v' + base.version + '.1', status: 'pending_retest' });
@@ -265,12 +276,16 @@ export function createSourceVerification(options: VerificationOptions) {
     const { maxRounds, sources, scoreThreshold, protect } = settings!;
     const targets = targetsBySource(settings!);
     const asset = { name: entry.name, version: entry.baseVersion };
+    const owner = points[0].team;
+    const teamReplay = owner && runtime.team?.({ ...asset, digest: entry.base.digest }, owner);
+    if (entry.requiresTeamRetest && (!teamReplay || targets.size)) throw conflict();
+    const replay = teamReplay ?? runtime;
     const digests = sources.map(source => sourceDigest(entry, source));
     if (!entry.workflow!.stop) await validateDiagnoses(context, entry);
     async function loadResults(ids: string[]) {
       const results = [];
       for (const [i, experimentId] of ids.entries()) {
-        results.push(await runtime.result(context, experimentId, sources[i], digests[i], async () => { await current(); },
+        results.push(await replay.result(context, experimentId, sources[i], digests[i], async () => { await current(); },
           scoreThreshold, protect));
       }
       return results;
@@ -312,7 +327,7 @@ export function createSourceVerification(options: VerificationOptions) {
           const operation = { taskId: id, round, maxRounds, sourceExperimentId };
           ids.push(target
             ? await runtime.start(context, operation, digests[i], draft.files, state.retryAttempt, { asset, target })
-            : await runtime.start(context, operation, digests[i], draft.files, state.retryAttempt));
+            : await replay.start(context, operation, digests[i], draft.files, state.retryAttempt));
           await records.update(context, id, row => {
             const workflow = check(row, proof).workflow!;
             if (workflow.rounds.length !== round - 1) throw conflict();
@@ -320,7 +335,8 @@ export function createSourceVerification(options: VerificationOptions) {
           });
         }
         const results = await loadResults(ids);
-        const outcome = evaluateRound(settings!, rounds, results.map(item => item.score), draft.summary);
+        const outcome = evaluateRound(settings!, rounds, results.map(item => item.score), draft.summary,
+          entry.requiresTeamRetest ? points : []);
         await records.update(context, id, row => {
           const workflow = check(row, proof).workflow!;
           if (workflow.rounds.length !== round - 1) throw conflict();
@@ -338,7 +354,7 @@ export function createSourceVerification(options: VerificationOptions) {
         });
       } catch (error) {
         // Shutdown or a lost lease can be retried with the same operation keys.
-        if (!context.signal?.aborted) await Promise.allSettled(ids.map(experimentId => runtime.cancel(context, experimentId, id)));
+        if (!context.signal?.aborted) await Promise.allSettled(ids.map(experimentId => replay.cancel(context, experimentId, id)));
         throw error;
       }
     }

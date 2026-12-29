@@ -7,6 +7,8 @@ import type { DiagnosisTaskService } from '../../../../packages/core/diagnosis/i
 import { createDiagnosisPointReader, createSourceVerification } from '../../../../packages/core/optimization/application/source-verification';
 import { createTraceSkillReviews } from '../../../../packages/core/evaluation/application/trace-skill-reviews';
 import { isOrdinaryExperimentId } from '../../../../packages/core/evaluation/validation/experiment-input';
+import { createTeamReplay } from '../../../../packages/core/evaluation/application/team-replay';
+import type { ExperimentRecords } from '../../../../packages/core/evaluation/interfaces/internal/experiment-records';
 import { createSourceReplay } from '../../../../packages/core/evaluation/application/optimization-source';
 import type { EvaluationTaskTransactionalRecords } from '../../../../packages/core/evaluation/interfaces/internal/evaluation-task-records';
 import { scanWorkbenchStatic } from '../../../../packages/core/evaluation/application/workbench-static-check';
@@ -40,7 +42,8 @@ export function composeOptimizationCandidates(options: {
   workbench: WorkbenchRecords;
   datasets: Pick<import('../../../../packages/core/evaluation/interfaces/dataset-service').DatasetService, 'create'>;
   skillTargets: import('../../../../packages/core/evaluation/interfaces/internal/workbench-native').WorkbenchDeviceExecution['targets'];
-  experiments: Pick<ExperimentService, 'report'>;
+  experiments: Pick<ExperimentService, 'report'> & Partial<Pick<ExperimentService, 'start' | 'cancel' | 'listDeviceExecutionTargets'>>;
+  ordinaryRecords?: Pick<ExperimentRecords, 'create' | 'findCreate'>;
   readExperimentPlan(context: WorkspaceContext, id: string): Promise<FrozenExperimentPlan>;
   readTrace(context: WorkspaceContext, id: string): Promise<ObservationTraceDetail>;
   catalog: SkillCatalogRecords;
@@ -129,6 +132,7 @@ export function composeOptimizationCandidates(options: {
     readProof,
     records: options.records, runtime: {
       ...sourceReplay,
+      team: createTeamReplay(options),
       diagnosisSource: (context, id, asset) => isOrdinaryExperimentId(id)
         ? traceReviews.diagnosisSource(context, id, asset) : sourceReplay.diagnosisSource(context, id),
       source: (context, id, asset) => asset && isOrdinaryExperimentId(id)

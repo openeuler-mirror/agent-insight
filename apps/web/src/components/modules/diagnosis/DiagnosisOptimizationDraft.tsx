@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { Button } from '@/components/shared/ui/button';
 import { useInsightRead } from '@/components/shared/feedback/InsightReadState';
 import { SkillCandidateRecords } from '@/components/modules/optimization/SkillCandidateRecords';
@@ -31,43 +32,20 @@ function recordedBaselines(run: DiagnosisRun) {
 
 function PlanReview({ projectId, run, plan }: DraftProps & { plan: TeamPlan }) {
   const { t } = useI18n();
-  const [pending, setPending] = useState(false);
-  const [candidate, setCandidate] = useState('');
-  const [failure, setFailure] = useState('');
-  const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
   const items = plan.selection.findings.map(index => run.findings?.[index]);
   const valid = items.length > 0 && items.every(item => item?.skill?.name === plan.name &&
     item.skill.version === plan.version && item.skill.digest === plan.skill.digest);
-  async function propose() {
-    if (!valid || request.current) return;
-    const controller = new AbortController();
-    request.current = controller;
-    setPending(true);
-    setFailure('');
-    try {
-      const result = await api.proposeCandidate(projectId, run.id, plan.skill, 'team-' + plan.id, plan.selection, controller.signal);
-      if (!controller.signal.aborted) setCandidate(result.id);
-    } catch (error) {
-      if (!controller.signal.aborted) setFailure(errorMessage(error));
-    } finally {
-      request.current = null;
-      if (!controller.signal.aborted) setPending(false);
-    }
-  }
+  const href = '/skill-opt/' + encodeURIComponent(plan.name) + '/' + plan.version + '?' +
+    new URLSearchParams({ diagnosis: run.id, plan: plan.id });
   return <div className="space-y-3 border-t border-border pt-3">
     {valid ? <>
       <ol className="list-decimal space-y-1 pl-5">{items.map((item, i) =>
         <li key={plan.selection.findings[i]} className="whitespace-pre-wrap break-words">{item?.explanation}</li>)}</ol>
       {plan.selection.constraints && <p className="whitespace-pre-wrap break-words">{t(key + 'constraints')} · {plan.selection.constraints}</p>}
-      <p className="text-xs text-foreground-muted">{t('team.candidateScope')}</p>
-      <Button size="sm" type="button" disabled={pending || !!candidate} onClick={() => void propose()}>
-        {t(pending ? 'team.preparingCandidate' : candidate ? 'team.candidateReady' : 'team.createCandidate')}
-      </Button>
-      {failure && <p role="alert" className="break-words text-error">{failure}</p>}
+      <Button size="sm" asChild><Link href={href}>{t('optimization.experiments.openSkillOptimization')}</Link></Button>
     </> : <p role="alert">{t(key + 'baselineMismatch')}</p>}
     <SkillCandidateRecords projectId={projectId} diagnosisId={run.id} name={plan.name} version={plan.version}
-      revision={candidate ? 1 : 0} />
+      revision={0} />
   </div>;
 }
 
@@ -112,13 +90,13 @@ function OptimizationHistory({ projectId, run, revision }: DraftProps & { revisi
   </details>;
 }
 
-export function DiagnosisOptimizationDraft({ projectId, run }: DraftProps) {
+export function DiagnosisOptimizationDraft({ projectId, run, historyOnly }: DraftProps & { historyOnly?: boolean }) {
   const executionId = run.capabilities?.skillVerification?.executionId;
   const verification = executionId && <TraceSkillsVerification key={executionId} projectId={projectId} executionId={executionId} readOnly />;
   if (run.state !== 'completed') return verification;
+  if (historyOnly) return <>{verification}<OptimizationHistory projectId={projectId} run={run} revision={0} /></>;
   return <TeamOptimizationPlan key={JSON.stringify([projectId, run.id])} projectId={projectId} run={run}
     skills={recordedBaselines(run)} history={revision => <>
-      {verification}
       <OptimizationHistory projectId={projectId} run={run} revision={revision} />
     </>} />;
 }

@@ -10,6 +10,8 @@ export type VerificationMode = 'manual' | 'platform';
 export type SourcePointRef = { diagnosisId: string; findingIndex: number };
 
 export interface SourceFinding {
+  team?: { member: string; traceId: string; spanId: string; executionSpanId?: string; subjectId?: string;
+    rootTraceId?: string; revision?: string; caseCount?: number };
   experimentId?: string;
   diagnosisId?: string;
   findingIndex?: number;

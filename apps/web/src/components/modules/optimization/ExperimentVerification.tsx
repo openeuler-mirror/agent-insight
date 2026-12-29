@@ -169,6 +169,7 @@ export function VerificationPlan({ points, experiments, targets, refresh, refres
           {t(k + (checking ? 'refreshingDevices' : 'refreshDevices'))}
         </Button>
       </div>
+      {points.some(point => point.team) && <p className={muted + ' mt-3'}>{t('team.fullReplay')}</p>}
       {refreshStatus.message && <p role={refreshStatus.failed ? 'alert' : 'status'}
         className={'mt-2 text-right text-xs ' + (refreshStatus.failed ? 'text-error' : 'text-foreground-secondary')}>
         {refreshStatus.message}
@@ -259,7 +260,7 @@ export function VerificationPlan({ points, experiments, targets, refresh, refres
             onChange={e => setProtect(e.target.checked)} />{t(k + (legacy ? 'legacyProtect' : 'protect'))}</label>
           <p className={muted}>{t(k + (protect ? (legacy ? 'legacyProtectHint' : 'protectHint') : 'noProtect'))}</p>
         </div>
-        {rows.every(row => row.experiment?.caseCount) && <div className="border-t border-border pt-4">
+        {rows.every(row => row.experiment?.caseCount || row.matches[0].team?.caseCount) && <div className="border-t border-border pt-4">
           <div className="flex flex-wrap justify-between gap-2 font-medium">
             <span>{t(k + 'each')}</span><span>{t(k + 'work', { count: rows.length, total })}</span>
           </div>
@@ -383,7 +384,10 @@ export function VerificationResults({ record, experiments, targets, next, restar
         <Button size="sm" disabled={busy} onClick={next}>{t(k + (record.status === 'published' ? 'receipt' : 'toPublish'))}</Button>
       </div>
         : running ? <Button size="sm" variant="outline" disabled={busy} onClick={cancel}>{t(k + 'cancel')}</Button>
-          : <Button size="sm" variant="outline" onClick={restart}>{t(k + 'restart')}</Button>}
+          : <div className="flex flex-wrap gap-2">
+            {retry && <Button size="sm" variant="outline" disabled={busy} onClick={retry}>{t(k + 'retryVerification')}</Button>}
+            <Button size="sm" variant="outline" onClick={restart}>{t(k + 'restart')}</Button>
+          </div>}
     </div>}
     {current && <div className={box}>
       <p>{t(k + (active ? 'inProgress' : 'incomplete'), { round:current.round })}</p>

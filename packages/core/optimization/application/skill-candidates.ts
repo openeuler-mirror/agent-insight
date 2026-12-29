@@ -21,7 +21,7 @@ function interruptedDispatch(entry: CandidateView) {
 }
 
 function canConfirmManually(entry: CandidateView) {
-  return !!entry.workflow?.points.length && !entry.retest && !entry.workflow.stop &&
+  return !entry.requiresTeamRetest && !!entry.workflow?.points.length && !entry.retest && !entry.workflow.stop &&
     ((entry.status === 'pending_retest' && !entry.retestProofId && !entry.workflow.rounds.length) || interruptedDispatch(entry));
 }
 
@@ -287,7 +287,12 @@ export function createSkillCandidates(options: SkillCandidateOptions): SkillCand
       const entry = await effective(context, await candidate(context, id, name));
       if (entry.publication) return entry.publication;
       publishable(entry);
-      if (!entry.workflow || entry.requiresTeamRetest) await options.assertSingleAgentSource(context, entry);
+      if (!entry.workflow) await options.assertSingleAgentSource(context, entry);
+      if (entry.requiresTeamRetest && (!entry.workflow?.stop || !entry.workflow.bestRound ||
+          entry.verificationMode !== 'platform' || !entry.retestProofId?.startsWith('source-retest-') ||
+          !entry.workflow.points.every(point => point.team && point.traceSource === 'generate'))) {
+        throw conflict('A completed full-team verification is required.');
+      }
       return records.update(context, id, async (row, publish) => {
         if (row.publication) return row.publication;
         if (row.status === 'abandoned' || row.retestProofId !== entry.retestProofId || (row.lease?.expiresAt ?? 0) > Date.now()) {

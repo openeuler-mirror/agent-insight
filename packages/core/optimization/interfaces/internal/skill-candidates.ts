@@ -73,10 +73,13 @@ export interface CandidateTransactionalRecords extends CandidateStore {
 export interface DiagnosisVerificationSource {
   id: string; name: string; skill: string; version: number; digest: string;
   traceSource: 'existing' | 'generate';
+  caseCount?: number;
   failedCases: ReadonlyMap<string, string | undefined>;
   skillFiles?: SkillFiles;
 }
 export interface VerificationRuntime {
+  team?(asset: DiagnosisPointTarget, owner: NonNullable<SourceFinding['team']>):
+    Pick<VerificationRuntime, 'diagnosisSource' | 'start' | 'result' | 'cancel'>;
   diagnosisSource?(context: WorkspaceContext, id: string, asset: { name: string; version: number }): Promise<DiagnosisVerificationSource>;
   source(context: WorkspaceContext, id: string, asset?: { name: string; version: number }): Promise<{
     id: string; name: string; skill: string; version: number; digest: string;

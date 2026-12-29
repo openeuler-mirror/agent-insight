@@ -39,10 +39,59 @@ function loadedPackage(result: Fields | null | undefined, name: string) {
   return 'sha256:' + createHash('sha256').update(JSON.stringify([['SKILL.md', body]])).digest('hex');
 }
 
+type Trial = { member: string; directory: string; skill: { name: string; files: Readonly<Record<string, string>> } };
+
+/** Confirm the tool output for this role, session and call. A successful upload is insufficient. */
+function trialProof(rows: Fields[], trial: Trial, owner: (row: Fields) => string | undefined, leaderTime: number) {
+  const entry = trial.directory + '/SKILL.md';
+  let read: Fields | undefined;
+  let firstAction = leaderTime;
+  for (const row of rows) {
+    if (row.event_type !== 'chat.tool_call') continue;
+    const call = record(row.tool_call);
+    const input = args(call.arguments);
+    const who = owner(row);
+    if (call.name === 'read_file' && input.file_path === entry) {
+      if (who !== trial.member || read || !text(call.tool_call_id)) return;
+      read = row;
+    } else if (who === trial.member) {
+      if ((call.name === 'skill_tool' || call.name === 'skill') &&
+          (input.skill_name ?? input.name ?? input.skill) === trial.skill.name) return;
+      if (call.name === 'send_message' || call.name === 'create_task') firstAction = Math.min(firstAction, Number(row.timestamp));
+    }
+  }
+  if (!read) return;
+  const id = record(read.tool_call).tool_call_id;
+  const matches = rows.filter(row => owner(row) === trial.member && row.event_type === 'chat.tool_result' && row.tool_call_id === id);
+  const result = matches[0];
+  if (matches.length !== 1 || result.success !== true || result.tool_name !== 'read_file' || result.is_error ||
+      Number(result.timestamp) < Number(read.timestamp) || Number(result.timestamp) > firstAction) return;
+  const data = record(args(result.raw_output ?? result.result).data);
+  if (data.truncated || data.file_path && data.file_path !== entry) return;
+  const content = data.content ?? result.rendered_result ?? result.result;
+  const markdown = trial.skill.files['SKILL.md'];
+  const numbered = markdown.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n')
+    .map((line, i) => String(i + 1).padStart(6) + '\t' + line).join('\n');
+  if (content !== markdown && content !== numbered) return;
+  // Enterprise may cap the duplicate Python envelope even though the separate
+  // rendered body is complete. Require an exact rendering and matching prefix.
+  if (result.truncated) {
+    const prefix = "success=True data={'content': '";
+    const escaped = numbered.replaceAll('\\', '\\\\').replaceAll('\t', '\\t')
+      .replaceAll('\n', '\\n').replaceAll("'", "\\'");
+    const envelope = prefix + escaped + "', 'file_path': '" + entry + "'";
+    if (result.rendered_result !== numbered || typeof result.result !== 'string' ||
+        result.result.length <= prefix.length || !envelope.startsWith(result.result)) return;
+  }
+  const entries = Object.entries(trial.skill.files).sort(([a], [b]) => a < b ? -1 : a === b ? 0 : 1);
+  return { 'evaluation.team.trial.member': trial.member,
+    'evaluation.team.trial.digest': 'sha256:' + createHash('sha256').update(JSON.stringify(entries)).digest('hex') };
+}
+
 /** Project only observed events. No inferred skill versions, model spans, tool bodies or prompt transcripts. */
 export function encodeTeamHistory(records: unknown[], run: {
   session: string; request: string; team: string; traceId: string; rootId: string; prompt: string;
-  asset: string; source: string; leaderTime: number; roles?: readonly { id: string }[];
+  asset: string; source: string; trial?: Trial; leaderTime: number; roles?: readonly { id: string }[];
 }) {
   const { session, request, team, traceId, rootId } = run;
   const rows = records.map(record).filter(r => r.team_id === team && !r.parent_team_id &&
@@ -57,17 +106,19 @@ export function encodeTeamHistory(records: unknown[], run: {
     traceId, spanId, ...(parentSpanId && { parentSpanId }), name,
     startTimeUnixNano: timestamp(start), endTimeUnixNano: timestamp(end), attributes: attributes(fields),
   });
+  const owner = (row: Fields) => row.role === 'leader' ? 'leader' :
+    row.role === 'teammate' && row.member_name !== 'leader' ? text(row.member_name) : undefined;
+  const proof = run.trial && trialProof(rows, run.trial, owner, run.leaderTime);
+  if (run.trial && (!proof || run.roles?.some(role => !rows.some(row => owner(row) === role.id)))) return;
   const times = rows.map(r => Number(r.timestamp));
   const spans = [span(rootId, 'team.' + run.asset, Math.min(...times), Math.max(...times, run.leaderTime), {
     ...subject('leader'), kind: 'agent', 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.agent.name': 'leader',
     'gen_ai.conversation.id': session, 'task.id': session, 'agentteam.team.id': team, 'openjiuwen.request.id': request,
     'evaluation.team.source': run.source, 'evaluation.team.asset': run.asset, 'evaluation.team.evidence': 'team.history.get',
     ...(run.roles?.length && { 'evaluation.team.roles': JSON.stringify(run.roles.map(r => r.id)) }),
-    input: run.prompt,
+    ...proof, input: run.prompt,
   })];
   const results = new Map<string, Fields | null>();
-  const owner = (row: Fields) => row.role === 'leader' ? 'leader' :
-    row.role === 'teammate' && row.member_name !== 'leader' ? text(row.member_name) : undefined;
   const members = new Map<string, number[]>();
   for (const r of rows) {
     const who = owner(r);

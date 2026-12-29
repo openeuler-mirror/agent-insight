@@ -126,7 +126,8 @@ export function DiagnosisFindingReport({ report, selected, onSelect, onStep }: {
               <h5 className="font-semibold">{title}</h5>}
             <Block block={block} onStep={onStep} skillGroup={active.skillGroup}/>
           </section>)}
-          {active.skillGroup && !active.sections.some(section => section.block.kind === 'fix') && <div className={reportSection}>
+          {active.skillGroup && !active.sections.some(section => section.block.kind === 'fix' &&
+            (!active.skillGroup?.member || section.block.actions.some(action => action.dimension === 'skill'))) && <div className={reportSection}>
             <DiagnosisSkillSuggestions projectId={projectId} group={active.skillGroup}
               actions={guidance && !active.summary.join('\n').includes(guidance) ? [guidance] : []} />
           </div>}

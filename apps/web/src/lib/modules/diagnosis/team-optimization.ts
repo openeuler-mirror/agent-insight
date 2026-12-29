@@ -1,4 +1,4 @@
-export { isTeamDiagnosis } from '../../../../../../packages/core/diagnosis/interfaces/case-diagnosis-context';
+export { isTeamDiagnosis, teamFindingOwner } from '../../../../../../packages/core/diagnosis/interfaces/case-diagnosis-context';
 import type { TeamSkillObservation } from '../../../../../../packages/core/diagnosis/interfaces/case-diagnosis-context';
 import type { DiagnosisRun, DiagnosisSkillBaseline } from '../../api/modules/diagnosis/diagnosis';
 import type { SkillVersionFiles } from '../../api/modules/optimization/optimization';

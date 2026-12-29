@@ -4,7 +4,7 @@ import { runNativeTrial, skillNotVerified, type NativeTrialProvider } from './ha
 import { probeCommand } from './environment-probe';
 import { enterpriseTraceToken } from './harbor-enterprise';
 import { modelConnectionError } from './model-connection-error';
-import { isTeamQuota, type TeamQuota, isTeamAsset, matchesTeamAsset, isTeamExecution, type TeamAsset, isEnterpriseEvaluationAgent, jiuwenNoExecutionNodeCode } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { isTeamQuota, type TeamQuota, isTeamAsset, matchesTeamAsset, isTeamCommand, type TeamAsset, isEnterpriseEvaluationAgent, jiuwenNoExecutionNodeCode } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { createHash, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve as resolvePath } from 'node:path';
@@ -182,7 +182,8 @@ function runChat(destination: Destination, input: DeviceEvaluationInput, enterpr
     // Shared AgentServers can omit the selected directory identity from telemetry.
     const requestId = enterpriseId ? enterpriseId + '_' + randomUUID() : randomUUID();
     const skill = input.skillExecution && sessionSkill(input.skillExecution);
-    const snapshot = input.skillExecution?.skill;
+    const trial = input.collaboration?.trial;
+    const snapshot = trial?.skill ?? input.skillExecution?.skill;
     const remote = enterprise || !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(destination.url).hostname);
     const uploads = remote && snapshot ? Object.entries(snapshot.files) : [];
     let pending: { id: string; path: string; filename: string; size: number } | undefined;
@@ -224,7 +225,18 @@ function runChat(destination: Destination, input: DeviceEvaluationInput, enterpr
         return;
       }
       started = true;
-      send(requestId, 'chat.send', { session_id: sessionId, content: skill?.prompt(directory, input.prompt) ?? input.prompt,
+      if (trial && !directory) throw skillNotVerified();
+      const content = trial ? [
+        input.prompt, '',
+        '集群复测加载约定优先于上文的加载方式，原有分工和业务要求保持不变。',
+        trial.member === 'leader' ? '团长在分派任务前先执行以下约定。' :
+          '团长必须把下列约定原样写入 ' + JSON.stringify(trial.member) + ' 的任务描述中，不要转发旧加载指令。其他成员不变。',
+        '你唯一可用的 ' + JSON.stringify(trial.skill.name) + ' 已提供在本次会话内。' +
+          '只调用一次 read_file 读取 file_path=' + JSON.stringify(directory + '/SKILL.md') +
+          ' 并按其内容执行。禁止调用 skill_tool 或 skill 加载同名技能，禁止比较其他版本。' +
+          '附属资源相对此目录解析。禁止安装或修改共享 Skill。',
+      ].join('\n') : skill?.prompt(directory, input.prompt) ?? input.prompt;
+      send(requestId, 'chat.send', { session_id: sessionId, content,
         mode, ...(asset?.kind === 'agent_group' ? { agent_group_name: asset.name } :
           asset ? { skills: [...new Set([asset.name, ...asset.roles?.flatMap(r => r.skills) ?? []])] } : {}),
         ...(input.model && { model_name: input.model }) });
@@ -237,7 +249,8 @@ function runChat(destination: Destination, input: DeviceEvaluationInput, enterpr
       clearTimeout(evidenceTimer);
       if (graceful) socket.close();
       else socket.terminate();
-      if (reference) resolve(reference);
+      if (trial && reference && !reference.teamTrace) reject(skillNotVerified());
+      else if (reference) resolve(reference);
       else reject(error ?? failed());
     };
     // Enterprise may acknowledge submission and run the team on a separate stream.
@@ -272,13 +285,15 @@ function runChat(destination: Destination, input: DeviceEvaluationInput, enterpr
         const teamTrace = frame.ok && p?.session_id === sessionId && !p.has_more && Array.isArray(p.records) ?
           encodeTeamHistory(p.records, { session: sessionId, request: requestId, team: teamName,
             traceId: input.traceId, rootId: input.spanId, prompt: input.prompt, asset: asset.name, source: asset.kind,
-            roles: asset.roles, leaderTime: latest }) : undefined;
+            roles: asset.roles, ...(trial && directory && { trial: { ...trial, directory } }), leaderTime: latest }) : undefined;
         teamHistoryId = undefined;
         // Allow events committed just after the leader reply to settle. Re-read only this
         // session, never replay a turn or combine unrelated snapshots.
         const spans = teamTrace?.resourceSpans[0].scopeSpans[0].spans;
         const previous = observed?.resourceSpans[0].scopeSpans[0].spans;
         if (spans && (!previous || previous.every(s => spans.some(next => next.spanId === s.spanId)))) observed = teamTrace;
+        // Never use an earlier successful read if the final history contradicts it.
+        if (trial) observed = teamTrace;
         const missing = !spans || asset.roles?.some(role => !spans.some(s => s.name === 'invoke_agent ' + role.id));
         if (frame.ok && p?.session_id === sessionId && !p.has_more && (evidenceReads === 1 || missing && evidenceReads < 3)) {
           poll = setTimeout(readHistory, evidenceReads * 400);
@@ -381,7 +396,8 @@ function runChat(destination: Destination, input: DeviceEvaluationInput, enterpr
             if (data.event === 'chat.final' && (event === 'chat.final' || event === 'message') &&
                 typeof content === 'string' && content.trim()) finalText = content.slice(0, 16000);
             if (event === 'chat.processing_status' && payload.is_processing === false) {
-              if (finalText) finish(undefined, { sessionId, requestId, text: finalText });
+              if (trial) checkStatus();
+              else if (finalText) finish(undefined, { sessionId, requestId, text: finalText });
               else finish(failed());
             }
             return;
@@ -423,7 +439,7 @@ export function createNativeJiuwenEvaluationRuntime(harborScript: string | undef
           destination = { url };
         }
         if (input.collaboration !== undefined) {
-          if (!enterprise || !isTeamExecution(input.collaboration)) throw failed();
+          if (!enterprise || !isTeamCommand(input.collaboration)) throw failed();
           deadline = AbortSignal.timeout(input.timeoutMs);
           const active = signal ? AbortSignal.any([deadline, signal]) : deadline;
           const { assets, teamQuota } = await teamCatalog(destination, AbortSignal.any([active, AbortSignal.timeout(8000)]));

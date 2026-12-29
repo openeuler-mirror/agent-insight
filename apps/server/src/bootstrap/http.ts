@@ -587,8 +587,9 @@ const customExperimentEvaluators = {
 };
 const readTraceSources = (context: WorkspaceContext, traceIds: readonly string[]) =>
   traceBrowserIndex.find(context, { traceIds, scope: 'main', fields: 'light' });
+const ordinaryRecords = createExperimentRecords(runner, projectId);
 const experiments = createExperimentService({
-  records: createExperimentRecords(runner, projectId), datasets, evaluators,
+  records: ordinaryRecords, datasets, evaluators,
   customEvaluators: customExperimentEvaluators,
   evidence: experimentEvidence, runtimes: experimentRuntimes, reporter, instanceId, leaseMs,
   readTraceSources,
@@ -933,7 +934,7 @@ const candidateComposition = composeOptimizationCandidates({
   datasets, skillTargets,
   plans: optimizationSessionRecords, records: nativeCandidateRecords, tasks: evaluationTaskRecords,
   workbench: nativeWorkbenchRecords,
-  experiments, readExperimentPlan: managedExperimentMutations.readPlan, readTrace: service.getTraceDetail,
+  experiments, ordinaryRecords, readExperimentPlan: managedExperimentMutations.readPlan, readTrace: service.getTraceDetail,
   catalog: nativeSkillCatalog, complete: completeWorkspaceText, runtime,
   instructions: optimizationInstructions,
   diagnose: readDiagnosisOptimizationSource, diagnosisRuns: diagnosisServices.runs,

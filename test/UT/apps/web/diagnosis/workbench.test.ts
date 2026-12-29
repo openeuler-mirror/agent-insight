@@ -115,6 +115,21 @@ test('team submission groups only authorized evidence by executed package and re
     interactionCount: 0, results: [{ id: 'r', evaluator: 'preset-team-checks', score: 0 }],
   } }] };
   assert.equal(isTeamDiagnosis(archived), true, 'legacy case with team scoring only');
+  const { diagnosisSkillGroups } = await import('../../../../../apps/web/src/lib/modules/diagnosis/diagnosis-navigation');
+  const row = { name: 'a', agent: 'auditor', leader: false, traceId: 'trace', spanId: 'load', executionSpanId: 'exec',
+    baseline: one, checks: [{ status: 'failed', finding: 1 }] };
+  const team = Object.assign(generic(1), archived);
+  team.protocol!.result!.report.payload = { teamSkills: [row] };
+  team.findings = [issue, { ...issue, code: 'TEAM_RULE_2', explanation: 'Check the receipt' }];
+  assert.deepEqual(diagnosisSkillGroups(team).map(g => g.href), [
+    '/skill-opt/a/1?diagnosis=run&finding=0', '/skill-opt/a/1?diagnosis=run&finding=1']);
+  const reportView = buildDiagnosisWorkbench(team, {}, {}, '/', text).panels.find(panel => panel.kind === 'findings');
+  assert.equal(reportView?.report.findings[1].skillGroup?.member, 'auditor');
+  for (const traceId of ['trace', 'other-trace']) {
+    team.protocol!.result!.report.payload = { teamSkills: [row, { ...row, traceId, executionSpanId: 'second' }] };
+    assert.deepEqual(diagnosisSkillGroups(team), []);
+  }
+  assert.deepEqual(diagnosisSkillGroups(archived), []);
   const [a, b] = groups;
   let drafts = updateTeamDraft(new Map(), [a.id], { findings: [1], constraints: ' leader ' });
   assert.equal(teamPlanRow(a, drafts.get(a.id), loaded).checked, false);

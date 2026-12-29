@@ -99,7 +99,7 @@ function CaseSnapshot({ snapshot, evidence }: {
   </section>;
 }
 
-function TeamEvidenceReview({ run }: { run: DiagnosisRun }) {
+function TeamEvidenceReview({ run, projectId }: { run: DiagnosisRun; projectId: string }) {
   const { t } = useI18n();
   const rows = run.protocol?.result?.report.sections.find(section => section.type === 'table')?.rows ?? [];
   const allPassed = rows.length > 0 && rows.some(row => row[2] === 'PASS') &&
@@ -127,6 +127,8 @@ function TeamEvidenceReview({ run }: { run: DiagnosisRun }) {
         {String(detail)}
       </p>}
     </div>)}
+    {diagnosisSkillGroups(run).map(group => <DiagnosisSkillSuggestions key={group.href} projectId={projectId}
+      group={group} actions={group.suggestions.map(item => item.guidance || item.title)} />)}
   </section>;
 }
 
@@ -388,7 +390,7 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
     <WorkspaceTopBar title={run.protocol.binding.descriptor.title[locale]} />
     <PageContainer className="space-y-4 text-sm"><div><Link href={backHref} className="inline-flex items-center rounded-md border border-border bg-card px-2.5 align-top text-[11px] leading-[18px] text-foreground-secondary hover:bg-background-secondary focus-visible:outline-2 focus-visible:outline-primary">{backHref==='/diagnosis'?translate('diagnosis.workbench.12a6637c3c'):'← '+translate('common.back')}</Link></div>{caseSnapshot&&<CaseSnapshot snapshot={caseSnapshot} evidence={run.evidence}/>}
       {run.state === 'completed' && run.protocol.binding.descriptor.ref.key === 'team-evidence'
-        ? <TeamEvidenceReview run={run} />
+        ? <TeamEvidenceReview run={run} projectId={projectId} />
         : <DiagnosisProtocolReport projectId={projectId} run={run} reload={reload} />}
       {run.canResumeRootCause && <div className="flex flex-wrap items-center gap-3">
         <Button type="button" variant="outline" size="sm" disabled={rerunning}
@@ -397,7 +399,7 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
         </Button>
         {rerunError !== undefined && <p role="alert" className="break-words text-error">{errorMessage(rerunError)}</p>}
       </div>}
-      {isTeamDiagnosis(run) && <DiagnosisOptimizationDraft key={run.id} projectId={projectId} run={run} />}
+      {isTeamDiagnosis(run) && <DiagnosisOptimizationDraft historyOnly key={run.id} projectId={projectId} run={run} />}
       {error!==undefined&&<p role="alert" className="text-error">{errorMessage(error)}</p>}
     </PageContainer>
   </main>;
@@ -406,7 +408,7 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
       <Button size="sm" variant="outline" asChild><Link href={backHref}>{translate('common.back')}</Link></Button>
     } />
     <PageContainer>{renderReport()}
-      {run && isTeamDiagnosis(run) && <DiagnosisOptimizationDraft key={run.id} projectId={projectId} run={run} />}
+      {run && isTeamDiagnosis(run) && <DiagnosisOptimizationDraft historyOnly key={run.id} projectId={projectId} run={run} />}
     </PageContainer>
   </main>;
 }

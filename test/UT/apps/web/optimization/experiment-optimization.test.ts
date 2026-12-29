@@ -228,6 +228,14 @@ test('Skill optimization groups equivalent diagnosis findings and preserves the 
   assert.deepEqual(findingSelection(items, undefined, new Map()).points, items);
   assert.deepEqual(findingSelection(items, [fault.id], new Map([[other.id, true]])).points, [fault, other]);
   assert.deepEqual(findingSelection(items, [fault.id], new Map([[fault.id, false]])).points, []);
+  const team = { member:'auditor', traceId:'trace', spanId:'load', executionSpanId:'worker', caseCount:3 };
+  const audit = { ...fault, id:'audit', team };
+  const collect = { ...fault, id:'collect', team: { ...team, member:'collector' } };
+  assert.equal(groupFindings([fault, audit, collect]).length, 3);
+  assert.deepEqual(findingSelection([fault, audit], undefined, new Map()).points, [fault]);
+  const selected = findingSelection([fault, audit, collect], [audit.id], new Map()).points;
+  assert.deepEqual(selected, [audit]);
+  assert.equal(verificationSelection(selected, [], [], new Map()).total, 3);
   const groups = groupFindings(items);
   assert.equal(groups.length, 2);
   assert.deepEqual(groups[0].points.map(sourcePointRef), [{ diagnosisId:'run-one', findingIndex:0 }, { diagnosisId:'run-two', findingIndex:0 }]);

@@ -29,18 +29,21 @@ export function ExperimentSources({ id, name, cases = [] }: { id: string; name: 
   </div>;
 }
 
-export function ExperimentFindings({ faults, busy, onConfirm, initial, confirmed, next, choices, choose }: {
+export function ExperimentFindings({ faults, busy, onConfirm, initial, initialConstraints, confirmed, next, choices, choose }: {
   faults: SourceFinding[]; busy: boolean;
-  onConfirm(points: Omit<SourceFinding, 'digest'>[], constraints: string): void; initial?: string[];
+  onConfirm(points: Omit<SourceFinding, 'digest'>[], constraints: string): void; initial?: string[]; initialConstraints?: string;
   choices: ReadonlyMap<string, boolean>; choose(sources: { id: string }[], checked: boolean): void;
   confirmed?: SourceFinding[]; next(): void;
 }) {
   const { t } = useI18n();
   const items = optimizationFindings(faults, confirmed);
-  const { groups, points } = findingSelection(items, confirmed ? undefined : initial, choices);
+  const { groups, points } = findingSelection(items, confirmed ? items.map(item => item.id) : initial, confirmed ? new Map() : choices);
   const selected = new Set(points.map(p => p.id));
   const [page, setPage] = useState(1);
-  const [constraints, setConstraints] = useState('');
+  const [constraints, setConstraints] = useState(initialConstraints ?? '');
+  const team = points.find(p => p.team)?.team;
+  const incompatible = !!team && points.some(p => p.team?.member !== team.member || p.team?.subjectId !== team.subjectId);
+  const unavailable = !!team && points.some(p => !p.traceSource);
   const all = points.length === items.length;
   const count = points.length;
   return <section className={box}>
@@ -87,12 +90,15 @@ export function ExperimentFindings({ faults, busy, onConfirm, initial, confirmed
       {confirmed ? <div className="mt-4 flex justify-end">
         <Button disabled={busy} onClick={next}>{t(k + 'viewStrategy')}</Button>
       </div> : <>
-        <details className="mt-4"><summary className="cursor-pointer text-xs text-foreground-secondary">{t(k + 'constraints')}</summary>
+        {team && <p className={muted + ' mt-3'} role="status">
+          {t(incompatible ? 'team.oneMember' : unavailable ? 'team.invalidSource' : 'team.fullReplay')}
+        </p>}
+        <details className="mt-4" open={initialConstraints ? true : undefined}><summary className="cursor-pointer text-xs text-foreground-secondary">{t(k + 'constraints')}</summary>
           <textarea className={field + ' mt-2 min-h-20 w-full py-2'} aria-label={t(k + 'constraints')} maxLength={8000}
             value={constraints} onChange={e => setConstraints(e.target.value)} /></details>
         <div className="mt-4 flex flex-wrap items-center justify-between gap-4">
           <p className={muted}>{points.length > 30 ? t(k + 'limit') : t(k + 'picked', { issues: groupFindings(points).length, count })}</p>
-          <Button disabled={busy || !points.length || points.length > 30} onClick={() => onConfirm(points, constraints.trim())}>
+          <Button disabled={busy || incompatible || unavailable || !points.length || points.length > 30} onClick={() => onConfirm(points, constraints.trim())}>
             {t(k + 'configure')}
           </Button>
         </div>

@@ -1,4 +1,4 @@
-import { availableTeams, matchesTeamAsset, type TeamExecution } from '../../foundation/device-protocol/evaluation-execution';
+import type { TeamExecution } from '../../foundation/device-protocol/evaluation-execution';
 import { createHash, randomUUID } from 'node:crypto';
 export { evaluateWithSettings } from './evaluator-attempts';
 import { bindCustomGrader, prepareGrading, scoreCaseItems, type CaseItem } from './sandbox-scoring';
@@ -9,12 +9,12 @@ import type { DatasetVersion } from '../interfaces/dataset-service';
 import type { Evaluator, EvaluatorRef, EvaluatorRegistry, EvaluationEvidenceReader, EvaluationValue } from '../interfaces/evaluation-service';
 import { legacyExecutionTimeoutSeconds, ordinaryExecutionLimits } from '../interfaces/experiment-service';
 import type {
-  CaseResult, Experiment, ExperimentCase, ExperimentDeviceSelection, ExperimentDeviceTarget, ExperimentDraft, ExperimentExecutor,
+  CaseResult, Experiment, ExperimentCase, ExperimentDeviceSelection, ExperimentDraft, ExperimentExecutor,
   ExperimentPlan, ExperimentService, FrozenExperimentPlan, OrdinaryCaseExecution, ScoreExperimentCase,
 } from '../interfaces/experiment-service';
 import { experimentAgentName, experimentHarness, type ExperimentTraceAgent } from '../interfaces/experiment-agent-identity';
 import type { ClaimedExperiment } from '../interfaces/internal/experiment-records';
-import { experimentError, experimentName, invalidExperimentPlan, isOrdinaryExperimentId, maxExperimentCases, parseExperimentDraft } from '../validation/experiment-input';
+import { experimentError, experimentName, invalidExperimentPlan, isOrdinaryExperimentId, maxExperimentCases, parseExperimentDraft, validateExperimentTarget } from '../validation/experiment-input';
 import { isEvaluatorExecutionFailure, sameExperimentEvaluator, trackOrdinaryCase, runCasePool } from './experiment-case-progress';
 import { readExperimentCaseContext, readExperimentCaseInputs } from './experiment-case-context';
 import { findModelComparison } from './experiment-model-comparison';
@@ -62,7 +62,7 @@ export function canScoreWithoutTraceOutput(scorers: readonly Evaluator[]) {
 export async function evaluateExperimentCase(context: WorkspaceContext, runId: string, item: ExperimentCase,
   scorers: readonly Evaluator[], runtime?: ExperimentExecutor, deviceSelection?: ExperimentDeviceSelection,
   readTrajectory?: ExperimentTrajectoryReader, evidenceOwner?: string, policy?: Pick<ExperimentPlan, 'evaluatorSettings' | 'evaluatorDefaults'>,
-  execution?: { concurrency?: number; agentTimeoutSeconds?: number; collaboration?: TeamExecution; onAnswered?: () => void }, update?: CaseProgressUpdate,
+  execution?: { concurrency?: number; agentTimeoutSeconds?: number; teamReplay?: FrozenExperimentPlan['teamReplay']; collaboration?: TeamExecution; onAnswered?: () => void }, update?: CaseProgressUpdate,
   saved?: Pick<OrdinaryCaseExecution, 'actualOutput' | 'traceId' | 'partialResults' | 'sourceTrial' | 'traceUnavailable'>): Promise<CaseResult[]> {
   context.signal?.throwIfAborted();
   const scoringContext = evidenceOwner ? { ...context, principalId: evidenceOwner } : context;
@@ -79,7 +79,9 @@ export async function evaluateExperimentCase(context: WorkspaceContext, runId: s
       ...((deviceSelection || runtime.key === 'device') && { needsTrace }),
       ...(execution?.onAnswered && { onAnswered: execution.onAnswered }),
       ...(update && { waitingForTrace: () => { execution?.onAnswered?.(); return update({ phase: 'trace' }); } }),
-      ...((execution?.concurrency ?? 1) > 1 && { parallelCases: true }), ...(execution?.collaboration && { collaboration: execution.collaboration }), deviceSelection });
+      ...((execution?.concurrency ?? 1) > 1 && { parallelCases: true }), ...(execution?.collaboration && { collaboration: {
+        ...execution.collaboration, ...(execution.teamReplay && { trial: execution.teamReplay.trial }),
+      } }), deviceSelection });
     output = executed.text;
     traceId = executed.traceId;
     sourceTrial = executed.sourceTrial;
@@ -217,19 +219,9 @@ export function createExperimentService({
       const provider = getRuntime(plan.executionTarget);
       let agentLabel: string | undefined;
       if (plan.mode === 'device_execute_then_score') {
-        const { clientId, platform, agent, model } = plan.deviceSelection;
+        const { platform, agent } = plan.deviceSelection;
         const { agents } = await listDeviceExecutionTargets(context);
-        const matchesTarget = (item: ExperimentDeviceTarget) => item.targetKey === plan.executionTarget &&
-          item.clientId === clientId && item.platform === platform && item.agent === agent;
-        const candidate = agents.find(entry => entry.targets.some(matchesTarget));
-        const target = candidate?.targets.find(matchesTarget);
-        if (!target?.supportsGenericTrace || (plan.collaboration && !matchesTeamAsset(target.teamAssets, plan.collaboration.assetRef)) || (dataset.datasetKind === 'reliability' && !target.supportsFaultInjection) ||
-            (model && !target.models.some(item => item.id === model))) {
-          throw experimentError('EXPERIMENT_DEVICE_TARGET_UNAVAILABLE', 'invalid-input', '所选设备、Agent 或模型当前不可用于实验执行。');
-        }
-        if (plan.collaboration && (availableTeams(target.teamQuota) ?? Infinity) < cases.length) {
-          throw experimentError('EXPERIMENT_TEAM_CAPACITY', 'invalid-input', '企业版剩余团队名额不足以运行所选用例。');
-        }
+        const { candidate, target } = validateExperimentTarget(plan, agents, cases.length, dataset.datasetKind === 'reliability');
         if (multiTurn && !target.supportsMultiTurn) throw unsupportedConversation();
         if (platform === 'openjiuwen' && isEnterpriseEvaluationAgent(agent) && candidate?.label !== agent) {
           agentLabel = candidate?.label;

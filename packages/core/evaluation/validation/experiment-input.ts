@@ -1,8 +1,8 @@
-import { isEnterpriseEvaluationAgent, isTeamExecution } from '../../foundation/device-protocol/evaluation-execution';
+import { isEnterpriseEvaluationAgent, isTeamExecution, availableTeams, matchesTeamAsset } from '../../foundation/device-protocol/evaluation-execution';
 import type { AppError } from '../../foundation/common/errors/app-error';
 import type { ErrorCategory } from '../../foundation/common/errors/error-code';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import { ordinaryExecutionLimits, type ExperimentDraft, type ScoreExperimentCase } from '../interfaces/experiment-service';
+import { ordinaryExecutionLimits, type ExperimentDraft, type ExperimentDeviceAgent, type ExperimentDeviceTarget, type ExperimentPlan, type ScoreExperimentCase } from '../interfaces/experiment-service';
 import type { ExperimentWatchScope } from '../interfaces/experiment-agent-identity';
 import type { EvaluatorRunSettings } from '../interfaces/evaluation-service';
 
@@ -20,6 +20,24 @@ export function experimentError(code: string, category: ErrorCategory, safeMessa
 }
 
 export const invalidExperimentPlan = () => experimentError('EXPERIMENT_INVALID_PLAN', 'invalid-input', '请检查实验名称、数据版本、评估器和用例映射。');
+
+// Both a new experiment and a frozen replay must be runnable on the selected device.
+export function validateExperimentTarget(plan: Extract<ExperimentPlan, { mode: 'device_execute_then_score' }>,
+  agents: readonly ExperimentDeviceAgent[], caseCount: number, requiresFaultInjection = false) {
+  const { clientId, platform, agent, model } = plan.deviceSelection;
+  const matchesTarget = (item: ExperimentDeviceTarget) => item.targetKey === plan.executionTarget &&
+    item.clientId === clientId && item.platform === platform && item.agent === agent;
+  const candidate = agents.find(entry => entry.targets.some(matchesTarget));
+  const target = candidate?.targets.find(matchesTarget);
+  if (!target?.supportsGenericTrace || (plan.collaboration && !matchesTeamAsset(target.teamAssets, plan.collaboration.assetRef)) || (requiresFaultInjection && !target.supportsFaultInjection) ||
+      (model && !target.models.some(item => item.id === model))) {
+    throw experimentError('EXPERIMENT_DEVICE_TARGET_UNAVAILABLE', 'invalid-input', '所选设备、Agent 或模型当前不可用于实验执行。');
+  }
+  if (plan.collaboration && (availableTeams(target.teamQuota) ?? Infinity) < caseCount) {
+    throw experimentError('EXPERIMENT_TEAM_CAPACITY', 'invalid-input', '企业版剩余团队名额不足以运行所选用例。');
+  }
+  return { candidate, target };
+}
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalidExperimentPlan();

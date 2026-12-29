@@ -50,6 +50,19 @@ export function isTeamExecution(value: unknown): value is TeamExecution {
   const team = value as Partial<TeamExecution> | undefined;
   return !!team && team.mode === 'team' && Object.keys(team).length === 2 && isTeamAsset(team.assetRef);
 }
+/** Only internal replay commands carry a private package. Public experiment drafts use isTeamExecution. */
+export interface TeamTrial {
+  readonly member: string;
+  readonly skill: DeviceSkillSnapshot;
+}
+export function isTeamCommand(value: unknown): value is TeamExecution & { trial?: TeamTrial } {
+  if (isTeamExecution(value)) return true;
+  if (!value || typeof value !== 'object') return false;
+  const { trial, ...selection } = value as TeamExecution & { trial?: TeamTrial };
+  return isTeamExecution(selection) && !!trial && Object.keys(trial).length === 2 &&
+    typeof trial.member === 'string' && /^[\p{L}\p{N}_][\p{L}\p{N}_ .-]{0,127}$/u.test(trial.member) &&
+    !!trial.skill && isDeviceSkillExecution({ skill: trial.skill });
+}
 export function matchesTeamAsset(assets: readonly TeamAsset[] | undefined, selected: TeamAsset) {
   return assets?.filter(a => a.kind === selected.kind && a.name === selected.name &&
     a.version === selected.version && JSON.stringify(a.roles?.map(r => [r.id, r.skills])) ===
@@ -189,7 +202,7 @@ export interface DeviceSourceTrial {
 }
 
 export interface DeviceEvaluationInput {
-  readonly collaboration?: TeamExecution;
+  readonly collaboration?: TeamExecution & { readonly trial?: TeamTrial };
   readonly executionMode?: 'harbor';
   readonly runId: string;
   readonly caseId: string;

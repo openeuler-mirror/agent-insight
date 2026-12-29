@@ -1,5 +1,5 @@
 import type { TraceEvidence } from '../../observation/interfaces/trace-service';
-import type { TeamAsset, TeamQuota, TeamExecution } from '../../foundation/device-protocol/evaluation-execution';
+import type { TeamAsset, TeamQuota, TeamExecution, TeamTrial } from '../../foundation/device-protocol/evaluation-execution';
 export type { TeamAsset, TeamQuota, TeamExecution };
 import type { ExecutionConversation, DeviceSkillExecution } from '../../foundation/device-protocol/evaluation-execution';
 import type { ExperimentTraceAgent, ExperimentWatchScope } from './experiment-agent-identity';
@@ -147,6 +147,8 @@ export interface ExperimentCase extends Pick<EvaluatorInput, 'conversation' | 's
 }
 
 export type FrozenExperimentPlan = ExperimentPlan & {
+  /** Internal, never accepted from a draft or returned in a public plan. */
+  readonly teamReplay?: { readonly trial: TeamTrial; readonly sourceDigest: string; readonly operation: OptimizationRound };
   readonly cases: readonly ExperimentCase[];
   readonly runtimeVersion?: string;
   readonly customEvaluatorSnapshots?: readonly PinnedTrajectoryEvaluator[];
@@ -171,7 +173,7 @@ export interface ExperimentExecutor {
     /** Frees one answer slot. The executor still owes a validated result before scoring. */
     readonly onAnswered?: () => void;
     readonly waitingForTrace?: () => Promise<void>;
-    readonly collaboration?: TeamExecution;
+    readonly collaboration?: TeamExecution & { readonly trial?: TeamTrial };
     readonly deviceSelection?: ExperimentDeviceSelection;
     readonly skillExecution?: DeviceSkillExecution;
   }): Promise<AgentRuntimeOutput & { sourceTrial?: ArtifactRef; traceUnavailable?: boolean }>;

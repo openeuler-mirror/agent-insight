@@ -6,7 +6,7 @@ import type { WorkspaceContext } from '../../foundation/common/context/call-cont
 import type { ArtifactRef } from '../../foundation/common/shared-interfaces/artifact-ref';
 import type { DeviceCommandDeliveryService, DeviceCommandService } from '../../foundation/device-commands/device-command-service';
 import type { Ack } from '../../foundation/device-protocol';
-import { teamDeviceEvaluationVersion, isTeamExecution, harborHarness, harborPreparationTimeoutMs, deviceExecutionFailures, harborDeviceEvaluationVersion, isOpenCodeAgentId, isExecutionConversation, deviceEvaluationKind, isDeviceSkillExecution, isEnterpriseEvaluationAgent, isNativeEvaluationAgent, jiuwenNoExecutionNodeCode, maximumDeviceEvaluationResultBytes, maximumDeviceEvaluationTraceSpans,
+import { teamDeviceEvaluationVersion, isTeamCommand, harborHarness, harborPreparationTimeoutMs, deviceExecutionFailures, harborDeviceEvaluationVersion, isOpenCodeAgentId, isExecutionConversation, deviceEvaluationKind, isDeviceSkillExecution, isEnterpriseEvaluationAgent, isNativeEvaluationAgent, jiuwenNoExecutionNodeCode, maximumDeviceEvaluationResultBytes, maximumDeviceEvaluationTraceSpans,
   type DeviceSourceTrial, type DeviceEvaluationCommand, type DeviceEvaluationInput, type DeviceEvaluationResult, type NativeEvaluationTrace } from '../../foundation/device-protocol/evaluation-execution';
 import type { ArtifactStore } from '../../foundation/storage';
 import type { ObservationService, ObservationSpan } from '../../observation/interfaces/trace-service';
@@ -91,7 +91,12 @@ function checkTrace(value: unknown, expected: DeviceEvaluationInput, clientId: s
     stringValue('device.id') !== clientId ||
     (expected.model !== undefined && stringValue('gen_ai.request.model') !== expected.model)) throw invalid();
   if (expected.collaboration) {
-    const asset = expected.collaboration.assetRef;
+    const { assetRef: asset, trial } = expected.collaboration;
+    if (trial) {
+      const entries = Object.entries(trial.skill.files).sort(([a], [b]) => a < b ? -1 : a === b ? 0 : 1);
+      if (stringValue('evaluation.team.trial.member') !== trial.member ||
+          stringValue('evaluation.team.trial.digest') !== 'sha256:' + createHash('sha256').update(JSON.stringify(entries)).digest('hex')) throw invalid();
+    }
     const session = stringValue('gen_ai.conversation.id');
     if (!session || session !== stringValue('task.id') || !stringValue('openjiuwen.request.id') ||
         !stringValue('agentteam.team.id') || stringValue('openjiuwen.execution.subject.kind') !== 'team_leader' ||
@@ -211,7 +216,7 @@ export function createDeviceEvaluation({ resumeDispatched, traceWaitMs = 120_000
       const target = clientId ?? deviceSelection?.clientId;
       const selectedAgent = deviceSelection && { platform: deviceSelection.platform, agent: deviceSelection.agent };
       const native = !clientId && isNativeEvaluationAgent(selectedAgent) ? selectedAgent : undefined;
-      if (collaboration && (!isTeamExecution(collaboration) || native?.platform !== 'openjiuwen' ||
+      if (collaboration && (!isTeamCommand(collaboration) || native?.platform !== 'openjiuwen' ||
         !isEnterpriseEvaluationAgent(native.agent) || conversation || skillExecution)) throw invalid();
       if (conversation && (native?.platform !== 'opencode' || !isExecutionConversation(conversation) || conversation.turns[0].input !== prompt || skillExecution)) throw invalid();
       if (skillExecution && (!native || !isDeviceSkillExecution(skillExecution))) throw invalid();
@@ -376,6 +381,7 @@ export function createDeviceEvaluation({ resumeDispatched, traceWaitMs = 120_000
         const input = await read<DeviceEvaluationInput>(context, command.payload);
         if ((command.version === teamDeviceEvaluationVersion) !== (input.collaboration !== undefined)) throw invalid();
         if ((command.version === harborDeviceEvaluationVersion) !== (input.executionMode === 'harbor')) throw invalid();
+        if (input.collaboration?.trial && 'nativeTrace' in result) throw invalid();
         if ('nativeTrace' in result) {
           const evidence = result.nativeTrace.skillEvidence;
           const snapshot = input.skillExecution?.skill;

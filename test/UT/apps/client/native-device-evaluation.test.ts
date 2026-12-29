@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { encodeTeamHistory } from '../../../../extensions/observation/agent-runtimes/jiuwen/team-history';
 import assert from 'node:assert/strict';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
@@ -295,6 +294,7 @@ test('enterprise teams isolate cases, bind only one source and wait for the lead
   let acknowledged = false;
   let used = 1;
   const historyReads = new Map<string, number>();
+  const uploads = new Map<string, string>();
   const deferred = new Map<string, { id: string; answer: string }>();
   gateway.on('connection', socket => socket.on('message', raw => {
     const { id, method, params } = JSON.parse(raw.toString());
@@ -310,11 +310,26 @@ test('enterprise teams isolate cases, bind only one source and wait for the lead
       session_id: params.session_id, is_processing: false, status: 'idle', mode: 'team.work.normal', team_name: 'outer',
       agent_group_name: 'audit', delivery_context: { source_request_id: deferred.get(params.session_id)?.id, session_id: params.session_id },
     });
+    if (method === 'file.upload_chunk') {
+      assert.equal(Buffer.from(params.data, 'base64').toString(), 'Private revision');
+      const path = '/test/' + params.target_rel_path;
+      assert.ok(path.includes('/sessions/' + params.session_id + '/uploads/'));
+      uploads.set(params.session_id, path);
+      return reply({ path, upload_id: id, final: true, size: 16 });
+    }
     if (method === 'team.history.get') {
       const count = historyReads.get(params.session_id) ?? 0;
       historyReads.set(params.session_id, count + 1);
       if (count === 0) return reply({ session_id: params.session_id, records: [] });
       const row = { team_id: 'outer', role: 'teammate', member_name: 'collector' };
+      const file_path = uploads.get(params.session_id);
+      if (file_path) return reply({ session_id: params.session_id, records: [
+        { ...row, timestamp: 1, event_type: 'chat.tool_call', tool_call: {
+          name: 'read_file', arguments: { file_path }, tool_call_id: 'read' } },
+        { ...row, timestamp: 1.5, event_type: 'chat.tool_result', tool_call_id: 'read', tool_name: 'read_file',
+          success: true, rendered_result: 'Private revision' },
+        { ...row, timestamp: 1.7, member_name: 'auditor' },
+      ] });
       return reply({ session_id: params.session_id, records: [
         { ...row, timestamp: 1, event_type: 'chat.tool_call', tool_call: {
           name: 'skill_tool', arguments: '{"skill_name":"collect"}', tool_call_id: 'load' } },
@@ -354,13 +369,14 @@ test('enterprise teams isolate cases, bind only one source and wait for the lead
       abort.abort();
       return socket.send(JSON.stringify({ type: 'event', event: 'chat.final', payload: { session_id: stopped, content: 'late answer' } }));
     }
-    const group = params.content.startsWith('audit');
+    if (uploads.has(params.session_id)) assert.ok(params.content.includes(uploads.get(params.session_id)));
+    const group = params.content.includes('audit-');
     assert.deepEqual(params.skills, group ? undefined : ['mail', 'collect', 'audit-rows']);
     assert.equal(params.agent_group_name, group ? 'audit' : undefined);
     const event = (event: string, p: object) => socket.send(JSON.stringify({ type: 'event', event,
       payload: { session_id: params.session_id, request_id: id, ...p } }));
-    if (params.content.endsWith('void')) {
-      deferred.set(params.session_id, { id, answer: params.content });
+    if (params.content.endsWith('void') || uploads.has(params.session_id)) {
+      deferred.set(params.session_id, { id, answer: uploads.has(params.session_id) ? 'trial output' : params.content });
       return event('chat.processing_status_deferred', {});
     }
     event('chat.final', { content: 'intermediate' });
@@ -402,6 +418,15 @@ test('enterprise teams isolate cases, bind only one source and wait for the lead
   assert.equal(sessions.size, 6);
   assert.deepEqual([...historyReads.values()].sort(), [2, 3]);
   used = 1;
+  for (const assetRef of [{ kind: 'agent_group', name: 'audit' }, { kind: 'swarm_skill', name: 'mail', version: '1', roles }] as const) {
+    const { teamTrace } = await runtime.execute({ ...base, prompt: assetRef.name + '-void', collaboration: {
+      mode: 'team', assetRef, trial: { member: 'collector', skill: {
+        name: 'collect', version: 1, files: { 'SKILL.md': 'Private revision' } } } } });
+    const root = teamTrace!.resourceSpans[0].scopeSpans[0].spans[0];
+    assert.deepEqual(root.attributes.find(a => a.key === 'evaluation.team.trial.member')?.value, { stringValue: 'collector' });
+    assert.ok(root.attributes.find(a => a.key === 'evaluation.team.trial.digest'));
+  }
+  assert.equal(uploads.size, 2);
   const attempt = { ...base, prompt: 'cancel', collaboration: { mode: 'team' as const, assetRef: { kind: 'agent_group' as const, name: 'audit' } } };
   await assert.rejects(runtime.execute(attempt, abort.signal), { name: 'AbortError' });
   assert.ok(acknowledged);
