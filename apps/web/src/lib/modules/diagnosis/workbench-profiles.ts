@@ -2,6 +2,7 @@ import type { DiagnosisRun } from '../../api/modules/diagnosis/diagnosis';
 import { errorMessage, ApiRequestError } from '../../shared/errors/api-request';
 import { traceDiagnosisWorkbench, type WorkbenchText } from './trace-workbench';
 import { diagnosisDataProfile } from './plugin-view';
+import { isTeamDiagnosis } from './team-optimization';
 import { diagnosisSkillGroups } from './diagnosis-navigation';
 import type { ModeNames } from './presentation';
 import type { WorkbenchReport, WorkbenchSnapshot, WorkbenchStageState, WorkbenchArtifactData } from './workbench-model';
@@ -35,10 +36,39 @@ export function buildDiagnosisWorkbench(run: DiagnosisRun | undefined, data: Wor
             report.findings.push(finding);
             findings.set(index, finding);
         });
-        for (const group of diagnosisSkillGroups(run)) {
+        const groups = diagnosisSkillGroups(run);
+        for (const group of groups) {
             for (const { findingIndex } of group.suggestions) {
                 const finding = findings.get(findingIndex);
                 if (finding) finding.skillGroup = group;
+            }
+        }
+        // Derived findings are optimization targets, not additional problems. Resolve the
+        // original action positions before filtering so Harness and unresolved text survive.
+        if (isTeamDiagnosis(run)) {
+            const links = run.protocol?.result?.report.payload?.teamActions;
+            const targets = new Map(groups.flatMap(group => group.suggestions.map(s => [s.findingIndex, group] as const)));
+            for (const finding of report.findings) {
+                if (finding.skillGroup) continue;
+                for (const { block } of finding.sections) {
+                    if (block.kind !== 'fix') continue;
+                    const claimed = new Set<number>();
+                    for (const link of Array.isArray(links) ? links : []) {
+                        if (!link || typeof link !== 'object' || Array.isArray(link) || link.source !== finding.index ||
+                            typeof link.finding !== 'number' || !Array.isArray(link.actions)) continue;
+                        const group = targets.get(link.finding);
+                        if (!group?.member) continue;
+                        const indexes = link.actions.filter((i): i is number => typeof i === 'number' && Number.isSafeInteger(i) &&
+                            !claimed.has(i) && block.actions[i]?.dimension === 'skill');
+                        const actions = indexes.map(i => block.actions[i].text);
+                        if (!actions.length || indexes.length !== link.actions.length || new Set(indexes).size !== indexes.length ||
+                            actions.join('\n').trim() !== group.suggestions[0]?.guidance) continue;
+                        indexes.forEach(i => claimed.add(i));
+                        (block.teamSuggestions ??= []).push({ group, actions });
+                    }
+                    block.actions = block.actions.filter((_, i) => !claimed.has(i));
+                    block.needsTeamEvidence = block.actions.some(action => action.dimension === 'skill');
+                }
             }
         }
     }

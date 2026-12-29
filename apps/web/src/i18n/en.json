@@ -7710,6 +7710,7 @@
   "skillWorkbench.workbenchExperiments.jiuwen": "JiuwenSwarm",
   "evaluation.harborReport.stage.additional": "Additional evaluation",
   "evaluation.experimentWorkspace.traceLinkPending": "Linking trace",
+  "diagnosis.team.unlinkedAdvice": "More evidence needed. Check the Skill loads in the trace to identify the member execution and version for the remaining Skill suggestions.",
   "diagnosis.team.counts": "Diagnosis · {{agents}} Agents · {{models}} model calls",
   "diagnosis.team.native": "View native Trace",
   "diagnosis.team.history": "History only. Model calls and tool results may be incomplete.",

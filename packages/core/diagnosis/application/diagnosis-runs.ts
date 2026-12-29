@@ -12,7 +12,7 @@ const missing=()=>diagnosisError('DIAGNOSIS_RUN_NOT_FOUND','not-found','The diag
 /** All sources share collection semantics and task lifecycle. Bootstrap supplies implementations. */
 export function createDiagnosisRuns(options:{
   records:TraceDiagnosisRecords;
-  current:DiagnosisPluginRunService & Reader & {viewJob:Projector;readRunArtifact(context:WorkspaceContext,run:DiagnosisRun,key:string):Promise<unknown>};
+  current:DiagnosisPluginRunService & Reader & {viewJob:Projector;restoreLinks(context:WorkspaceContext,run:DiagnosisRun):Promise<DiagnosisRun>;readRunArtifact(context:WorkspaceContext,run:DiagnosisRun,key:string):Promise<unknown>};
   logger:Logger;instanceId:string;
 }):DiagnosisTaskService & Reader {
   const {current,records,logger,instanceId}=options;
@@ -24,12 +24,15 @@ export function createDiagnosisRuns(options:{
     const run=await current.getRun(context,id);
     const analyzerKey=run.protocol?.binding.descriptor.ref.key??run.analyzer?.key;
     if(analyzerKey&&!((await registeredKeys(context)).has(analyzerKey)))throw missing();
-    return {...run,capabilities:diagnosisRunCapabilities(run)};
+    return run;
   }
   return {
     matchesRunId:current.matchesRunId,
     startRun:(context,input,key)=>current.startRun(context,pluginSubmission(input),key),
-    getRun:visibleRun,
+    async getRun(context,id){
+      const run=await current.restoreLinks(context,await visibleRun(context,id));
+      return {...run,capabilities:diagnosisRunCapabilities(run)};
+    },
     async resumeRun(context,id,key){
       await visibleRun(context,id);
       if (!current.resumeRun) throw diagnosisError('DIAGNOSIS_RESUME_UNAVAILABLE','conflict','This diagnosis cannot be resumed.');
@@ -50,7 +53,9 @@ export function createDiagnosisRuns(options:{
       if(!analyzerKeys.length)return {items:[]};
       const rows=await records.listDiagnosisRuns(context,{executionId,limit,before,analyzerKeys});
       const page=rows.slice(0,limit);
-      const items=page.map(current.viewJob);
+      // Keep optimization point indexes identical to getRun. Bound concurrent artifact reads.
+      const items: DiagnosisRun[] = [];
+      for (const job of page) items.push(await current.restoreLinks(context,current.viewJob(job)));
       const last=page.at(-1);
       const nextCursor=rows.length>limit&&last?Buffer.from(JSON.stringify({at:last.cursorAt,id:last.id,executionId:executionId??null})).toString('base64url'):undefined;
       return {items,...(nextCursor&&{nextCursor})};

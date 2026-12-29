@@ -7710,6 +7710,7 @@
   "skillWorkbench.workbenchExperiments.jiuwen": "JiuwenSwarm",
   "evaluation.harborReport.stage.additional": "普通评估器评分",
   "evaluation.experimentWorkspace.traceLinkPending": "正在关联 Trace",
+  "diagnosis.team.unlinkedAdvice": "待补证。以下 Skill 建议尚未关联到唯一的成员执行和 Skill 版本，请核对轨迹中的加载记录。",
   "diagnosis.team.counts": "本次诊断 · {{agents}} 个智能体 · {{models}} 次模型调用",
   "diagnosis.team.native": "查看原生 Trace",
   "diagnosis.team.history": "仅有历史记录，模型调用和工具返回可能不完整",

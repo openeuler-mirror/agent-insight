@@ -181,3 +181,40 @@ test('team submission groups only authorized evidence by executed package and re
     assert.equal(translate('diagnosis.skillsVerification.generate'), locale === 'zh' ? '生成 Skills 分析' : 'Generate Skills analysis');
   }
 });
+
+test('cluster report splits a single root cause into member-specific optimization links, retaining unresolved advice', () => {
+  const run = Object.assign(generic(1), legacy());
+  const rows = ['dispatch', 'check'].map((name, i) => ({
+    name, baseline: { name, version: 1, digest: 'sha256:' + String(i).repeat(64) },
+    agent: i ? 'auditor' : 'team-leader', leader: !i, traceId: 't', spanId: 'load-' + i, checks: [],
+  }));
+  const actions = [
+    { dimension: 'skill', action: 'Fix dispatch' }, { dimension: 'harness', action: 'Check delivery' },
+    { dimension: 'skill', action: 'Fix check' }, { dimension: 'skill', action: 'Unverified load' },
+  ];
+  run.findings = [{ code: '2:exec.logic_error', explanation: finding.name, evidence: [] },
+    ...rows.map((row, i) => ({ code: 'TEAM_ACTION_0_' + i * 2, explanation: finding.name, evidence: [],
+      correctionGuidance: actions[i * 2].action, skill: row.baseline }))];
+  run.protocol!.result!.report.payload = { teamSkills: rows,
+    teamActions: [{ source: 0, finding: 1, actions: [0] }, { source: 0, finding: 2, actions: [2] }] };
+  const render = (eligibleFindings: number[]) => {
+    run.capabilities = { skillOptimization: { available: true, eligibleFindings } };
+    const output = [{ step_index: 2, fm_list: [{ ...finding, fix: { ...finding.fix, actions } }] }];
+    const panel = buildDiagnosisWorkbench(run, { ...artifacts, output }, {}, '/runs/r', text).panels[2];
+    assert.ok(panel.kind === 'findings');
+    assert.equal(panel.report.findings.length, 1);
+    const repair = panel.report.findings[0].sections[2].block;
+    assert.ok(repair.kind === 'fix');
+    return repair;
+  };
+  const block = render([1, 2]);
+  assert.deepEqual(block.teamSuggestions?.map(({ group, actions }) => [group.member, group.href, actions]), [
+    ['leader', '/skill-opt/dispatch/1?diagnosis=' + run.id + '&finding=1', ['Fix dispatch']],
+    ['auditor', '/skill-opt/check/1?diagnosis=' + run.id + '&finding=2', ['Fix check']],
+  ]);
+  assert.equal(block.needsTeamEvidence, true);
+  assert.deepEqual(block.actions.map(a => a.text), ['Check delivery', 'Unverified load']);
+  assert.deepEqual(render([1]).actions.map(a => a.text), ['Check delivery', 'Fix check', 'Unverified load']);
+  actions[2].action = 'Mismatched guidance';
+  assert.equal(render([1, 2]).teamSuggestions?.length, 1);
+});

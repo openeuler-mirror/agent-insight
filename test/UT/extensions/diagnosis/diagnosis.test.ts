@@ -1,4 +1,3 @@
-import { caseDiagnosisContext } from '../../../../packages/core/diagnosis/interfaces/case-diagnosis-context';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createTraceDiagnosisAnalyzer, validDiagnosisCommand } from '../../../../extensions/diagnosis/analyzers/diagnosis';
@@ -604,4 +603,64 @@ test('team rule evidence requires the correct owner, a verified executed clause 
   assert.deepEqual((await check('original rule', true)).findings, []);
   assert.deepEqual((await check('original rule', false, 'member')).findings, []);
   assert.deepEqual((await check('original rule', false, 'leader', false)).findings, []);
+});
+
+test('one cluster fault links only explicitly cited, pinned executions and keeps rule indexes on replay', async () => {
+  const plugin = adaptTraceDiagnosisAnalyzer(analyzer('empty').analyzer, () => ({ traceId }));
+  const row = (name: string, agent: string, leader = false) => ({
+    name, agent, leader, traceId, executionSpanId: agent, subjectId: 'id-' + agent, spanId: 'load-' + agent,
+    baseline: { name, version: 1, digest: 'sha256:' + 'a'.repeat(64) }, checks: [],
+  });
+  const leader = row('s802-dispatch', 'team-leader', true);
+  const auditor = row('s802-check', 'auditor');
+  const collector = row('s802-pick', 'collector');
+  const evidence = [{ traceId, artifact: { id: 'trace', revision: '1', digest: leader.baseline.digest } }];
+  const actions = [
+    '修改团队技能 s802-dispatch 的汇总规则', '修复 s802-check 的筛选', 'Verify s802-dispatch.',
+    '修改 s802-pick', '修改 s802-check-extended', '同时修改 s802-check 和 s802-dispatch',
+  ].map(action => ({ dimension: 'skill', action })).concat({ dimension: 'harness', action: '检查 s802-dispatch' });
+  const output = [{ step_index: 38, fm_list: [{ name: 'Invalid orders', level: '高', fm_type: 'custom.skill_rule_error',
+    development: { root_cause: { step_index: 4, event_id: '4', note: 'bad rule' }, manifestation: { event_id: '38' } },
+    evidence: [{ event_id: '29', quote: 'incorrect filter' }], fix: { actions, verification: 'test both' },
+  }] }];
+  const original = { code: '38:custom.skill_rule_error', explanation: 'Invalid orders', evidence, correctionGuidance: 'fix rules' };
+  const rule = { code: 'TEAM_RULE_2', explanation: 'rule', evidence, skill: collector.baseline };
+  const stored = {
+    summary: '1 fault', findings: [original, rule],
+    report: { ...plugin.descriptor.report, sections: [], payload: { teamSkills: [leader, auditor, collector] } },
+  };
+  const replay = async (teamSkills = stored.report.payload.teamSkills, prefix = '', bound = false) => {
+    const event = (step: number, member: typeof leader, key: string) => ({
+      event_id: String(step), step_index: step,
+      meta: { source_refs: [{ executionId: traceId + ':' + key + member.executionSpanId, spanId: key + member.spanId }] },
+    });
+    const trajectory = { events: [event(4, leader, ''), event(29, auditor, prefix)] };
+    const result = await plugin.restoreLinks!({ ...stored, report: { ...stored.report, payload: { teamSkills } },
+      findings: bound ? [{ ...original, skill: leader.baseline }, rule] : stored.findings },
+      async key => key === 'output' ? output : trajectory);
+    assert.ok(result);
+    assert.deepEqual(result.findings.slice(0, 2), stored.findings);
+    return result;
+  };
+  const result = await replay();
+  assert.deepEqual(result.report.payload?.teamActions, [
+    { source: 0, finding: 2, actions: [0, 2] }, { source: 0, finding: 3, actions: [1] },
+  ]);
+  assert.deepEqual(result.findings.slice(2).map(f => [f.skill?.name, f.correctionGuidance]), [
+    [leader.name, actions[0].action + '\n' + actions[2].action], [auditor.name, actions[1].action],
+  ]);
+  assert.equal(stored.findings.length, 2);
+  assert.equal(await plugin.restoreLinks!(result, async () => assert.fail('already published')), undefined);
+  const linked = { ...auditor, traceId: 'child' };
+  assert.equal((await replay([leader, linked], 'child:')).findings.length, 4);
+  assert.equal((await replay([leader, linked], '', true)).findings.length, 3, 'no cross-trace span collision');
+  for (const other of [
+    [{ ...auditor, spanId: 'other' }], [{ ...auditor, executionSpanId: 'other' }],
+    [{ ...auditor, baseline: { ...auditor.baseline, digest: '' } }],
+    [auditor, { ...auditor, executionSpanId: 'second', name: 'other-skill' }],
+    [auditor, { ...auditor, traceId: 'other', name: 'other-skill' }],
+  ]) {
+    const partial = await replay([leader, ...other]);
+    assert.deepEqual(partial.findings.slice(2).map(f => f.skill?.name), [leader.name]);
+  }
 });

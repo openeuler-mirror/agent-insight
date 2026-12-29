@@ -235,7 +235,28 @@ export function createDiagnosisPluginRuns(options: {
     if(item.visibility==='final'&&run.state!=='completed')throw diagnosisError('DIAGNOSIS_ARTIFACT_NOT_READY','conflict','The final diagnosis report has not been published.');
     return read(context,item.artifact);
   }
-  return { ...service, viewJob:view, prepare, checkCapability, execute,
+  async function restoreLinks(context: WorkspaceContext, run: DiagnosisRun): Promise<DiagnosisRun> {
+    const protocol = run.protocol;
+    if (run.state !== 'completed' || !protocol?.result) return run;
+    const plugin = registry.get(protocol.binding.descriptor.ref);
+    if (!plugin?.restoreLinks) return run;
+    try {
+      const result = await plugin.restoreLinks(protocol.result, key => readRunArtifact(context, run, key));
+      if (!result) return run;
+      validatePluginResult(result, protocol.binding.descriptor);
+      const allowed = new Set(run.evidence?.map(hash));
+      if (result.findings.some(item => item.evidence.some(ref => !allowed.has(hash(ref))))) return run;
+      return { ...run, findings: result.findings, protocol: { ...protocol, result } };
+    } catch (error) {
+      context.signal?.throwIfAborted();
+      // A missing legacy artifact must not prevent reading the original report.
+      logger.log('warn', 'Diagnosis optimization links unavailable', {
+        requestId: context.requestId, jobId: run.id, module: 'diagnosis', instanceId,
+      }, { operation: 'diagnosis.restore-links' });
+      return run;
+    }
+  }
+  return { ...service, viewJob:view, restoreLinks, prepare, checkCapability, execute,
     startSourceRun: accept,
     findSourceRun,
     async listSourceRuns(context: WorkspaceContext, source: DiagnosisSourceSubmission['source']) {

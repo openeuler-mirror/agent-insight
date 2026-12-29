@@ -10,12 +10,12 @@ import type { DiagnosisJson, DiagnosisOptions, DiagnosisPlugin, DiagnosisPluginD
 import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import type { DiagnosisSkillBaseline } from '../../../../packages/core/diagnosis/interfaces/diagnosis-service';
 import { executionSkillEvidence, jiuwenVersionLoads, recordedSkill } from '../../../../packages/core/diagnosis/interfaces/trace-skill-evidence';
-import type { TraceSourceRef } from '../../../../packages/core/diagnosis/interfaces/diagnosis-report';
+import type { Artifacts, TraceSourceRef } from '../../../../packages/core/diagnosis/interfaces/diagnosis-report';
 import { belongsToJiuwenAgent, isJiuwenSkillLoader, isJiuwenSkillTool, matchesJiuwenSkillLoad, type ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
 import type { ObservationExecutionProjection } from '../../../../packages/core/observation/interfaces/observation-browser-service';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import { spanBundle } from './span-bundle';
-import { optimizationFindings } from './plugin-findings';
+import { linkTeamActions, optimizationFindings } from './plugin-findings';
 const json = (value: unknown) => JSON.parse(JSON.stringify(value)) as DiagnosisJson;
 
 async function diagnosisSkills(source: ReturnType<typeof spanBundle>, spans: ObservationSpan[], selected: string | undefined,
@@ -178,7 +178,17 @@ export function adaptTraceDiagnosisAnalyzer(analyzer: TraceDiagnosisAnalyzer, id
   const descriptor:DiagnosisPluginDescriptor={protocolVersion:1,ref:analyzer.ref,digest:digest.digest('hex'),title:{zh:'故障诊断',en:'Fault diagnosis'},requiredEvidence:['trace'],requiresModel:true,
     optionsSchema:{type:'object',properties:{anchors:{type:'array',items:{type:'integer',minimum:0},maxItems:100}},additionalProperties:false},
     report:{type:'diagnosis-report',version:'2',renderer:'trace-diagnosis'}};
-  return {descriptor,supportsSavedScan:true,async analyze(context,input,host){
+  return {descriptor,supportsSavedScan:true,
+  async restoreLinks(result, read) {
+    const { payload, type, version } = result.report;
+    if (type !== descriptor.report.type || version !== descriptor.report.version ||
+        !Array.isArray(payload?.teamSkills) || payload.teamActions !== undefined ||
+        !result.findings.some(f => f.correctionGuidance)) return;
+    const output = await read('output') as Artifacts['output'];
+    const trajectory = await read('trajectory') as Artifacts['trajectory'];
+    return linkTeamActions(result, optimizationFindings({ output, trajectory }));
+  },
+  async analyze(context,input,host){
     const traces = input.evidence.filter(source => (source.kind ?? (source.traceId ? 'trace' : 'artifact')) === 'trace');
     if(traces.length!==1||!traces[0].traceId)throw new ApplicationError({code:'TRACE_DIAGNOSIS_TRACE_REQUIRED',category:'invalid-input',safeMessage:'Select exactly one Trace.',retryable:false});
     const bundle=await host.readEvidence(traces[0]) as {format:string;version:number;traceId:string;spans:ObservationSpan[];team?:TeamTraceProjection};
@@ -232,7 +242,7 @@ export function adaptTraceDiagnosisAnalyzer(analyzer: TraceDiagnosisAnalyzer, id
       snapshot: readCaseDiagnosisContext(input), evidence: input.evidence, skills, findings, resolve: resolveTeamSkill });
     const modes=[...new Set(output.findings.map(f=>f.mode))];
     const root=spans.find(s=>!s.parentSpanId)||spans[0];
-    return {summary:`${findings.length} fault(s) confirmed.`,findings,skills,report:{...descriptor.report,sections:[{type:'metrics',title:'Diagnosis results',values:[{label:'Confirmed faults',value:findings.length}]}],payload:json({...(teamSkills.length && {teamSkills}),phase:'verify',anchors:input.options.anchors??[],summary:{modeNames:catalog,title:String(root.attributes.label||root.attributes.query||root.name).slice(0,240),findingCount:findings.length,modes,trace:{timestamp:new Date(Number(BigInt(root.startTimeUnixNano)/1000000n)).toISOString(),agent:String(root.attributes.agentName||root.name),platform:String(root.attributes.framework||root.attributes['agent_insight.framework']||'')}}}) as DiagnosisOptions}};
+    return linkTeamActions({summary:`${findings.length} fault(s) confirmed.`,findings,skills,report:{...descriptor.report,sections:[{type:'metrics',title:'Diagnosis results',values:[{label:'Confirmed faults',value:findings.length}]}],payload:json({...(teamSkills.length && {teamSkills}),phase:'verify',anchors:input.options.anchors??[],summary:{modeNames:catalog,title:String(root.attributes.label||root.attributes.query||root.name).slice(0,240),findingCount:findings.length,modes,trace:{timestamp:new Date(Number(BigInt(root.startTimeUnixNano)/1000000n)).toISOString(),agent:String(root.attributes.agentName||root.name),platform:String(root.attributes.framework||root.attributes['agent_insight.framework']||'')}}}) as DiagnosisOptions}}, output);
   }};
 }
 

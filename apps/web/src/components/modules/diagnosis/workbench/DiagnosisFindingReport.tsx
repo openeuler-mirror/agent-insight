@@ -54,13 +54,20 @@ function RepairActions({ block, skillGroup }: {
     const projectId = useDiagnosisProject();
     const actions = block.actions;
     const suggestions = skillGroup ? actions.filter(action => action.dimension === 'skill') : [];
+    const linked = suggestions.length > 0 || !!block.teamSuggestions?.length;
     const other = suggestions.length ? actions.filter(action => action.dimension !== 'skill') : actions;
     return <div className="divide-y divide-border">
       {skillGroup && suggestions.length > 0 && <div className="not-last:pb-4">
         <DiagnosisSkillSuggestions projectId={projectId} group={skillGroup} actions={suggestions.map(action => ui.label(action.text))} />
       </div>}
+      {block.teamSuggestions?.map(({ group, actions }) => <div key={group.href} className="py-4 first:pt-0 last:pb-0">
+        <DiagnosisSkillSuggestions projectId={projectId} group={group} actions={actions.map(action => ui.label(action))} />
+      </div>)}
       {other.length > 0 && <section className="space-y-2 pt-4 first:pt-0">
-        {suggestions.length > 0 && <h6 className={reportSubheading}>{ui('diagnosis.runParity.otherRepairs')}</h6>}
+        {linked && <h6 className={reportSubheading}>{ui('diagnosis.runParity.otherRepairs')}</h6>}
+        {block.needsTeamEvidence && <p role="status" className="text-xs text-foreground-secondary">
+          {ui('diagnosis.team.unlinkedAdvice')}
+        </p>}
         <ol className={other.length > 1 ? 'list-decimal space-y-2.5 pl-6 marker:font-medium marker:text-foreground-secondary' : ''}>
           {other.map((action, index) => <li key={index} className={reportText}>
             {action.label && <span className={`${reportChip} mr-1.5`}>{ui.label(action.label)}</span>}{ui.label(action.text)}
@@ -122,7 +129,7 @@ export function DiagnosisFindingReport({ report, selected, onSelect, onStep }: {
             {!!active.badges.length && <div className="flex flex-wrap gap-2 text-foreground-secondary">{active.badges.map((badge, index) => <span key={index} className={`${chip} ${tones[badge.tone]}`}>{badge.label}</span>)}</div>}
           </header>
           {active.sections.map(({ title, block }, index) => <section key={index} className={reportSection}>
-            {!(block.kind === 'fix' && active.skillGroup && block.actions.some(action => action.dimension === 'skill')) &&
+            {!(block.kind === 'fix' && (block.teamSuggestions?.length || active.skillGroup && block.actions.some(action => action.dimension === 'skill'))) &&
               <h5 className="font-semibold">{title}</h5>}
             <Block block={block} onStep={onStep} skillGroup={active.skillGroup}/>
           </section>)}
