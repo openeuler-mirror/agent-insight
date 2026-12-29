@@ -1,8 +1,17 @@
 import { teamPointLink } from './evaluation-scoring-evidence';
-export { availableTeams } from '../../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 export { teamCheckList } from '../../../../../../packages/core/evaluation/interfaces/evaluation-service';
-import { isEnterpriseEvaluationAgent, matchesTeamAsset, type TeamAsset } from '../../../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { availableTeams, isEnterpriseEvaluationAgent, matchesTeamAsset, type TeamAsset, type TeamQuota } from '../../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import type { EvaluatorDescriptor, EvaluatorRef, Experiment, ExperimentResult, ExperimentReport, ExperimentDraft } from '../../api/modules/evaluation/evaluation';
+
+export { availableTeams };
+
+export function experimentTeamCapacity(quota: TeamQuota | undefined, caseCount: number, now?: number) {
+  const seats = availableTeams(quota, now);
+  // We need at least one slot even before the dataset is chosen. Each selected case keeps its own team.
+  const required = caseCount > 0 ? caseCount : undefined;
+  const shortage = seats === undefined ? 0 : Math.max(0, (required ?? 1) - seats);
+  return { seats, required, shortage };
+}
 
 export function teamAssetHint(agent: string, device: { agent: string } | undefined, count: number, failed: boolean, loading: boolean) {
   if (failed) return 'team.devicesFailed';

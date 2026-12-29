@@ -1,4 +1,4 @@
-import { pairedTeamMatrix, teamAssetHint, availableTeams, teamCheckList, teamComparisonIds, compareTeamReports, teamRetestDrafts, teamReviewCalls, teamReviewChecks, teamScoreSummary } from '../../../../../apps/web/src/lib/modules/evaluation/experiment-score';
+import { pairedTeamMatrix, teamAssetHint, availableTeams, experimentTeamCapacity, teamCheckList, teamComparisonIds, compareTeamReports, teamRetestDrafts, teamReviewCalls, teamReviewChecks, teamScoreSummary } from '../../../../../apps/web/src/lib/modules/evaluation/experiment-score';
 import type { ExperimentReport } from '../../../../../apps/web/src/lib/api/modules/evaluation/evaluation';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -147,6 +147,16 @@ test('team report comparison pairs cases by ID, rejects unrelated runs and prese
   assert.equal(availableTeams({ ...quota, used: 6 }, 20002), 0);
   assert.equal(availableTeams(quota, 150000), undefined);
   assert.equal(availableTeams(quota, 0), undefined);
+  const full = { ...quota, used: 5 };
+  assert.deepEqual(experimentTeamCapacity(full, 0, 20001), { required: undefined, seats: 0, shortage: 1 });
+  assert.deepEqual(experimentTeamCapacity(full, 1, 20001), { required: 1, seats: 0, shortage: 1 });
+  assert.deepEqual(experimentTeamCapacity(quota, 0, 20001), { required: undefined, seats: 1, shortage: 0 });
+  assert.deepEqual(experimentTeamCapacity(quota, 3, 20001), { required: 3, seats: 1, shortage: 2 });
+  assert.deepEqual(experimentTeamCapacity(quota, 1, 20001), { required: 1, seats: 1, shortage: 0 });
+  assert.deepEqual(experimentTeamCapacity({ ...quota, used: 1 }, 1, 20001), { required: 1, seats: 4, shortage: 0 });
+  for (const stale of [full, undefined]) {
+    assert.deepEqual(experimentTeamCapacity(stale, 1, 150000), { required: 1, seats: undefined, shortage: 0 });
+  }
   assert.equal(teamCheckList('{}'), undefined);
   assert.equal(teamCheckList('invalid'), undefined);
   const check = { member: 'auditor', skill: 'audit', label: 'Review' };
