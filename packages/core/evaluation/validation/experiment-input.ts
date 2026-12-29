@@ -2,6 +2,7 @@ import type { AppError } from '../../foundation/common/errors/app-error';
 import type { ErrorCategory } from '../../foundation/common/errors/error-code';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
 import { ordinaryExecutionLimits, type ExperimentDraft, type ScoreExperimentCase } from '../interfaces/experiment-service';
+import type { ExperimentWatchScope } from '../interfaces/experiment-agent-identity';
 import type { EvaluatorRunSettings } from '../interfaces/evaluation-service';
 
 export const maxExperimentCases = 100;
@@ -27,6 +28,15 @@ function object(value: unknown): Record<string, unknown> {
 function match(value: unknown, pattern: RegExp): string {
   if (typeof value !== 'string' || !pattern.test(value)) throw invalidExperimentPlan();
   return value;
+}
+
+export function parseAgentVersionRef(value: unknown) {
+  const version = object(value);
+  return {
+    id: match(version.id, /^agent-[0-9a-f]{64}$/),
+    revision: match(version.revision, datasetRevision),
+    digest: match(version.digest, digestPattern),
+  };
 }
 
 function datasetVersion(value: unknown) {
@@ -142,7 +152,6 @@ export function parseExperimentDraft(value: unknown): ExperimentDraft {
   }
   if (plan.mode === 'device_execute_then_score') {
     const selected = object(plan.deviceSelection);
-    const agentVersion = plan.agentVersion === undefined ? undefined : object(plan.agentVersion);
     if (Object.keys(selected).some(key => !['clientId', 'platform', 'agent', 'model'].includes(key))) throw invalidExperimentPlan();
     const model = selected.model === '' || selected.model === undefined ? undefined :
       match(selected.model, selected.platform === 'openjiuwen' ? /^[^\x00-\x1f\x7f]{1,256}$/ : /^[A-Za-z0-9_-]+\/[A-Za-z0-9_.:/-]+$/);
@@ -151,11 +160,7 @@ export function parseExperimentDraft(value: unknown): ExperimentDraft {
       clientId: match(selected.clientId, /^[A-Za-z0-9_-]{1,128}$/),
       platform: match(selected.platform, evaluatorPart), agent: match(selected.agent, evaluatorPart),
       ...(model && { model }),
-    }, ...(agentVersion && { agentVersion: {
-      id: match(agentVersion.id, /^agent-[0-9a-f]{64}$/),
-      revision: match(agentVersion.revision, datasetRevision),
-      digest: match(agentVersion.digest, digestPattern),
-    } }) } };
+    }, ...(plan.agentVersion !== undefined && { agentVersion: parseAgentVersionRef(plan.agentVersion) }) } };
   }
   if (plan.mode !== 'score_only' || plan.caseIds !== undefined || !Array.isArray(plan.evidence) || plan.evidence.length > maxExperimentCases) {
     throw invalidExperimentPlan();
@@ -166,7 +171,12 @@ export function parseExperimentDraft(value: unknown): ExperimentDraft {
     return { agentName: selector(raw.agentName, 128), ...(agentHarness !== undefined && { agentHarness }),
       ...(traceAgentName && { traceAgentName }) };
   }
-  const watch = plan.watch === undefined ? undefined : traceAgent(object(plan.watch));
+  function watchScope(raw: Record<string, unknown>): ExperimentWatchScope {
+    if (!('allAgents' in raw)) return traceAgent(raw);
+    if (raw.allAgents !== true || Object.keys(raw).length !== 1) throw invalidExperimentPlan();
+    return { allAgents: true };
+  }
+  const watch = plan.watch === undefined ? undefined : watchScope(object(plan.watch));
   const sourceAgent = plan.sourceAgent === undefined ? undefined : traceAgent(object(plan.sourceAgent));
   const models = plan.comparison === undefined ? undefined : object(plan.comparison);
   const comparison = models && { ...traceAgent(models), modelA: selector(models.modelA, 256), modelB: selector(models.modelB, 256) };

@@ -1,3 +1,4 @@
+import { ChoiceSelect } from '@/components/shared/ui/choice-select';
 import { useEffect, useRef, useState } from 'react';
 import { Upload } from 'lucide-react';
 import { Button } from '@/components/shared/ui/button';
@@ -66,11 +67,11 @@ export function ExperimentReferenceImport({ projectId, baseDatasetId, datasets, 
       <p className="my-2 text-sm text-foreground-muted">{t('evaluation.experimentReferenceImport.description')}</p>
       <label className="block space-y-1 text-sm">
         <span>{t('evaluation.experimentReferenceImport.source')}</span>
-        <select className="w-full rounded-md border border-border bg-background p-2" value={selected}
-          disabled={busy} onChange={event => setSelected(event.target.value)}>
+        <ChoiceSelect label={t('evaluation.experimentReferenceImport.source')} className="w-full" value={selected}
+          disabled={busy} onValueChange={setSelected}>
           <option value="">{t('evaluation.experimentReferenceImport.choose')}</option>
           {sources.map(item => <option key={item.id} value={item.id}>{item.name} · v{item.revision}</option>)}
-        </select>
+        </ChoiceSelect>
       </label>
       {nextDatasetPage && <Button className="mt-2" type="button" size="sm" variant="outline" disabled={busy || loadingDatasets}
         onClick={onLoadDatasets}>{t('evaluation.experimentForm.loadMoreDatasets')}</Button>}

@@ -319,6 +319,7 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
             ${attributePresent('agent_insight.framework.output','(arrayFirst(s -> s.3 = arrayMax(x -> x.3, reported_outputs), reported_outputs)).6')},
             if(is_subagent, coalesce(${attributePresent('output.value')},
               ${firstPrompt('agent_messages',`if(${attribute('role','s.6')}='user',NULL,${selectString('output','output.value','content')})`,true)}), NULL))) AS output_text,
+        ${text('host.name', 'hostname', 'hostName', 'hostIp', 'host.ip', 'device.id', 'deviceId')} AS trace_host,
         ${text('traceUser','user','enduser.id')} AS trace_user,
         if(is_log_timing,'${logTraceSource}',${text('sourceKind','agent_insight.source')}) AS source_kind,
         if(${attribute('ownership')} = 'system' OR ${attribute('agentOwnership')} = 'system','system','user') AS ownership,

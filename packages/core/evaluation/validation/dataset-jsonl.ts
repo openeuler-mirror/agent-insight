@@ -38,7 +38,8 @@ function validExpectation(value: unknown): value is Record<string, DatasetValue>
   }
   if (value.fields !== undefined && (!Array.isArray(value.fields) || value.fields.length > 50 || value.fields.some(field =>
     !object(field) || !only(field, ['path', 'type', 'required', 'equals', 'min', 'max', 'enum']) || !text(field.path, 200, true) ||
-    (field.type !== undefined && !['string', 'number', 'boolean', 'array', 'object'].includes(String(field.type))) ||
+    (field.type !== undefined && (typeof field.type !== 'string' ||
+      !['string', 'number', 'boolean', 'array', 'object'].includes(field.type))) ||
     (field.required !== undefined && typeof field.required !== 'boolean') ||
     (field.min !== undefined && typeof field.min !== 'number') ||
     (field.max !== undefined && typeof field.max !== 'number') ||

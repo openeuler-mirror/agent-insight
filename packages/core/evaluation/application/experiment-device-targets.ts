@@ -33,6 +33,7 @@ export function createExperimentDeviceTargets(
       const capabilities = evaluationCapabilities(command?.inventory);
       for (const platform of device.platforms) {
         const base = { targetKey: 'registered-device', clientId: device.id, hostname: device.hostname,
+          ...(!device.hostname && device.name && { host: device.name }),
           platform: platform.id, supportsFaultInjection: false };
         const models = (ids: readonly string[]) => [...new Set(ids)].filter(id => id.length <= 256).map(id => ({ id, label: id }));
         if (online && platform.id === 'opencode' && platform.evaluationAgents === undefined) {

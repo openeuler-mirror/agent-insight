@@ -1,0 +1,101 @@
+.page {
+  font-size: 12px;
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+  gap: 16px;
+}
+.page > * { flex-shrink: 0; min-width: 0; }
+.control {
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background-color: var(--card-bg);
+  color: var(--foreground);
+  font-size: 12px;
+  min-width: 0;
+  max-width: min(255px, 100%);
+  text-overflow: ellipsis;
+}
+select.control { appearance: auto; background-image: none; }
+.frame {
+  overflow: auto;
+  max-width: 100%;
+  border-radius: 10px;
+  border: 1px solid var(--card-border);
+  background: var(--card-bg);
+}
+.frame table { width: 100%; border-spacing: 0; border-collapse: separate; table-layout: fixed; }
+.frame :is(th,td) {
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+  padding: 10px 12px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  background: var(--card-bg);
+}
+.frame tbody tr:last-child > * { border-bottom: 0; }
+.frame tr > *:last-child { border-right: 0; }
+.frame .pin { position: sticky; left: 0; z-index: 4; }
+.frame .base {
+  position: sticky;
+  left: 232px;
+  z-index: 3;
+  background: color-mix(in srgb, var(--primary) 4%, var(--card-bg));
+  box-shadow: 2px 0 0 var(--border);
+}
+.frame thead th { background: var(--background-secondary); font-weight: 500; }
+.frame tbody th { font-weight: 400; }
+.frame .info { padding: 16px; height: 116px; vertical-align: top; }
+.frame .letter {
+  display: inline-flex;
+  min-width: 19px;
+  height: 19px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  background: var(--background-tertiary);
+  color: var(--foreground-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+.frame .base .letter { background: var(--primary); color: var(--primary-foreground); }
+.sheet { max-height: max(380px, 55vh); }
+.sheet thead th { position: sticky; top: 0; z-index: 5; text-align: center; background: var(--card-bg); }
+.sheet thead th.pin { z-index: 8; text-align: left; }
+.sheet thead th.base { z-index: 6; }
+.sheet thead tr:first-child th { background: var(--background-secondary); height: 41px; padding: 0 8px; }
+.sheet thead tr:first-child th:not(.pin) { z-index: 7; }
+.sheet thead tr:first-child th.current {
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 6%, var(--card-bg));
+  box-shadow: inset 0 -2px var(--primary);
+}
+.sheet th[scope=colgroup] > span {
+  position: sticky;
+  left: 242px;
+  right: 10px;
+  max-width: min(100%, 46vw);
+  vertical-align: middle;
+}
+.sheet thead tr:nth-child(2) th { top: 41px; padding: 7px 5px; }
+.sheet td { padding: 0; text-align: center; font-size: 14px; }
+.sheet tbody tr:hover > * { background: color-mix(in srgb, var(--primary) 3%, var(--card-bg)); }
+.sheet td button { display: block; width: 100%; font-weight: 600; min-height: 76px; }
+.sheet td button:hover { outline: 1px solid var(--primary); outline-offset: -2px; }
+.sheet td[data-delta=down] { color: var(--tag-red-fg); background: var(--tag-red-bg); }
+.sheet td[data-delta=up] { color: var(--tag-green-fg); background: var(--tag-green-bg); }
+.sheet td[data-delta=excluded] { color: var(--foreground-muted); }
+.sheet .pin { height: 76px; }
+.sheet button { text-align: inherit; }
+.frame .muted { color: var(--foreground-muted); font-size: 11px; }
+@media (max-width: 800px) {
+  .frame .base { position: static; }
+  .sheet thead th.base { position: sticky; left: auto; }
+}
+@media (max-width: 540px) {
+  .sheet th[scope=colgroup] > span { left: 10px; }
+  .frame .pin { position: static; }
+  .sheet thead th.pin { position: sticky; left: auto; }
+}

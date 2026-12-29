@@ -3,6 +3,21 @@ import { createEvaluationClient } from './evaluation';
 import type { ExperimentCaseRow } from './experiment-management';
 import { requestJson } from '../../shared/json-request';
 
+// The items view includes the published revisions but may abbreviate trajectory fields.
+export async function readExperimentDatasetVersion(projectId: string, id: string, revision?: string,
+  signal?: AbortSignal, transport?: typeof fetch) {
+  const api = createEvaluationClient(transport);
+  const items = await api.items(projectId, id, revision, signal);
+  const mismatch = () => createUiError('web.errors.evaluationDetails.caseDatasetMismatch', 'WEB_CASE_DATASET_MISMATCH');
+  if (items.id !== id || (revision && items.revision !== revision)) throw mismatch();
+  const needsFullVersion = items.itemsView && items.cases.some(row => row.trajectory ||
+    Object.keys(row.values).some(key => ['trajectory', 'trace'].includes(key.toLowerCase())));
+  if (!needsFullVersion) return items;
+  const full = await api.get(projectId, id, items.revision, signal);
+  if (full.id !== id || full.revision !== items.revision || full.digest !== items.digest) throw mismatch();
+  return { ...full, revisions: items.revisions };
+}
+
 export async function readExperimentDatasetCase(projectId: string, asset: { id: string; revision: string; digest: string },
   caseId: string, signal?: AbortSignal, transport?: typeof fetch) {
   const dataset = await createEvaluationClient(transport).get(projectId, asset.id, asset.revision, signal);

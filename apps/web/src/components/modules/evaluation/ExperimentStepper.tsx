@@ -27,26 +27,29 @@ export function CheckMark({ size = 10 }: { size?: number }) {
   );
 }
 
-export function ExperimentStepper({ currentStep: step, availableThrough: maxVisited, summaries, benchmark, disabled, traceSourceLabel, onNavigate: onJump }: {
+export function ExperimentStepper({ currentStep: step, availableThrough: maxVisited, completedThrough, summaries, labels, benchmark, disabled, traceSourceLabel, onNavigate: onJump }: {
   currentStep: number;
   availableThrough: number;
+  completedThrough?: number;
   summaries: readonly string[];
+  labels?: readonly string[];
   benchmark?: boolean;
   traceSourceLabel?: string;
   disabled?: boolean;
   onNavigate: (s: number) => void;
 }) {
   const { t } = useI18n();
+  const steps = labels ? experimentSteps.slice(0, labels.length) : experimentSteps;
   return (
     <div aria-label={t('evaluation.experimentWizard.steps')} className="flex-wrap" style={{
       display: 'flex', alignItems: 'center', gap: 6,
       background: 'var(--card-bg)', border: '1px solid var(--card-border)',
       borderRadius: 12, padding: '9px 14px', marginBottom: 16,
     }}>
-      {experimentSteps.map((key, i) => {
+      {steps.map((key, i) => {
         const idx = i + 1;
         const active = idx === step;
-        const done = idx < step;
+        const done = !active && idx <= (completedThrough ?? step - 1);
         const reachable = idx <= maxVisited;
         return (
           <div key={key} style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1 }} className="min-w-36">
@@ -65,9 +68,9 @@ export function ExperimentStepper({ currentStep: step, availableThrough: maxVisi
               <span style={{
                 width: 22, height: 22, borderRadius: '50%', flexShrink: 0,
                 display: 'inline-grid', placeItems: 'center', fontSize: 11, fontWeight: 800,
-                background: active ? 'var(--primary)' : done ? 'transparent' : 'var(--background-secondary)',
-                border: done ? '1.5px solid var(--primary)' : '1.5px solid transparent',
-                color: active ? 'var(--primary-foreground)' : done ? 'var(--primary)' : 'var(--foreground-muted)',
+                background: active ? 'var(--primary)' : done ? 'var(--tag-green-bg)' : 'var(--background-secondary)',
+                border: done ? '1.5px solid var(--tag-green-fg)' : '1.5px solid transparent',
+                color: active ? 'var(--primary-foreground)' : done ? 'var(--tag-green-fg)' : 'var(--foreground-muted)',
               }}>
                 {done ? <CheckMark size={11} /> : idx}
               </span>
@@ -76,8 +79,8 @@ export function ExperimentStepper({ currentStep: step, availableThrough: maxVisi
                   fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap',
                   color: active ? 'var(--primary)' : reachable ? 'var(--foreground)' : 'var(--foreground-muted)',
                 }}>
-                  {(key === 'traceSource' && traceSourceLabel) || t('evaluation.experimentWizard.' + (benchmark && key === 'traceSource' ? 'configureAnswer' : key))}
-                  {idx === 3 && (
+                  {labels?.[i] || (key === 'traceSource' && traceSourceLabel) || t('evaluation.experimentWizard.' + (benchmark && key === 'traceSource' ? 'configureAnswer' : key))}
+                  {!labels && idx === 3 && (
                     <span style={{
                       fontSize: 8.5, fontWeight: 700, padding: '1px 5px', borderRadius: 4,
                       background: 'var(--background-secondary)', color: 'var(--foreground-muted)',
@@ -95,7 +98,7 @@ export function ExperimentStepper({ currentStep: step, availableThrough: maxVisi
                 </span>
               </span>
             </button>
-            {idx < experimentSteps.length && (
+            {idx < steps.length && (
               <span style={{ width: 20, height: 1, flexShrink: 0, background: 'var(--border-dark)' }} />
             )}
           </div>

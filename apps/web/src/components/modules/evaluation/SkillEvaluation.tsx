@@ -1,7 +1,7 @@
 'use client';
 
+import { ChoiceSelect } from '@/components/shared/ui/choice-select';
 import Link from 'next/link';
-import { ChevronDown } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SkillEvaluationDiagnosis } from '@/components/modules/diagnosis/SkillEvaluationDiagnosis';
@@ -25,7 +25,6 @@ import type { Translate } from '@/i18n/messages';
 const api = createSpecializedEvaluationApi();
 const skillsApi = createSkillLibraryClient();
 const qualityApi = createWorkbenchEvaluationApi();
-const scopeSelectClass = 'h-7 min-w-0 max-w-full appearance-none rounded-full border border-border bg-card pl-2.5 pr-7 text-[13px] font-medium text-foreground hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60';
 const evaluationStatus = (t: Translate): Record<string, string> => ({ pending: t('evaluation.skillEvaluation.pendingEvaluation'), running: t('evaluation.skillEvaluation.evaluating'), done: t('evaluation.skillEvaluation.completed'), completed: t('evaluation.skillEvaluation.completed'), failed: t('evaluation.skillEvaluation.failed') });
 function StaticResult({ row }: { row: StaticEvaluation }) {
   const { t, localeTag } = useI18n();
@@ -206,29 +205,23 @@ export function SkillEvaluation({ projectId }: { projectId: string }) {
         <span>{t('evaluation.skillEvaluation.staticComplianceEvaluation')}</span>
       </span> : title} actions={<div className="mr-auto flex min-w-0 max-w-full flex-wrap items-center gap-2">
         <span className="text-foreground-muted" aria-hidden="true">·</span>
-        <div className="relative max-w-[min(220px,calc(100vw-4rem))]">
-          <select className={scopeSelectClass} aria-label={t('evaluation.skillEvaluation.switchSkill')}
-            value={skill?.name ?? ''} disabled={!options.length} onChange={event => {
-              const next = options.find(item => item.name === event.target.value);
-              if (next) selectScope(next.name, next.activeVersion, false);
-            }}>
-            {!skill && <option value="">{t(options.length ? 'evaluation.skillEvaluation.selectSkill' : result ? 'evaluation.skillEvaluation.noSkills' : 'common.loading')}</option>}
-            {options.map(item => <option key={item.name}>{item.name}</option>)}
-          </select>
-          <ChevronDown size={12} aria-hidden="true" className="pointer-events-none absolute right-2.5 top-2 text-foreground-muted" />
-        </div>
-        <div className="relative max-w-[180px]">
-          <select className={'min-w-[78px] ' + scopeSelectClass} aria-label={t('evaluation.skillEvaluation.switchVersion')}
-            value={selectedVersion ?? ''} disabled={!skill} onChange={event => {
-              if (skill) selectScope(skill.name, Number(event.target.value), staticOpen);
-            }}>
-            {!versions.length && <option value="">—</option>}
-            {versions.map(value => <option key={value} value={value}>
-              {'v' + value + (value === skill?.activeVersion ? t('evaluation.skillEvaluation.activeVersionSuffix') : '')}
-            </option>)}
-          </select>
-          <ChevronDown size={12} aria-hidden="true" className="pointer-events-none absolute right-2.5 top-2 text-foreground-muted" />
-        </div>
+        <ChoiceSelect className="h-7 max-w-[min(220px,calc(100vw-4rem))] text-[13px] font-medium" label={t('evaluation.skillEvaluation.switchSkill')}
+          value={skill?.name ?? ''} disabled={!options.length} onValueChange={nextValue => {
+            const next = options.find(item => item.name === nextValue);
+            if (next) selectScope(next.name, next.activeVersion, false);
+          }}>
+          {!skill && <option value="">{t(options.length ? 'evaluation.skillEvaluation.selectSkill' : result ? 'evaluation.skillEvaluation.noSkills' : 'common.loading')}</option>}
+          {options.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
+        </ChoiceSelect>
+        <ChoiceSelect className="h-7 min-w-[78px] max-w-[180px] text-[13px] font-medium" label={t('evaluation.skillEvaluation.switchVersion')}
+          value={selectedVersion ?? ''} disabled={!skill} onValueChange={nextValue => {
+            if (skill) selectScope(skill.name, Number(nextValue), staticOpen);
+          }}>
+          {!versions.length && <option value="">—</option>}
+          {versions.map(value => <option key={value} value={value}>
+            {'v' + value + (value === skill?.activeVersion ? t('evaluation.skillEvaluation.activeVersionSuffix') : '')}
+          </option>)}
+        </ChoiceSelect>
         {cursor && <Button variant="outline" size="sm" className="h-7" onClick={() => setCursor(undefined)}>{t('evaluation.skillEvaluation.backToFirstPage')}</Button>}
         {result?.data?.nextCursor && <Button variant="outline" size="sm" className="h-7" onClick={() => setCursor(result.data?.nextCursor)}>{t('evaluation.skillEvaluation.loadMoreSkills')}</Button>}
       </div>} />
@@ -237,7 +230,7 @@ export function SkillEvaluation({ projectId }: { projectId: string }) {
       <InsightReadState state={fetchNamed ? named : result} loading={t('evaluation.skillEvaluation.loadingSkills')} />
       {fetchNamed && named?.error !== undefined &&
         <Button variant="outline" size="sm" className="self-start" asChild>
-          <Link href="/skill-workbench">{t('optimization.skillGenerator.backToWorkbench')}</Link>
+          <Link href="/experiments">{t('evaluation.experimentNavigation.backToList')}</Link>
         </Button>}
       {result?.data && !name && !skill && <p className="text-sm text-foreground-muted">{t('evaluation.skillEvaluation.noSkillsAvailableForEvaluation')}</p>}
       {skill && selectedVersion !== undefined && (

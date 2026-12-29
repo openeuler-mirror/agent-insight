@@ -516,7 +516,7 @@ function RecentFaultTable({ rows }: { rows: FleetReliability['recentFaultTraces'
   return <div data-reliability-recent="" className="rounded-md border border-border bg-card p-4">
     <MetricsTable title={t('observation.fleet-drilldown.recent-anomalous-traces')}
       hint={t('observation.fleet-drilldown.recent-traces-description')} empty={t('observation.fleet-drilldown.no-recorded-anomalies')}
-      headers={['Trace', 'Agent', t('observation.fleet-drilldown.platform'), t('observation.fleet-drilldown.fault-mode'),
+      headers={['Trace', t('common.agent'), t('observation.fleet-drilldown.platform'), t('observation.fleet-drilldown.fault-mode'),
         t('observation.fleet-drilldown.recovery-status'), t('observation.fleet-drilldown.timestamp'), t('tracePage.columnActions')]}
       rows={recent.map(row => {
         const recovered = row.recoveryStatus === 'recovered';
@@ -565,7 +565,7 @@ function Reliability({ projectId, window, refresh, selectAgent }: {
           <select className="min-w-32 rounded-md border border-border bg-background px-2 py-1.5 text-foreground" value={platform} onChange={event => setPlatform(event.target.value)}>
           <option value="">{translate('observation.fleet-drilldown.all')}</option>{[...new Set([platform, ...data.filters.platforms])].filter(Boolean).map(value => <option value={value} key={value}>{value}</option>)}
         </select></label>
-        <label className="flex items-center gap-1.5 text-xs text-foreground-muted">Agent
+        <label className="flex items-center gap-1.5 text-xs text-foreground-muted">{translate('common.agent')}
           <select className="min-w-32 rounded-md border border-border bg-background px-2 py-1.5 text-foreground" value={agent} onChange={event => setAgent(event.target.value)}>
           <option value="">{translate('observation.fleet-drilldown.all')}</option>{[...new Set([agent, ...data.filters.agents])].filter(Boolean).map(value => <option value={value} key={value}>{value}</option>)}
         </select></label>
@@ -583,7 +583,7 @@ function Reliability({ projectId, window, refresh, selectAgent }: {
         <div className="grid gap-3 lg:grid-cols-2">
           <ReliabilityModes rows={data.modes} />
           <div className="min-w-0 rounded-md border border-border bg-card p-4">
-            <MetricsTable title={translate('observation.fleet-drilldown.agent-reliability')} headers={['Agent',
+            <MetricsTable title={translate('observation.fleet-drilldown.agent-reliability')} headers={[translate('common.agent'),
               translate('observation.fleet-drilldown.platform'), 'Trace', translate('observation.fleet-drilldown.anomalies-2'),
               translate('observation.fleet-drilldown.anomaly-rate-2'), translate('observation.fleet-drilldown.recovery-rate-2'),
               translate('tracePage.columnActions')]}
@@ -599,7 +599,7 @@ function Reliability({ projectId, window, refresh, selectAgent }: {
         <section data-reliability-failures="" className="grid gap-3 rounded-md border border-border bg-card p-4 lg:grid-cols-2">
           <MetricsTable title={translate('observation.fleet-drilldown.execution-failures')}
             hint={translate('observation.fleet-drilldown.execution-failure-description')}
-            headers={['Agent', 'Trace', translate('observation.fleet-drilldown.failed'), translate('observation.fleet-drilldown.error-rate')]}
+            headers={[translate('common.agent'), 'Trace', translate('observation.fleet-drilldown.failed'), translate('observation.fleet-drilldown.error-rate')]}
             rows={data.failureSupplement.failAgents.map(row => [row.name, row.total, row.fail, pct(localeTag, row.errorRate)])} />
           <MetricsTable title={translate('observation.fleet-drilldown.failure-details')}
             headers={[translate('observation.fleet-drilldown.type'), translate('observation.fleet-drilldown.number')]}
@@ -665,9 +665,9 @@ function BreakdownContent({ tab, data, selectAgent }: { tab: Exclude<FleetTab,'r
       <FleetChart title={translate('observation.fleet-drilldown.skill-calls')} rows={ranked(data.agent.skillRank, row => row.calls)} label={row => row.skill}
         series={[{ key: 'calls', label: translate('observation.fleet-drilldown.call'), color: 'primary', bar: true }]} />
     </div>
-    <MetricsTable title={translate('observation.fleet-drilldown.agent-calls')} headers={['Agent', 'Trace']} rows={data.agent.callRank.map(row => [agent(row.name),row.traces])} />
-    <MetricsTable title={translate('observation.fleet-drilldown.token-usage')} headers={['Agent', 'Token']} rows={data.agent.tokenRank.map(row => [agent(row.name),row.tokens])} />
-    <MetricsTable title={translate('observation.fleet-drilldown.tokens-per-call')} headers={['Agent', 'Trace', translate('observation.fleet-drilldown.average-tokens')]}
+    <MetricsTable title={translate('observation.fleet-drilldown.agent-calls')} headers={[translate('common.agent'), 'Trace']} rows={data.agent.callRank.map(row => [agent(row.name),row.traces])} />
+    <MetricsTable title={translate('observation.fleet-drilldown.token-usage')} headers={[translate('common.agent'), 'Token']} rows={data.agent.tokenRank.map(row => [agent(row.name),row.tokens])} />
+    <MetricsTable title={translate('observation.fleet-drilldown.tokens-per-call')} headers={[translate('common.agent'), 'Trace', translate('observation.fleet-drilldown.average-tokens')]}
       rows={data.agent.unitTokenRank.map(row => [agent(row.name),row.traces,count(localeTag, row.avgTokens)])} />
     <MetricsTable title={translate('observation.fleet-drilldown.agent-trends')} headers={[translate('observation.fleet-drilldown.period'), translate('observation.fleet-drilldown.average-tools'), translate('observation.fleet-drilldown.average-models'), translate('observation.fleet-drilldown.average-steps')]}
       rows={data.agent.trend.map(row => [row.label,count(localeTag, row.avgTools),count(localeTag, row.avgModels),count(localeTag, row.avgSteps)])} />
@@ -679,7 +679,7 @@ function BreakdownContent({ tab, data, selectAgent }: { tab: Exclude<FleetTab,'r
     <FleetCollaborationNetwork data={data.orchestration.collab} onAgent={selectAgent} />
     <MetricsTable title={translate('observation.fleet-drilldown.orchestration-complexity')} headers={[translate('observation.fleet-drilldown.agent-count'), 'Trace']} rows={data.orchestration.complexityHist.map(row => [row.label,row.count])} />
     <p className="text-sm text-foreground-muted">{translate('observation.fleet-drilldown.association')}{" "}{data.orchestration.collab.traceCount}{" "}{translate('observation.fleet-drilldown.traces')}{data.orchestration.collab.truncated ? translate('observation.fleet-drilldown.truncated') : ''}。</p>
-    <MetricsTable title={translate('observation.fleet-drilldown.collaborative-nodes')} headers={['Agent', translate('observation.fleet-drilldown.connection')]} rows={data.orchestration.collab.nodes.map(row => [agent(row.id),row.degree])} />
+    <MetricsTable title={translate('observation.fleet-drilldown.collaborative-nodes')} headers={[translate('common.agent'), translate('observation.fleet-drilldown.connection')]} rows={data.orchestration.collab.nodes.map(row => [agent(row.id),row.degree])} />
     <MetricsTable title={translate('observation.fleet-drilldown.collaborative-path')} headers={[translate('observation.fleet-drilldown.source-agent'), translate('observation.fleet-drilldown.target-agent'), translate('observation.fleet-drilldown.number')]}
       rows={data.orchestration.collab.edges.map(row => [agent(row.from),agent(row.to),row.weight])} />
   </>;

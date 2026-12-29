@@ -1,3 +1,4 @@
+import { ChoiceSelect } from '@/components/shared/ui/choice-select';
 import { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { Input } from '@/components/shared/ui/input';
@@ -29,15 +30,17 @@ function ArgumentFields({ tool, argument, onRemove }: { tool: string; argument: 
       <Input className="mt-1" name={prefix + ':key'} defaultValue={argument.key} required />
     </label>
     <label>{t('evaluation.datasetToolEditor.argumentType')}
-      <select className={control} name={prefix + ':type'} value={type} onChange={event => setType(event.target.value as ToolArgumentType)}>
+      <ChoiceSelect label={t('evaluation.datasetToolEditor.argumentType')} className="mt-1 w-full" name={prefix + ':type'} value={type}
+        onValueChange={nextValue => setType(nextValue as ToolArgumentType)}>
         {argumentTypes.map(option => <option value={option} key={option}>{t('evaluation.datasetToolEditor.' + option)}</option>)}
-      </select>
+      </ChoiceSelect>
     </label>
     <label>{t('evaluation.datasetToolEditor.argumentValue')}
       {type === 'null' ? <span className="mt-2 block text-foreground-muted">null</span> : type === 'boolean'
-        ? <select key={type} className={control} name={prefix + ':value'} defaultValue={initialValue || 'false'}>
+        ? <ChoiceSelect label={t('evaluation.datasetToolEditor.argumentValue')} key={type} className="mt-1 w-full" name={prefix + ':value'}
+          defaultValue={initialValue || 'false'}>
           <option value="false">false</option><option value="true">true</option>
-        </select> : type === 'json'
+        </ChoiceSelect> : type === 'json'
           ? <textarea key={type} className={control + ' font-mono'} name={prefix + ':value'} defaultValue={initialValue} required rows={2} />
           : <Input key={type} className="mt-1" type={type} name={prefix + ':value'} defaultValue={initialValue}
             required={type === 'number'} step={type === 'number' ? 'any' : undefined} />}

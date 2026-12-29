@@ -3,7 +3,7 @@ import type { WriteSession } from '../../../foundation/storage/interfaces/transa
 import type { SkillCatalogService, SkillFiles, SkillPublication, SkillReference, SkillVersionReceipt, SkillVersionSummary } from '../skill-optimization-service';
 
 export type PublishOptimizationDraft = (db: WriteSession, context: CallContext, name: string, base: SkillReference,
-    files: SkillFiles, changeLog: string, requireExternalVerification?: boolean) => Promise<SkillPublication>;
+    files: SkillFiles, changeLog: string, requireExternalVerification?: boolean, manuallyVerifiedAt?: string) => Promise<SkillPublication>;
 
 export interface SkillCatalogRecords extends SkillCatalogService {
   activeSkillVersions(context: CallContext, names: readonly string[], verify?: readonly string[]):

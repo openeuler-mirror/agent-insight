@@ -7,7 +7,7 @@ import { useRouter } from 'next/navigation';
 import { Plus, RefreshCw, Upload } from 'lucide-react';
 import { WorkspaceTopBar } from '@/components/shared/layout/WorkspaceShell';
 import { Input } from '@/components/shared/ui/input';
-import { MenuSelect } from '@/components/shared/ui/menu-select';
+import { ChoiceSelect } from '@/components/shared/ui/choice-select';
 import { benchmarkColumnText, createBenchmarkClient, type FaultMode } from '@/lib/api/modules/evaluation/benchmark';
 import { createEvaluationClient, type DatasetVersion } from '@/lib/api/modules/evaluation/evaluation';
 import { createDatasetDraftClient, type DatasetDraftSnapshot } from '@/lib/api/modules/evaluation/dataset-drafts';
@@ -513,8 +513,9 @@ export function DatasetItems({ projectId, id, revision, caseId, fromExperiment =
           {!readOnly && <DeleteDataset projectId={projectId} id={id} name={dataset.name} revision={dataset.revision} />}
         </div>
         <div className="mb-2 flex flex-wrap items-center gap-3 text-xs">
-          <MenuSelect title={t('evaluation.datasetParity.datasetVersion')} value={revision ?? ''} choices={versionChoices}
-            disabled={busy} change={value => {
+          <ChoiceSelect className="h-8 min-w-28 text-xs" label={t('evaluation.datasetParity.datasetVersion')}
+            value={revision ?? ''} options={versionChoices}
+            disabled={busy} onValueChange={value => {
               const href = datasetDetailHref(id, { revision: value, fromExperiment });
               if (fromExperiment) router.replace(href);
               else router.push(href);
@@ -578,7 +579,7 @@ export function DatasetItems({ projectId, id, revision, caseId, fromExperiment =
               <div className={styles.tableScroll}>
                 <table className={`${styles.dataTable} ${styles.itemsTable} ${draft ? styles.itemsTableDraft : ''}`}>
                   <thead><tr><th>ID</th>{!reliability && <th>{t('evaluation.datasetWorkspace.type')}</th>}
-                    {allFields.map(field => <th key={field.key}>{field.label}</th>)}<th>{t('common.action')}</th>
+                    {allFields.map(field => <th key={field.key}>{field.key === 'should_trigger' ? t('evaluation.flow.should_trigger') : field.label}</th>)}<th>{t('common.action')}</th>
                   </tr></thead>
                   <tbody>{content.cases.length === 0 ? <tr><td colSpan={allFields.length + (reliability ? 2 : 3)} className={styles.emptyCell}>
                     {t('evaluation.datasetParity.emptyItems')}
@@ -589,6 +590,9 @@ export function DatasetItems({ projectId, id, revision, caseId, fromExperiment =
                       {!reliability && <td>{t(Array.isArray(item.values.turns) && item.values.turns.length > 1 ? 'evaluation.datasetParity.multiturn' : 'evaluation.datasetParity.singleTurn')}</td>}
                       {allFields.map(field => {
                         let value = columnValue(item, field);
+                        if (field.key === 'should_trigger' && typeof item.values.should_trigger === 'boolean') {
+                          value = t(item.values.should_trigger ? 'evaluation.triggerEvaluation.shouldTrigger' : 'evaluation.triggerEvaluation.shouldNotTrigger');
+                        }
                         if (field.key === 'fault_injection_type') {
                           const mode = faultCatalog?.find(entry => entry.id === value);
                           if (mode) value = locale === 'en' ? mode.nameEn ?? mode.name : mode.name;

@@ -23,8 +23,7 @@ import { createEvaluationClient, type DatasetDraft, type DatasetSummary, type Da
 import { createDatasetGenerationApi } from '@/lib/api/modules/evaluation/dataset-generation';
 import { requestUuid } from '@/lib/shared/client/request-uuid';
 import { errorMessage } from '@/lib/shared/errors/api-request';
-import { getUiErrorMessage } from '@/i18n/client-message';
-import { parseDatasetCases, uploadedDatasetFields } from '@/lib/modules/evaluation/dataset-presentation';
+import { ExperimentAssetCreator, datasetSources, type DatasetSource } from './ExperimentAssetCreator';
 import { useI18n } from '@/i18n/provider';
 import type { Translate } from '@/i18n/messages';
 import { DatasetDefinitionDialog } from './DatasetDefinitionDialog';
@@ -157,7 +156,7 @@ export function DatasetCatalog({ projectId, createOnOpen = false }: { projectId:
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const createMenuRef = useRef<HTMLDivElement>(null);
   const listTopRef = useRef<HTMLDivElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [source, setSource] = useState<DatasetSource>();
   const jsonlInputRef = useRef<HTMLInputElement>(null);
   const request = useRef<AbortController>(undefined);
   const [importingJsonl, setImportingJsonl] = useState(false);
@@ -236,33 +235,6 @@ export function DatasetCatalog({ projectId, createOnOpen = false }: { projectId:
       if (!operations.current.signal.aborted) setEditor({ dataset });
     } catch (failure) {
       if (!operations.current.signal.aborted) setTableActionError(errorMessage(failure));
-    }
-  }
-
-  function openCreate() { setEditor({}); }
-  function openImport() {
-    setTableActionError('');
-    fileInputRef.current?.click();
-    setCreateMenuOpen(false);
-  }
-
-  async function handleFileChosen(file: File | null) {
-    if (!file) return;
-    setTableActionError('');
-    try {
-      const result = parseDatasetCases(await file.text(), file.name);
-      if (!result.cases.length) {
-        setTableActionError(t('evaluation.datasetParity.invalidImport') + ' · WEB_DATASET_IMPORT_EMPTY');
-        return;
-      }
-      if (result.skipped) setTableActionError(t('evaluation.datasetParity.skippedImport', { count: result.skipped }));
-      const datasetKind = result.cases.some(item => item.trajectory) ? 'trajectory' : 'ideal_output';
-      setEditor({ draft: {
-        name: file.name.replace(/\.[^.]+$/, '').trim().slice(0, 50) || t('evaluation.datasetParity.importedDataset'),
-        datasetKind, fields: uploadedDatasetFields(result.cases), cases: result.cases,
-      } });
-    } catch (failure) {
-      setTableActionError(getUiErrorMessage(failure) ?? t('evaluation.datasetParity.invalidImport') + ' · WEB_DATASET_IMPORT_INVALID');
     }
   }
 
@@ -429,37 +401,16 @@ export function DatasetCatalog({ projectId, createOnOpen = false }: { projectId:
           </div>
           {createMenuOpen && (
             <div className="ai-dataset-menu" role="menu" style={{ position: 'absolute', top: '100%', right: 0, marginTop: 8 }}>
-              <button
-                type="button"
-                role="menuitem"
-                className="ai-dataset-menu-item"
-                onClick={() => {
-                  setCreateMenuOpen(false);
-                  openCreate();
-                }}
-              >
-                <span className="ai-dataset-menu-item__icon">
-                  <IconPlus size={14} />
-                </span>
-                {t('evaluation.datasetWorkspace.createDataset')}
-              </button>
+              {datasetSources.map(item => <button type="button" key={item} role="menuitem" className="ai-dataset-menu-item"
+                onClick={() => { setCreateMenuOpen(false); setSource(item); }}>
+                <span className="ai-dataset-menu-item__icon">{item === 'file' ? <IconUpload size={14} /> : <IconPlus size={14} />}</span>
+                {t('evaluation.flow.' + item)}
+              </button>)}
               <button type="button" role="menuitem" className="ai-dataset-menu-item" onClick={() => { setCreateMenuOpen(false); setShowGeneration(true); }}>
                 <span className="ai-dataset-menu-item__icon">
                   <Sparkles size={14} aria-hidden="true" />
                 </span>
                 {t('evaluation.datasetWorkspace.generateFromTraces')}
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="ai-dataset-menu-item"
-                onClick={openImport}
-                title={t('evaluation.datasetParity.importFileTitle')}
-              >
-                <span className="ai-dataset-menu-item__icon">
-                  <IconUpload size={14} />
-                </span>
-                {t('evaluation.datasetParity.importFile')}
               </button>
               <button
                 type="button"
@@ -478,17 +429,6 @@ export function DatasetCatalog({ projectId, createOnOpen = false }: { projectId:
               </button>
             </div>
           )}
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".json,.csv,application/json,text/csv"
-            style={{ display: 'none' }}
-            onChange={e => {
-              const f = e.target.files?.[0] ?? null;
-              void handleFileChosen(f);
-              e.target.value = '';
-            }}
-          />
           <input
             ref={jsonlInputRef}
             type="file"
@@ -727,6 +667,8 @@ export function DatasetCatalog({ projectId, createOnOpen = false }: { projectId:
         </>
       )}
 
+      {source && <ExperimentAssetCreator projectId={projectId} source={source} onClose={() => setSource(undefined)}
+        onSaved={saved => { setSource(undefined); router.push('/dataset/' + encodeURIComponent(saved.id)); }} />}
       {showGeneration && <DatasetGeneration projectId={projectId} onClose={closeGeneration} />}
       {editor && <DatasetDefinitionDialog projectId={projectId} existing={editor.dataset} imported={editor.draft} onClose={closeEditor} onSaved={saved => {
         setEditor(null);

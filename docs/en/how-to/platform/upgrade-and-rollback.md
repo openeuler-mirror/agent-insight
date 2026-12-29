@@ -10,6 +10,12 @@ This guide covers deployments of the frontend/backend refactor. Importing the ol
 2. Pause tasks and ingestion. Drain writes and stop every old API instance accessing these databases. Close other processes using the SQLite file. Save a complete pre-upgrade copy following [Backup and restore](backup-and-restore.md).
 3. Review [configuration and privileges](../../reference/platform/configuration.md). Refresh custom client installer directories. For existing Harbor Job deployments, upgrade resident clients on execution devices first.
 
+## Automatic repairs from the retired Skill workbench
+
+Pause repair submissions and let existing jobs finish where possible before stopping all old API instances. Transactional migration `077` cancels any remaining queued or running repairs and clears their leases. It preserves historical records and files and never replays model calls.
+
+In the original project and workspace, the submitter can use the original `optSessionId` to call `GET /v1/projects/{projectId}/optimization/skill-opt/sessions/{optSessionId}`. If `session.cancellationReason` is `WORKBENCH_REPAIR_RETIRED`, check the Skill files first. Diagnose a related case or trace and open [Skill Optimization](../optimization/skills.md) from the root cause report.
+
 ## Existing environment files
 
 Both startup scripts upgrade the selected file in place before starting services. Nonempty new variables win. Blank new variables inherit old values. Existing passwords, tokens, encryption keys, bindings and explicit public addresses are preserved. For read-only locations, upgrade a writable copy and redeploy it.

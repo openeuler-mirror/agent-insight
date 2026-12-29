@@ -8,7 +8,7 @@ import type { OptimizationSkill, SkillVersionStatistics, SkillVersionSummary } f
 import { createSkillLibraryClient } from '@/lib/api/modules/optimization/skill-library';
 import { cn } from '@/lib/shared/utils';
 import {
-  canActivateCatalogVersion, compareSkillVersions, formatSkillVersionDate, skillCatalogVersionLabel, skillVersionFileChange, toggleSkillVersionSelection,
+  canActivateCatalogVersion, compareSkillVersions, formatSkillVersionDate, optimizationVerificationLabel, skillCatalogVersionLabel, skillVersionFileChange, toggleSkillVersionSelection,
 } from '../../../../lib/modules/optimization/skill-catalog-versions';
 import { diffSkillLines } from '../../../../lib/modules/optimization/skill-version-line-diff';
 import { CatalogVersionHealth, CatalogVersionQualityComparison, useCatalogVersionEvaluations } from './SkillCatalogVersionQuality';
@@ -105,19 +105,23 @@ export function SkillCatalogVersionComparison({ projectId, skill, selected, sele
           const current = row.version === selected;
           const picked = checked.includes(row.version);
           const label = skillCatalogVersionLabel(row);
+          const verification = optimizationVerificationLabel(row);
           const summary = summaries.get(row.version);
           const recentCalls = usage.get(row.version)?.calls7d;
           const publishedAt = new Date(row.createdAt);
           const timestamp = Number.isFinite(publishedAt.getTime()) ? publishedAt.toLocaleString(localeTag) : undefined;
           const evaluationLabel = summary === null ? t('skills.skillLibrary.versionNotEvaluated')
             : summary?.status === 'completed' ? t('skills.skillLibrary.evaluated')
-              : summary?.status === 'failed' ? t('skillWorkbench.workbenchStaticQuality.evaluationFailed') : undefined;
+              : summary?.status === 'failed' ? t('skills.skillCatalogVersionComparison.evaluationFailed') : undefined;
           const details = <>
             <span className="flex flex-wrap items-center gap-2 text-sm">
               <strong className="font-mono text-base">{label}</strong>
               {active && <span className="rounded-full bg-success-subtle px-2 py-0.5 text-xs text-success">{t('skills.skillLibrary.activeVersionLabel')}</span>}
               {!active && current && <span className="rounded-full bg-background-secondary px-2 py-0.5 text-xs text-primary">{t('skills.skillLibrary.viewingVersion')}</span>}
               <CatalogVersionHealth summary={summary} />
+              {verification && <span className="rounded-full bg-background-secondary px-2 py-0.5 text-xs text-foreground-secondary">
+                {t('optimization.experiments.verificationBadge', { status:t(verification) })}
+              </span>}
             </span>
             <span className={cn('block whitespace-pre-wrap break-words text-sm', !row.changeLog && 'text-foreground-muted')}>
               {row.changeLog || t('skills.skillLibrary.noChangeLog')}

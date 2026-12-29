@@ -2,23 +2,29 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import type { AgentTaskRuntime } from '../../../../packages/core/foundation/agent-runtime/interfaces/agent-runtime';
-import type { EvaluationTaskRecords } from '../../../../packages/core/evaluation/interfaces/internal/evaluation-task-records';
+import { diagnosisOptimizationEvidence } from '../../../../packages/core/diagnosis/application/diagnosis-optimization-evidence';
+import type { DiagnosisTaskService } from '../../../../packages/core/diagnosis/interfaces/diagnosis-service';
+import { createDiagnosisPointReader, createSourceVerification } from '../../../../packages/core/optimization/application/source-verification';
+import { createTraceSkillReviews } from '../../../../packages/core/evaluation/application/trace-skill-reviews';
+import { isOrdinaryExperimentId } from '../../../../packages/core/evaluation/validation/experiment-input';
+import { createSourceReplay } from '../../../../packages/core/evaluation/application/optimization-source';
+import type { EvaluationTaskTransactionalRecords } from '../../../../packages/core/evaluation/interfaces/internal/evaluation-task-records';
 import { scanWorkbenchStatic } from '../../../../packages/core/evaluation/application/workbench-static-check';
 import type { createCandidateComparison } from '../../../../packages/core/evaluation/application/candidate-comparison';
 import type { BehaviorComparison } from '../../../../packages/core/evaluation/interfaces/internal/candidate-comparison';
 import type { WorkbenchRecords } from '../../../../packages/core/evaluation/interfaces/internal/workbench-native-records';
-import type { WorkbenchQualityRecords } from '../../../../packages/core/evaluation/interfaces/internal/workbench-quality-records';
 import type { ExperimentService, FrozenExperimentPlan } from '../../../../packages/core/evaluation/interfaces/experiment-service';
 import type { ObservationTraceDetail } from '../../../../packages/core/observation/interfaces/trace-service';
 import type { SkillCatalogRecords } from '../../../../packages/core/optimization/interfaces/internal/skill-catalog-records';
-import type { CandidateRetest, SkillOptimizationSessions } from '../../../../packages/core/optimization/interfaces/skill-optimization-service';
+import type { CandidateRetest } from '../../../../packages/core/optimization/interfaces/skill-optimization-service';
 import { filesDigest } from '../../../../packages/core/optimization/validation/skill-workspace-input';
 import { createSkillCandidates, proposedDraft } from '../../../../packages/core/optimization/application/skill-candidates';
 import type {
-  CandidateStore, OptimizationDiagnosis, StoredCandidate,
+  CandidateTransactionalRecords, OptimizationDiagnosis, StoredCandidate, SkillCandidateOptions,
 } from '../../../../packages/core/optimization/interfaces/internal/skill-candidates';
 
 const kind = 'optimization-candidate-retest';
+const verificationKind = 'optimization-source-verification';
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const error = (code: string, message: string, category: 'unavailable' | 'conflict' = 'conflict') =>
   new ApplicationError({ code: 'OPTIMIZATION_' + code, category, safeMessage: message, retryable: false });
@@ -28,16 +34,17 @@ function snapshots(candidate: StoredCandidate) {
 }
 
 export function composeOptimizationCandidates(options: {
-  records: CandidateStore;
-  tasks: EvaluationTaskRecords;
+  records: CandidateTransactionalRecords;
+  tasks: EvaluationTaskTransactionalRecords;
   workbench: WorkbenchRecords;
-  quality: WorkbenchQualityRecords;
+  datasets: Pick<import('../../../../packages/core/evaluation/interfaces/dataset-service').DatasetService, 'create'>;
+  skillTargets: import('../../../../packages/core/evaluation/interfaces/internal/workbench-native').WorkbenchDeviceExecution['targets'];
   experiments: Pick<ExperimentService, 'report'>;
   readExperimentPlan(context: WorkspaceContext, id: string): Promise<FrozenExperimentPlan>;
   readTrace(context: WorkspaceContext, id: string): Promise<ObservationTraceDetail>;
   catalog: SkillCatalogRecords;
-  sessions: SkillOptimizationSessions;
   comparison: ReturnType<typeof createCandidateComparison>;
+  diagnosisRuns: Pick<DiagnosisTaskService, 'listRuns' | 'getRun'>;
   diagnose(context: WorkspaceContext, id: string): Promise<OptimizationDiagnosis>;
   complete(context: WorkspaceContext, prompt: string): Promise<{ text: string } | undefined>;
   runtime?: AgentTaskRuntime;
@@ -75,12 +82,6 @@ export function composeOptimizationCandidates(options: {
     }
     return { cases: plan.cases, evaluators: plan.evaluators, runtimeVersion: plan.runtimeVersion ?? runtime.version, sourceId: id };
   }
-  async function checkStaticSource(context: WorkspaceContext, name: string, version: number, id: string) {
-    const prior = await options.quality.get(context, id);
-    if (prior.kind !== 'static' || prior.asset.name !== name || prior.asset.version !== version) {
-      throw error('CANDIDATE_SOURCE_INVALID', 'The selected static assessment is for another Skill or version.');
-    }
-  }
   function assertNoCredentials(input: ReturnType<typeof snapshots>) {
     if (scanWorkbenchStatic(input.original).redacted.size || scanWorkbenchStatic(input.files).redacted.size) {
       throw error('CANDIDATE_CONTAINS_CREDENTIALS', 'Remove embedded credentials from both Skill snapshots before using a model.');
@@ -92,10 +93,7 @@ export function composeOptimizationCandidates(options: {
     assertNoCredentials(input);
     return comparison.compare(context, input, await source(context, candidate.sourceExperimentId, candidate.name, candidate.baseVersion));
   }
-  const candidates = createSkillCandidates({
-    catalog: options.catalog, records: options.records, getSession: options.sessions.getSession, diagnose: options.diagnose,
-    inspect: scanWorkbenchStatic,
-    async generate(context, input) {
+  const generate: SkillCandidateOptions['generate'] = async (context, input) => {
       assertNoCredentials({ original: input.original, files: {}, originalDigest: '', candidateDigest: '' });
       const source = JSON.stringify(input);
       if (Buffer.byteLength(source) > 512 * 1024) throw error('CANDIDATE_INPUT_TOO_LARGE', 'The diagnosis and Skill exceed the model input limit.');
@@ -107,19 +105,39 @@ export function composeOptimizationCandidates(options: {
       ].join('\n'));
       if (!response) throw error('MODEL_REQUIRED', 'Configure a model to propose an optimization candidate.', 'unavailable');
       return proposedDraft(response.text, input.original);
+  };
+  const traceReviews = createTraceSkillReviews({ records: options.workbench.traceReviews,
+    experiments: options.experiments, readPlan: options.readExperimentPlan });
+  const sourceReplay = createSourceReplay(options.workbench, {
+    datasets: options.datasets, targets: options.skillTargets, readOrdinary: traceReviews.replay,
+  });
+  const readProof: SkillCandidateOptions['queue']['read'] = async (context, candidateId, proofId) => {
+    const task = await tasks.read(context, proofId.startsWith('source-retest-') ? verificationKind : kind, proofId);
+    return task?.scopeKey === candidateId ? {
+      id: task.id, state: task.state, result: task.result as CandidateRetest | undefined, error: task.error,
+    } : undefined;
+  };
+  const verification = createSourceVerification({
+    ...createDiagnosisPointReader({ catalog: options.catalog, runs: options.diagnosisRuns, evidence: diagnosisOptimizationEvidence }),
+    readProof,
+    records: options.records, runtime: {
+      ...sourceReplay,
+      diagnosisSource: (context, id, asset) => isOrdinaryExperimentId(id)
+        ? traceReviews.diagnosisSource(context, id, asset) : sourceReplay.diagnosisSource(context, id),
+      source: (context, id, asset) => asset && isOrdinaryExperimentId(id)
+        ? traceReviews.source(context, id, asset) : sourceReplay.source(context, id),
+    }, catalog: options.catalog, generate, inspect: scanWorkbenchStatic,
+    assertSafe: files => assertNoCredentials({ files, original: {}, originalDigest: '', candidateDigest: '' }),
+    async enqueue(db, context, id, key, fingerprint) {
+      const job = await tasks.enqueueIn(db, context, { id: 'source-retest-' + randomUUID(), key, fingerprint,
+        kind: verificationKind, scopeKey: id, serialKey: id, input: {}, view: {} });
+      return { id: job.id, state: job.state };
     },
-    async inspectSource(context, name, input) {
-      if (input.sourceExperimentId) {
-        await source(context, input.sourceExperimentId, name, input.baseVersion);
-        return true;
-      }
-      if (input.staticEvaluationId) {
-        await checkStaticSource(context, name, input.baseVersion, input.staticEvaluationId);
-        return true;
-      }
-      return input.sourceKind === 'evaluation' &&
-        (await options.quality.list(context, { kind: 'static', asset: { name, version: input.baseVersion }, limit: 1 })).length > 0;
-    },
+  });
+  const candidates = createSkillCandidates({
+    catalog: options.catalog, records: options.records, diagnose: options.diagnose,
+    inspect: scanWorkbenchStatic,
+    generate,
     async retest(context, candidate) {
       if (candidate.sourceExperimentId) return retestFromSource(context, candidate);
       const base = scanWorkbenchStatic(candidate.original);
@@ -145,12 +163,7 @@ export function composeOptimizationCandidates(options: {
         });
         return { id: job.id, active: true };
       },
-      async read(context, candidateId, proofId) {
-        const task = await tasks.read(context, kind, proofId);
-        return task?.scopeKey === candidateId ? {
-          id: task.id, state: task.state, result: task.result as CandidateRetest | undefined, error: task.error,
-        } : undefined;
-      },
+      read: readProof,
       async latest(context, id) {
         const [task] = await tasks.list(context, kind, id, 1);
         return task && { id: task.id, state: task.state, result: task.result as CandidateRetest | undefined, error: task.error };
@@ -163,5 +176,12 @@ export function composeOptimizationCandidates(options: {
       return comparison.compare({ ...context, principalId: task.ownerId }, snapshots, plan);
     },
   };
-  return { candidates, handlers, retestFromSource };
+  const verificationHandlers = {
+    [verificationKind](context: WorkspaceContext, task: { id: string; ownerId: string; scopeKey: string }) {
+      return verification.run({ ...context, principalId: task.ownerId }, task.scopeKey, task.id);
+    },
+  };
+  return { candidates: { ...candidates, listDiagnosisPoints: verification.listDiagnosisPoints,
+    proposeFromExperiments: verification.proposeFromExperiments,
+    verifyFromExperiments: verification.verifyFromExperiments }, handlers, verificationHandlers, retestFromSource };
 }

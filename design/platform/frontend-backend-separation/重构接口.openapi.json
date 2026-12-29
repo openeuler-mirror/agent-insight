@@ -3676,7 +3676,7 @@
           "优化"
         ],
         "operationId": "ListSkillSessions",
-        "description": "按调用者与项目授权。generator 包含消息；opt 保留 skillName/baseVersion 筛选、消息与迭代；workbench 保留工作台投影。各 kind 元素字段待逐项冻结。",
+        "description": "查询当前用户在本项目中的 Skill 生成会话，按更新时间倒序排列。",
         "parameters": [
           {
             "name": "projectId",
@@ -3693,26 +3693,8 @@
             "schema": {
               "type": "string",
               "enum": [
-                "generator",
-                "opt",
-                "workbench"
+                "generator"
               ]
-            }
-          },
-          {
-            "name": "skillName",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "baseVersion",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer"
             }
           }
         ],
@@ -3731,9 +3713,7 @@
                     "kind": {
                       "type": "string",
                       "enum": [
-                        "generator",
-                        "opt",
-                        "workbench"
+                        "generator"
                       ]
                     },
                     "sessions": {
@@ -3759,9 +3739,7 @@
           }
         },
         "x-source-operations": [
-          "GET /api/skill-generator/sessions",
-          "GET /api/skill-opt/sessions",
-          "GET /api/skill-workbench/sessions"
+          "GET /api/skill-generator/sessions"
         ]
       }
     }

@@ -32,6 +32,6 @@
 | 观测 | [列表、详情和导入](../../../apps/server/rest-interfaces/observation/observation.openapi.json) · [标签](../../../apps/server/rest-interfaces/observation/trace-tags.openapi.json) |
 | 评测 | [评测](../../../apps/server/rest-interfaces/evaluation/evaluation.openapi.json) · [自定义评估器](../../../apps/server/rest-interfaces/evaluation/custom-evaluators.openapi.json) · [实验管理](../../../apps/server/rest-interfaces/evaluation/experiment-management.openapi.json) |
 | 诊断 | [Trace 诊断](../../../apps/server/rest-interfaces/diagnosis/diagnosis.openapi.json) · [用例诊断](../../../apps/server/rest-interfaces/diagnosis/experiment-case-diagnosis.openapi.json) |
-| Skill | [工作台](../../../apps/server/rest-interfaces/optimization/skill-workbench.openapi.json) · [候选](../../../apps/server/rest-interfaces/optimization/skill-candidates.openapi.json) · [静态评估](../../../apps/server/rest-interfaces/evaluation/workbench-evaluation.openapi.json) |
+| Skill | [Skill 库](../../../apps/server/rest-interfaces/optimization/skill-library.openapi.json) · [候选](../../../apps/server/rest-interfaces/optimization/skill-candidates.openapi.json) · [静态评估](../../../apps/server/rest-interfaces/evaluation/workbench-evaluation.openapi.json) |
 
 逐操作查看认证、参数和实现状态。只定义契约的操作不能作为已开放接口使用。

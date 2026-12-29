@@ -16,7 +16,7 @@ const traceReadTimeoutMs = 10_000;
 const evaluationBudgetPerItemMs = 90_000;
 
 export function queueHarborAdditionalEvaluation(row: NativeBenchmarkCase, plan: BenchmarkPlan, now: number) {
-  if (row.harborAnchorId && (plan.additionalEvaluators?.length || row.enterpriseTrace) && !row.additionalEvaluation) {
+  if ((row.harborAnchorId || plan.adapterKey !== 'harbor') && (plan.additionalEvaluators?.length || row.enterpriseTrace) && !row.additionalEvaluation) {
     row.additionalEvaluation = { state: 'pending', startedAt: now, traceDeadline: now + traceWaitMs, results: [], traceOnly: !plan.additionalEvaluators?.length };
     row.availableAt = now;
   }
@@ -43,7 +43,7 @@ export function restartHarborAdditionalEvaluation(row: NativeBenchmarkCase, work
 
 export function unsupportedHarborEvaluator(evaluators: EvaluatorRegistry, ref: EvaluatorRef, officialKey: string) {
   const evaluator = evaluators.get(ref);
-  return ref.key === officialKey || ref.key.startsWith('benchmark:') || !evaluator || evaluator.required.includes('reference');
+  return ref.key === officialKey || ref.key === 'skill-trigger-analyzer' || ref.key.startsWith('benchmark:') || !evaluator || evaluator.required.includes('reference');
 }
 
 function sameEvaluator(left: EvaluatorRef, right: EvaluatorRef) {

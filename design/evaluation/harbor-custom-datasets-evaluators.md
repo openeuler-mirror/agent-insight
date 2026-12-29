@@ -30,7 +30,7 @@ flowchart TB
 - **作答 Trial** 使用客户端的 `NativeEnvironment` 和已发现的 Agent，关闭 Verifier。Linux、macOS 客户端需要 Harbor，普通实验本机作答无需 Docker。
 - **评分 Trial** 在服务端用 Docker 启动独立的 Verifier 容器。同一道题本轮待评的各项共用一个评分 Trial，分别返回结果。
 
-本文以普通实验为主。Skill 工作台的用例分析和 A/B 测试也复用这套机制。Harbor Benchmark 保留题包自带的官方评分，平台选择的追加评估器走上述服务端评分流程。详见 [Benchmark 追加评估器](harbor-job.md#追加评估器)。
+本文以普通实验为主。指定 Skill 版本作答时也复用这套机制。要比较不同版本，可分别运行同一评测集，在实验列表选择[实验对比](dataset-parity.md#实验对比与-skill-验证)。Harbor Benchmark 保留题包自带的官方评分，平台选择的追加评估器走上述服务端评分流程。详见 [Benchmark 追加评估器](harbor-job.md#追加评估器)。
 
 ## 3. 整体架构与执行流程
 

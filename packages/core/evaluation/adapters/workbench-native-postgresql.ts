@@ -3,10 +3,12 @@ import { registerTransactions } from '../../foundation/storage/runtime/operation
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
 import type { ReadSession, TransactionRunner, WriteSession } from '../../foundation/storage/interfaces/transactional/session';
-import type { WorkbenchAsset, WorkbenchSession } from '../interfaces/workbench-evaluation-service';
+import type { WorkbenchAsset } from '../interfaces/workbench-evaluation-service';
+import type { ScoreExperimentCase } from '../interfaces/experiment-service';
+import { linkFindingTraces } from '../application/optimization-source';
 import { nextWorkbenchWork } from '../application/workbench-native-records';
 import type {
-  NativeWorkbenchExperiment, WorkbenchClaim, WorkbenchOperation, WorkbenchTransactionalRecords,
+  NativeWorkbenchExperiment, TraceSkillReview, WorkbenchClaim, WorkbenchOperation, WorkbenchTransactionalRecords,
 } from '../interfaces/internal/workbench-native-records';
 import { workbenchError } from '../validation/workbench-evaluation-input';
 
@@ -24,22 +26,22 @@ const opValues = (key: StoredOp) => [...ownedValues(key), key.key];
 const missing = () => workbenchError('WORKBENCH_RESOURCE_NOT_FOUND', 'Workbench resource not found.', 'not-found');
 const conflict = () => workbenchError('WORKBENCH_IDEMPOTENCY_CONFLICT', 'The operation key was used with a different request.', 'conflict');
 
-const sessions = 'evaluation_workbench_sessions';
+type ReviewScope = Owner & { skillDigest: string; id?: string };
+const traceReviews = statement<'read', ReviewScope, Row & { name: string; evidence_json: string | null }>('read', 'workbench.trace-reviews',
+  `SELECT r.body_json, e.name, e.view_plan_json::json->>'evidence' AS evidence_json
+   FROM evaluation_trace_skill_reviews r JOIN evaluation_experiments e
+   ON e.project_id=r.project_id AND e.workspace_id=r.workspace_id AND e.owner_id=r.owner_id AND e.experiment_id=r.experiment_id
+   WHERE r.project_id=$1 AND r.workspace_id=$2 AND r.owner_id=$3 AND r.stale=0 AND r.skill_digest=$4 AND ($5::text IS NULL OR r.experiment_id=$5)
+   AND e.deleted_at IS NULL AND e.state='completed' ORDER BY e.created_at DESC, e.experiment_id DESC LIMIT 200`,
+  key => [...ownedValues(key), key.skillDigest, key.id ?? null]);
+const saveReview = statement<'write', ReviewScope & { review: TraceSkillReview }, never>('write', 'workbench.save-trace-review',
+  `INSERT INTO evaluation_trace_skill_reviews(project_id,workspace_id,owner_id,skill_digest,experiment_id,body_json)
+   VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT (project_id,workspace_id,owner_id,skill_digest,experiment_id)
+   DO UPDATE SET body_json=excluded.body_json,stale=0`,
+  key => [...ownedValues(key), key.skillDigest, key.review.experiment.id, JSON.stringify(key.review)]);
+
 const experiments = 'evaluation_workbench_experiments';
 const operations = 'evaluation_workbench_operations';
-const ownedSession = 'SELECT body_json FROM ' + sessions + ' WHERE ' + owned + ' AND session_id=$4';
-const readSession = statement<'read', Key, Row>('read', 'workbench.get-session', ownedSession, keyValues);
-const lockSession = statement<'lock', Key, Row>('lock', 'workbench.lock-session', ownedSession, keyValues);
-const sessionList = statement<'read', Owner & { diagnosisId?: string }, Row>('read', 'workbench.list-sessions',
-  'SELECT body_json FROM ' + sessions + ' WHERE ' + owned +
-  " AND ($4::text IS NULL OR body_json::jsonb->>'diagnosisId'=$4) ORDER BY updated_at DESC,session_id DESC LIMIT 200",
-  query => [...ownedValues(query), query.diagnosisId ?? null]);
-const createSession = statement<'write', Key & { session: WorkbenchSession }, never>('write', 'workbench.create-session',
-  'INSERT INTO ' + sessions + '(project_id,workspace_id,owner_id,session_id,body_json) VALUES($1,$2,$3,$4,$5)',
-  key => [...keyValues(key), JSON.stringify(key.session)]);
-const saveSession = statement<'write', Key & { session: WorkbenchSession }, never>('write', 'workbench.update-session',
-  'UPDATE ' + sessions + ' SET body_json=$5,updated_at=clock_timestamp() WHERE ' + owned + ' AND session_id=$4',
-  key => [...keyValues(key), JSON.stringify(key.session)]);
 const oneExperiment = 'SELECT body_json FROM ' + experiments + ' WHERE ' + owned + ' AND experiment_id=$4';
 const readExperiment = statement<'read', Key, Row>('read', 'workbench.get-experiment', oneExperiment, keyValues);
 const lockExperiment = statement<'lock', Key, Row>('lock', 'workbench.lock-experiment', oneExperiment, keyValues);
@@ -48,6 +50,11 @@ const experimentList = statement<'read', Owner & { name: string; version: number
   " AND body_json::json->'asset'->>'name'=$4 AND CAST(body_json::json->'asset'->>'version' AS text)=$5" +
   " AND COALESCE(CAST(body_json::json->>'deleted' AS text),'false') IN ('false','0') ORDER BY created_at DESC,experiment_id DESC LIMIT 200",
   key => [...ownedValues(key), key.name, String(key.version)]);
+const catalogList = statement<'read', Owner & { ids?: readonly string[] }, Row>('read', 'workbench.list-catalog',
+  'SELECT body_json FROM ' + experiments + ' WHERE ' + owned +
+  " AND COALESCE(CAST(body_json::json->>'deleted' AS text),'false') IN ('false','0')" +
+  ' AND ($4::varchar[] IS NULL OR experiment_id=ANY($4::varchar[])) ORDER BY created_at DESC,experiment_id DESC',
+  key => [...ownedValues(key), key.ids ?? null]);
 const insertExperiment = statement<'write', StoredExperiment, never>('write', 'workbench.create-experiment',
   'INSERT INTO ' + experiments + '(project_id,workspace_id,owner_id,experiment_id,body_json,due_at) VALUES($1,$2,$3,$4,$5,$6)',
   key => [...keyValues(key), JSON.stringify(key.experiment), nextWorkbenchWork(key.experiment)], { utcParams: [6] });
@@ -99,18 +106,6 @@ async function saveReceipt<R>(session: WriteSession, operation: StoredOp, result
 
 export function createWorkbenchRecords(runner: TransactionRunner<WorkspaceContext>): WorkbenchTransactionalRecords {
   const storage = registerTransactions(runner, 'workspace', 'evaluation.workbench');
-  async function createSessionIn(db: WriteSession, context: WorkspaceContext, session: WorkbenchSession) {
-    await db.execute(createSession, { ...owner(context), id: session.id, session });
-    return session;
-  }
-  const createSessionOperation = storage.transaction('create-session', createSessionIn);
-  const listSessionsOperation = storage.snapshot('list-sessions',
-    async (db, context, diagnosisId?: string) =>
-      (await db.query(sessionList, { ...owner(context), diagnosisId })).map(parsed<WorkbenchSession>));
-  async function getSessionIn(db: ReadSession, context: WorkspaceContext, id: string) {
-    return parsed<WorkbenchSession>((await db.query(readSession, { ...owner(context), id }))[0]);
-  }
-  const getSessionOperation = storage.snapshot('get-session', getSessionIn);
   const createExperimentOperation = storage.transaction('create-experiment',
     async (db, _context, scope: Owner, operation: WorkbenchOperation, experiment: NativeWorkbenchExperiment) => {
       const result = await saveReceipt(db, { ...scope, ...operation }, experiment);
@@ -152,16 +147,6 @@ export function createWorkbenchRecords(runner: TransactionRunner<WorkspaceContex
       else await db.execute(saveExperiment, { ...key, experiment });
       return true;
     });
-  const updateSessionOperation = storage.transaction('update-session', async <R>(
-    db: WriteSession, context: WorkspaceContext, id: string,
-    update: (session: WorkbenchSession) => { session: WorkbenchSession; result: R },
-  ) => {
-    const key = { ...owner(context), id };
-    const [row] = await db.lockRows(lockSession, key, 'exclusive');
-    const result = update(parsed<WorkbenchSession>(row));
-    await db.execute(saveSession, { ...key, session: result.session });
-    return result.result;
-  });
   const replayOperation = storage.snapshot('replay-operation',
     <R>(db: ReadSession, context: WorkspaceContext, operation: WorkbenchOperation) =>
       replay<R>(db, { ...owner(context), ...operation }));
@@ -185,19 +170,30 @@ export function createWorkbenchRecords(runner: TransactionRunner<WorkspaceContex
   });
 
   return {
-    createSessionIn, getSessionIn,
-    async createSession(context, session) {
-      await createSessionOperation(context, session);
-      return session;
+    traceReviews: {
+      list: storage.snapshot('trace-reviews', async (db, context, skillDigest: string, id?: string) =>
+        (await db.query(traceReviews, { ...owner(context), skillDigest, id })).map(row => {
+          const review = parsed<TraceSkillReview>(row);
+          const points = review.experiment.review;
+          // Historical snapshots may contain raw case inputs from the retired case selector.
+          if (points && 'failedCases' in points) delete points.failedCases;
+          if (points?.findings.length) {
+            const evidence: ScoreExperimentCase[] = row.evidence_json ? JSON.parse(row.evidence_json) : [];
+            points.findings = linkFindingTraces(points.findings, new Map(evidence.map(item => [item.caseId, item.traceId])));
+          }
+          return { ...review, experiment: { ...review.experiment, name: row.name } };
+        })),
+      save: storage.transaction('save-trace-review', async (db, context, skillDigest: string, review: TraceSkillReview) => {
+        await db.execute(saveReview, { ...owner(context), skillDigest, review });
+      }),
     },
-    listSessions: listSessionsOperation,
-    getSession: getSessionOperation,
-    updateSession: updateSessionOperation,
     operation: replayOperation,
     createExperiment(context, experiment, operation) {
       const scope = owner(context);
       return createExperimentOperation(context, scope, operation, experiment);
     },
+    listCatalog: storage.snapshot('list-catalog', async (db, context, ids?: readonly string[]) =>
+      (await db.query(catalogList, { ...owner(context), ids })).map(parsed<NativeWorkbenchExperiment>)),
     listExperiments: listExperimentsOperation,
     getExperiment: getExperimentOperation,
     changeExperiment: changeExperimentOperation,

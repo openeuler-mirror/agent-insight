@@ -1,3 +1,4 @@
+import { ChoiceSelect } from '@/components/shared/ui/choice-select';
 import { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { useI18n } from '@/i18n/provider';
@@ -63,10 +64,11 @@ export function DatasetToolCatalog({ name, label, value }: { name: string; label
                     <Input className="mt-1" value={parameter.name} required onChange={event => update({ name: event.target.value })} />
                   </label>
                   <label>{t('evaluation.datasetToolEditor.argumentType')}
-                    <select className={control} value={parameter.type} disabled={!editable} onChange={event => update({ type: event.target.value })}>
+                    <ChoiceSelect label={t('evaluation.datasetToolEditor.argumentType')} className="mt-1 w-full" value={parameter.type} disabled={!editable}
+                      onValueChange={nextValue => update({ type: nextValue })}>
                       <option value="">{t(keyPrefix + 'preserveType')}</option>
                       {catalogParameterTypes.map(type => <option key={type} value={type}>{t(keyPrefix + 'type.' + type)}</option>)}
-                    </select>
+                    </ChoiceSelect>
                   </label>
                 </div>
                 <label>{t(keyPrefix + 'parameterDescription')}

@@ -59,7 +59,7 @@ function clausesOf(value: string | null): TraceSearchClause[] | undefined {
   });
 }
 
-const textKeys = ['executionId', 'taskId', 'traceId', 'query', 'framework', 'agentName', 'sourceKind', 'traceUser', 'model', 'skill', 'cursor'] as const;
+const textKeys = ['executionId', 'taskId', 'traceId', 'query', 'framework', 'agentName', 'sourceKind', 'traceUser', 'traceHost', 'model', 'skill', 'cursor'] as const;
 export function parseObservedExecutionQuery(params: URLSearchParams): ObservedExecutionQuery {
   const text = Object.fromEntries(textKeys.map(key => [key, params.get(key) ?? undefined])) as Partial<Record<typeof textKeys[number], string>>;
   const timeFrom = readDate(params.get('timeFrom'));

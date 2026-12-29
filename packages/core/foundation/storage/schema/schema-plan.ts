@@ -29,10 +29,16 @@ export function assertSchemaHistory(applied: readonly AppliedMigration[], requir
   }
 }
 
-// Only the migration runner can reconcile the pre-release Harbor numbering.
+// Only the migration runner can reconcile pre-release migration numbering.
 // Runtime schema checks must still reject a database missing the session migration.
 export function transactionalUpgrade(applied: readonly AppliedMigration[], plan: readonly SchemaMigration[]) {
   const index = plan.findIndex(step => step.version === '073-account-session-deadlines.sql');
+  const oldReview = '073-trace-skill-reviews.sql';
+  const review = plan[index + 3];
+  if (index >= 0 && applied[index]?.version === oldReview && review?.version === '076-trace-skill-reviews.sql') {
+    assertSchemaHistory(applied, [...plan.slice(0, index), { ...review, version: oldReview }]);
+    return { renames: [{ ...applied[index], to: review.version }], pending: [...plan.slice(index, index + 3), ...plan.slice(index + 4)] };
+  }
   const oldVersions = ['073-device-result-saved.sql', '074-experiment-trace-links.sql'];
   if (index >= 0 && applied[index]?.version === oldVersions[0] &&
       plan[index + 1]?.version === '074-device-result-saved.sql' &&

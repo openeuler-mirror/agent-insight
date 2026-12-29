@@ -46,10 +46,11 @@ export function TraceSpanBadge({ span, size = 'xs', className }: { span: Observa
   const kind = traceSpanKind(span);
   const label = traceTaskIteration(span) !== undefined ? t('observation.trace-timeline.kind-iteration')
     : kind === 'message' ? messageBadgeLabel(span, t) : ({
-    agent: 'AGENT', task: 'TASK', model: 'LLM', tool: 'TOOL', skill: 'SKILL', ras: 'RAS',
+    agent: t('common.agent'), task: 'TASK', model: 'LLM', tool: 'TOOL', skill: 'SKILL', ras: 'RAS',
     span: traceSpanIsChain(span) ? 'CHAIN' : 'SPAN',
   })[kind];
-  return <span className={cn('inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-sm border font-bold uppercase tracking-wider',
+  return <span className={cn('inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-sm border font-bold tracking-wider',
+    kind !== 'agent' && 'uppercase',
     size === 'sm' ? 'h-5 px-1.5 text-xs' : 'h-4 px-1 text-[10px]', SPAN_KIND_CLASSES[traceSpanVisualKind(span)].chip, className)}>{label}</span>;
 }
 

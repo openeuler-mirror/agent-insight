@@ -60,8 +60,8 @@ export function TraceListTable({ rows, loading, locale, emptyLabel, statusLabel 
                 <table style={{ width: '100%', minWidth: 920, borderCollapse: 'collapse', fontSize: 11.5, tableLayout: 'fixed' }}>
                     <thead>
                         <tr style={{ background: 'var(--background-secondary)', textAlign: 'left' }}>
-                            <Th width={120}>Trace ID</Th>
-                            <Th width={120}>Agent</Th>
+                            <Th width={120}>{ui('diagnosis.workspace.traceOrReport')}</Th>
+                            <Th width={120}>{ui('common.agent')}</Th>
                             <Th width={110}>{ui.label(statusLabel)}</Th>
                             <Th>{ui.label(locale === 'zh' ? ui("diagnosis.workbench.a8766fd548") : 'Task')}</Th>
                             <Th width={240}>{ui.label(locale === 'zh' ? ui("diagnosis.workbench.78220457f0") : 'Summary')}</Th>
@@ -129,7 +129,7 @@ function TraceListRow({ row, locale }: { row: TraceListItem; locale: string }) {
             <Td>
                 {row.href ? <Link href={row.href} title={ui.label(row.traceId)} onClick={event => event.stopPropagation()}
                     className="font-mono text-[10.5px] text-foreground-muted hover:underline">
-                    {ui.label(row.traceId.slice(0, 14) || '-')}
+                    {row.traceId ? ui.label(row.traceId.slice(0, 14)) : ui('diagnosis.workspace.viewReport')}
                 </Link> : <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--foreground-muted)' }}>
                     {ui.label(row.traceId.slice(0, 14) || '-')}
                 </span>}

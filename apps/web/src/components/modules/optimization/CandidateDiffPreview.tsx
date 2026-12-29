@@ -28,19 +28,19 @@ const viewModes: DiffMode[] = ['inline', 'split'];
 const lineNumberClass = 'w-9 shrink-0 select-none border-r border-border px-1 text-right text-foreground-muted';
 const rowLimit = 4000;
 
-export function CandidateDiffPreview({ files, expanded = false }: { files: CandidateFile[]; expanded?: boolean }) {
+export function CandidateDiffPreview({ files, expanded = false, editor = false }: { files: CandidateFile[]; expanded?: boolean; editor?: boolean }) {
   const { t } = useI18n();
   const [hasOpened, setHasOpened] = useState(false);
-  if (expanded) return <CandidateDiffFiles files={files} workbench />;
+  if (expanded) return <CandidateDiffFiles files={files} expanded />;
   return <details className="space-y-2 text-sm" onToggle={event => {
     if (event.currentTarget.open) setHasOpened(true);
   }}>
     <summary className="cursor-pointer font-medium">{t('optimization.skillCandidateRecords.viewFileChanges')}</summary>
-    {hasOpened && <CandidateDiffFiles files={files} />}
+    {hasOpened && <CandidateDiffFiles files={files} expanded={editor} />}
   </details>;
 }
 
-function CandidateDiffFiles({ files, workbench = false }: { files: CandidateFile[]; workbench?: boolean }) {
+function CandidateDiffFiles({ files, expanded = false }: { files: CandidateFile[]; expanded?: boolean }) {
   const { t, localeTag } = useI18n();
   const [requestedPath, chooseFile] = useState<string>();
   const [mode, setMode] = useState<DiffMode>('inline');
@@ -56,13 +56,13 @@ function CandidateDiffFiles({ files, workbench = false }: { files: CandidateFile
   const diff = selected.diff;
   const linePreview = diff ? <CandidateDiffLines key={selected.file.path} diff={diff} mode={mode} />
     : <CandidateDiffSources file={selected.file} />;
-  const showEditor = workbench && diff && diff.lines.length <= rowLimit && (diff.added > 0 || diff.removed > 0);
+  const showEditor = expanded && diff && diff.lines.length <= rowLimit && (diff.added > 0 || diff.removed > 0);
   return <section className="@container overflow-hidden rounded-md border border-border bg-card">
     <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
       <h5 className="font-medium">{t('optimization.skillCandidateRecords.diffVersionTitle')}</h5>
       <span className="text-xs text-foreground-muted">{filesLabel}</span>
     </header>
-    <div className={cn('grid min-w-0', workbench ? '@min-[500px]:grid-cols-[220px_minmax(0,1fr)]' :
+    <div className={cn('grid min-w-0', expanded ? '@min-[500px]:grid-cols-[220px_minmax(0,1fr)]' :
       '@min-[500px]:grid-cols-[minmax(0,11rem)_minmax(0,1fr)]')}>
       <nav aria-label={filesLabel} className="max-h-40 overflow-auto border-b border-border bg-background-secondary p-2 @min-[500px]:max-h-[360px] @min-[500px]:border-r @min-[500px]:border-b-0">
         {changes.map(({ file, diff }) => <button key={file.path} type="button" title={file.path}

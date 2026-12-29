@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Database, RefreshCw, Upload } from 'lucide-react';
+import { TraceSkillsVerification } from '@/components/modules/diagnosis/SkillsVerification';
 import { TraceRejudgePanel } from '@/components/modules/evaluation/TraceRejudgePanel';
 import { TraceBackflowNotice, TraceDatasetBackflow } from '@/components/modules/evaluation/TraceDatasetBackflow';
 import { TraceListTagCell } from './TraceListTagCell';
@@ -288,7 +289,7 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
             <Link href={spanHref(parentAgent)}><ArrowLeft className="size-3.5" aria-hidden />{translate('traceDetail.parent')}</Link>
           </Button>}
           <span className="h-5 w-px bg-border" aria-hidden />
-          {childAgent && <span className="rounded border border-primary-border bg-primary-subtle px-1.5 text-[10px] font-medium text-primary">SUB-AGENT</span>}
+          {childAgent && <span className="rounded border border-primary-border bg-primary-subtle px-1.5 text-[10px] font-medium text-primary">{translate('common.childAgent')}</span>}
           <span className="inline-flex items-center gap-1 font-mono text-xs text-foreground tabular-nums" title={initialTraceId}>
             <code aria-label="Trace ID">{initialTraceId.length > 15 ? initialTraceId.slice(0, 8) + '…' + initialTraceId.slice(-6) : initialTraceId}</code>
             <TraceCopy key={initialTraceId} value={initialTraceId} label={translate('traceDetail.copyId')} />
@@ -360,6 +361,7 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
         <h2 className="mb-2 shrink-0 text-sm font-semibold text-foreground">{translate('tracePage.executionTrace')}</h2>
         {detail && detail.spans.length > 0 ? <SmartViewerConfigProvider jsonCollapsed={framework?.trim().toLowerCase() === 'langfuse-langgraph' ? false : 2}>
           <TraceTimeline index={paneIndex} fullIndex={index} projectId={projectId} initialSpanId={initialSpanId} traceLatencyMs={traceLatency}
+          skillVerification={<TraceSkillsVerification projectId={projectId} executionId={focusedExecutionId ?? executionId} />}
           summaryTokens={childAgent ? undefined : detail.summaryTokens}
           recoveryScopes={recoveryScopes} recoveryArchiveComplete={!detail.nextSpanCursor && !detail.indexing} onAgentFocus={setFocusedAgentId}
           spanHref={spanHref} revision={detail.revision} loadSpanPage={detail.nextSpanCursor ? loadMoreSpans : undefined}

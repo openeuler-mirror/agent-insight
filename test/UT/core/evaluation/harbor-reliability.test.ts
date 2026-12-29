@@ -16,6 +16,7 @@ import type {
   BenchmarkCaseLocator, NativeBenchmarkCase, NativeBenchmarkExperiment, NativeBenchmarkRecords, NativeHarborPreparation,
   NativePreparationRecord,
 } from '../../../../packages/core/evaluation/interfaces/internal/benchmark-native-records';
+import { createBuiltinEvaluatorRegistry } from '../../../../extensions/evaluation/evaluators';
 import { createHarborAdditionalWorker, queueHarborAdditionalEvaluation } from '../../../../packages/core/evaluation/application/harbor-additional-evaluation';
 import { createNativeBenchmark } from '../../../../packages/core/evaluation/application/benchmark-native';
 import { freezeReliabilityConfig, supportsHarborReliability } from '../../../../packages/core/evaluation/application/harbor-reliability-catalog';
@@ -256,6 +257,7 @@ function createMemoryHarness(options: { requiredTimeoutSeconds?: number; maxSlot
       return name === 'example' && version === 3 ? { 'SKILL.md': 'pinned-secret-body', 'scripts/a.sh': 'echo hello' } : undefined;
     },
     reliabilityMaxSlots: options.maxSlots,
+    additionalEvaluation: { evaluators: createBuiltinEvaluatorRegistry(), freezeTrace: async () => undefined },
     harbor,
     devices: {
       async listRegistered() {
@@ -629,7 +631,21 @@ test('native Harbor reliability validates creation constraints, runs slots, pers
     { kind: 'harbor-prepare', reliability: { protocol: 'harbor-reliability/v1', catalogVersion: 'other' } }, 'needs_action');
   assert.equal(preparations.get(mismatched.taskId)?.preparation.issues[0]?.code, 'DEVICE_HARBOR_RELIABILITY_VERSION_MISMATCH');
 
-  // 1. Additional evaluators forbidden
+  // 1. Compatible built-ins are allowed alongside the official reliability evaluator.
+  assert.equal(dataset.benchmark.supportsAdditionalEvaluators, true);
+  const extraSelection = { ...baseSelection, reliability: { classes: ['FAULT'] } };
+  const extraEnv = await readyPrep('req-extra-builtin', extraSelection);
+  const builtin = { key: 'preset-conversation-rules', version: '1.0.0' };
+  const withBuiltin = await service.create(context, {
+    name: 'Additional built-in',
+    plan: { ...extraSelection, mode: 'benchmark', adapterKey: 'harbor', evaluatorKey: 'harbor',
+      dataset: { id: dataset.id, revision: dataset.revision, digest: dataset.digest },
+      environment: extraEnv, additionalEvaluators: [builtin] },
+  }, 'k-extra-builtin');
+  assert.equal(withBuiltin.plan.evaluatorKey, 'harbor');
+  assert.deepEqual(withBuiltin.plan.additionalEvaluators, [builtin]);
+
+  // An unregistered evaluator remains invalid.
   const badExtraEnv = await readyPrep('req-extra-eval', { ...baseSelection, reliability: { classes: ['FAULT'] } });
   await assert.rejects(() => service.create(context, {
     name: 'Extra evaluator',
@@ -640,7 +656,7 @@ test('native Harbor reliability validates creation constraints, runs slots, pers
       additionalEvaluators: [{ key: 'task-completion', version: '1' }],
       reliability: { classes: ['FAULT'] },
     },
-  }, 'k-extra'), (err: unknown) => err instanceof ApplicationError && err.definition.code === 'RELIABILITY_ADDITIONAL_EVALUATORS_UNSUPPORTED');
+  }, 'k-extra'), (err: unknown) => err instanceof ApplicationError && err.definition.code === 'BENCHMARK_ADDITIONAL_EVALUATOR_INVALID');
 
   // 2. Reject generic OpenCode before scheduling any device preparation.
   for (const reliability of [undefined, { classes: ['FAULT'] }]) {
@@ -689,7 +705,9 @@ test('native Harbor reliability validates creation constraints, runs slots, pers
     },
   }, 'k-valid');
 
-  assert.equal((await service.listExperiments(context, [created.id]))[0].listSummary?.caseCount, 8);
+  const listed = async (id = created.id) => (await service.listExperiments(context, [id]))[0].listSummary!;
+  assert.equal((await listed()).caseCount, 8);
+  assert.equal((await listed()).overallScore, null);
   const draftReport = await service.report(context, created.id, {});
   assert.equal(draftReport.progress.total, 8);
 
@@ -737,6 +755,19 @@ test('native Harbor reliability validates creation constraints, runs slots, pers
   assert.ok(fullReport.reliability);
   assert.equal(fullReport.reliability.consistency.OUTC.value, 1);
   assert.equal(fullReport.reliability.robustness.FAULT.value, 0.5);
+  assert.equal((await listed()).overallScore, 75);
+  // An extra evaluator scoring every trial zero must not lower the list's reliability.
+  const mixed = await records.getExperiment(context, created.id);
+  const mixedRows = await records.listCases(context, created.id);
+  mixed.experiment.id = 'benchmark-native-mixed';
+  mixed.experiment.plan.additionalEvaluators = [builtin];
+  for (const row of mixedRows) {
+    row.additionalEvaluation = { state: 'completed', traceDeadline: 0, results: [
+      { caseId: row.result.caseId, evaluator: builtin, status: 'scored', score: 0, minimum: 0, maximum: 100 },
+    ] };
+  }
+  await records.create(context, mixed, 'mixed', 'mixed', mixedRows);
+  assert.equal((await listed(mixed.experiment.id)).overallScore, 75);
   assert.equal(fullReport.cases[0].datasetCaseId, 'harbor-1');
   assert.equal(fullReport.cases[0].canDelete, false);
   assert.equal(fullReport.cases[0].reliability?.condition, 'normal');
@@ -764,6 +795,8 @@ test('native Harbor reliability validates creation constraints, runs slots, pers
     assert.equal(qualityReport.reliability!.consistency[metric].value, 1, metric);
   }
   assert.equal(qualityReport.reliability!.robustness.FAULT.value, null);
+  assert.equal(qualityReport.metrics.averageScore.value, 50);
+  assert.equal((await listed()).overallScore, 100);
   assert.ok(qualityReport.reliability!.conditions.every(row => row.tasks === 0));
 
   for (const item of normalRuns) {
@@ -777,6 +810,7 @@ test('native Harbor reliability validates creation constraints, runs slots, pers
   const earlyFailureReport = await service.report(context, created.id, {});
   assert.equal(earlyFailureReport.reliability!.consistency.RES.value, null);
   assert.equal(earlyFailureReport.reliability!.reliability.value, null);
+  assert.equal((await listed()).overallScore, null);
 
   for (const item of normalRuns) {
     const locator = (await records.lookup(context.projectId, 'execution', item.execution.runId))!;

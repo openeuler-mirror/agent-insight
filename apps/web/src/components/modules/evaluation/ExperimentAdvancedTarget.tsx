@@ -3,7 +3,7 @@
 import { useEffect } from 'react';
 import type { ExecutionLimits, ExecutionTarget } from '@/lib/api/modules/evaluation/evaluation';
 import type { DeviceSelection, ExperimentAgent, ExperimentAgentTarget } from '@/lib/api/modules/evaluation/evaluation-requests';
-import { experimentAgentKey } from '@/lib/modules/evaluation/experiment-agent-choices';
+import { experimentAgentKey, supportsDatasetExecution } from '@/lib/modules/evaluation/experiment-agent-choices';
 import { useI18n } from '@/i18n/provider';
 import { ExperimentExecutionFields } from './ExperimentExecutionFields';
 
@@ -19,15 +19,15 @@ function selectDevice(target: ExperimentAgentTarget, model?: string): Device {
 }
 
 export function ExperimentAdvancedTarget({ agents, servers, scopedAgent, scopedHarness, limits, reliability, server, device,
-  onChange, concurrency, onConcurrency, timeout, onTimeout }: {
+  onChange, concurrency, onConcurrency, timeout, onTimeout, timeoutError }: {
   limits: ExecutionLimits; agents?: ExperimentAgent[]; servers: ExecutionTarget[]; scopedAgent: string; scopedHarness?: string; reliability: boolean;
   server: string; device?: Device; onChange(server: string, device?: Device): void;
-  concurrency: number; onConcurrency(value: number): void; timeout: string; onTimeout(value: string): void;
+  concurrency: number; onConcurrency(value: number): void; timeout: string; onTimeout(value: string): void; timeoutError?: string;
 }) {
   const { t } = useI18n();
   const targets = agents?.flatMap(entry => entry.targets.filter(target =>
     (scopedHarness ? experimentAgentKey(target.platform, target.agent) === experimentAgentKey(scopedHarness, scopedAgent) : entry.name === scopedAgent) &&
-    (reliability ? target.supportsFaultInjection : target.supportsGenericTrace))) ?? [];
+    supportsDatasetExecution(target, reliability))) ?? [];
   const value = device ? deviceId(device.targetKey, device.selection) : server;
   const selected = targets.find(item => deviceId(item.targetKey, item) === value);
   const available = selected || servers.some(item => item.key === server);
@@ -62,6 +62,6 @@ export function ExperimentAdvancedTarget({ agents, servers, scopedAgent, scopedH
       onChange: id => { if (selected) onChange('', selectDevice(selected, id)); } }}
     concurrency={concurrency} onConcurrency={onConcurrency} maxConcurrency={limits.maxConcurrency}
     timeoutLabel={t('evaluation.benchmarkExperimentForm.agentTimeoutSeconds')} timeout={timeout} onTimeout={onTimeout}
-    minTimeout={limits.minTimeoutSeconds} maxTimeout={limits.maxTimeoutSeconds}
+    minTimeout={limits.minTimeoutSeconds} maxTimeout={limits.maxTimeoutSeconds} timeoutError={timeoutError}
     hint={t('evaluation.experimentForm.executionTimeoutHint', { min: limits.minTimeoutSeconds, max: limits.maxTimeoutSeconds })} />;
 }

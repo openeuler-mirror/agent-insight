@@ -244,8 +244,8 @@ export function TraceListTable({ projectId, items, loading, total, selection, sh
         const multiAgent = new Set(item.agents?.filter(Boolean)).size > 1;
         return <div className="flex flex-wrap gap-1">
           {item.isSubagent ? <span title={item.subagentName || item.subagentType}
-            className="rounded-sm border border-primary-border bg-primary-subtle px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-primary">SUB</span>
-            : multiAgent && <TraceSystemTag icon={Users} accent>Multi-Agent</TraceSystemTag>}
+            className="rounded-sm border border-primary-border bg-primary-subtle px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-primary">{t('common.childAgent')}</span>
+            : multiAgent && <TraceSystemTag icon={Users} accent>{t('common.multiAgent')}</TraceSystemTag>}
           {!!item.skills?.some(Boolean) && <TraceSystemTag icon={Layers} accent>Skills</TraceSystemTag>}
           <TraceFrameworkTag framework={item.framework} />
         </div>;

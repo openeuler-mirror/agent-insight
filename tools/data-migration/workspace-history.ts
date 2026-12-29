@@ -1,6 +1,4 @@
 import { benchmarkFingerprint as fingerprint } from '../../packages/core/evaluation/application/benchmark';
-import { createWorkbenchRecords } from '../../packages/core/evaluation/adapters/workbench-native-postgresql';
-import type { WorkbenchSession } from '../../packages/core/evaluation/interfaces/workbench-evaluation-service';
 import type { WorkspaceContext } from '../../packages/core/foundation/common/context/call-context';
 import type { TransactionRunner } from '../../packages/core/foundation/storage/interfaces/transactional/session';
 import { defineStatement } from '../../packages/core/foundation/storage/runtime/statements';
@@ -18,11 +16,17 @@ type Version = { version: number; files: SkillFiles; changeLog: string | null; c
 type Skill = { id: string; name: string; description: string; category: string; enabled: boolean; activeVersion: number;
   createdAt: string; updatedAt: string; versions: Version[] };
 type Base = { id: string; name: string; version: number };
+// The migration preserves the old serialized fields even though the application no longer serves these sessions.
+type HistoricalWorkbench = Head & {
+  files: SkillFiles; stage: 'empty' | 'ready' | 'busy'; source: 'management' | 'uploaded' | 'generated' | null;
+  activeView: 'detail' | 'evaluation' | 'experiment' | 'optimization';
+  generatorSessionId?: string; optSessionId?: string; base?: Base;
+};
 type Input =
   | { table: 'Skill'; value: Skill }
   | { table: 'PlaygroundSession'; value: Head & Pick<GeneratorRecord,'files'|'messages'> }
   | { table: 'SkillOptSession'; value: Head & Pick<StoredOptimizationSession,'messages'|'plan'> & { base: Base } }
-  | { table: 'SkillWorkbenchSession'; value: Head & Pick<WorkbenchSession,'files'|'stage'|'source'|'activeView'|'generatorSessionId'|'optSessionId'> & { base?: Base } };
+  | { table: 'SkillWorkbenchSession'; value: HistoricalWorkbench };
 type Receipt = { table: Input['table']; target: string; digest: string; skillName?: string; versions?: number[] };
 
 const statement = (name: string, sql: string, utcParams?: number[]) =>
@@ -41,13 +45,14 @@ const generator = statement('generator','INSERT INTO optimization_generator_sess
   'VALUES($1,$2,$3,$4,$5,$6,$6,$7,$8) ON CONFLICT DO NOTHING',[7]);
 const workbench = statement('workbench','INSERT INTO evaluation_workbench_sessions ' +
   '(project_id,workspace_id,owner_id,session_id,body_json,updated_at) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING',[6]);
+const readWorkbench = defineStatement<'read',string[],{body_json: string}>('read','witty.workspace.read-workbench',
+  'SELECT body_json FROM evaluation_workbench_sessions WHERE project_id=$1 AND workspace_id=$2 AND owner_id=$3 AND session_id=$4', args => args);
 
 export function workspaceHistory(runner: TransactionRunner<WorkspaceContext>, project: string) {
   const catalog = createSkillCatalogRecords(runner,project);
   const generators = createSkillGeneratorRecords(runner,project);
-  const optimizations = createSkillOptimizationSessionRecords(runner,catalog.publishOptimizationDraft);
-  const workbenches = createWorkbenchRecords(runner);
-  // Only resolve links to records just read back through the same owner's native adapter.
+  const optimizations = createSkillOptimizationSessionRecords(runner);
+  // Only resolve links to records just read back for the same owner.
   const confirmed = new Set<string>();
   const identity = (ctx: WorkspaceContext,id: string) => JSON.stringify([ctx.projectId,ctx.workspaceId,ctx.principalId,id]);
   const bases = new Map<string,SkillReference>();
@@ -68,7 +73,11 @@ export function workspaceHistory(runner: TransactionRunner<WorkspaceContext>, pr
       saved = [head.name,head.description,head.category,head.isUploaded,head.activeVersion,head.versions,versions];
     } else if (receipt.table === 'PlaygroundSession') saved = await generators.read(ctx,receipt.target);
     else if (receipt.table === 'SkillOptSession') saved = await optimizations.read(ctx,receipt.target);
-    else saved = await workbenches.getSession(ctx,receipt.target);
+    else {
+      const [row] = await runner.read(ctx, db => db.query(readWorkbench, [ctx.projectId,ctx.workspaceId,ctx.principalId,receipt.target]));
+      if (!row) throw Error('Historical workspace session missing');
+      saved = JSON.parse(row.body_json);
+    }
     if (fingerprint(saved) !== receipt.digest) throw Error('Historical workspace read-back differs');
   }
 
@@ -113,7 +122,7 @@ export function workspaceHistory(runner: TransactionRunner<WorkspaceContext>, pr
       const {base,...values}=item.value;
       if ((base && !bases.has(baseKey(ctx,base))) || [values.generatorSessionId,values.optSessionId].some(
         id=>id && !confirmed.has(identity(ctx,id)))) return;
-      const row: WorkbenchSession={...values,skillName:base?.name ?? null,workVersion:base?.version ?? null,messages:[],tasks:[]};
+      const row={...values,skillName:base?.name ?? null,workVersion:base?.version ?? null,messages:[],tasks:[]};
       receipt.digest=fingerprint(row);
       await runner.transaction(ctx,async db => { await db.execute(workbench,[...scope,row.id,JSON.stringify(row),row.updatedAt]); });
     }

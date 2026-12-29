@@ -213,59 +213,6 @@
         }
       }
     },
-    "/v1/projects/{projectId}/optimization/skill-library/{name}/optimization-points": {
-      "get": {
-        "operationId": "listSkillOptimizationPoints",
-        "x-implementation-status": "implemented",
-        "x-native-scope": "按版本读取静态检查问题与当前调用者的处理记录。实验评测问题的聚合待接入。",
-        "x-mock-scope": "EVALUATION_WORKBENCH_MOCK=1；仅限 Mock 样例 Skill 的静态质量问题。 OPTIMIZATION_WORKSPACE_MOCK=1；仅限当前项目调用者的模拟工作区。",
-        "summary": "查询指定 Skill 版本的优化点和证据",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/ProjectId"
-          },
-          {
-            "$ref": "#/components/parameters/SkillName"
-          },
-          {
-            "name": "version",
-            "in": "query",
-            "required": true,
-            "description": "Skill 版本号",
-            "schema": {
-              "type": "integer",
-              "format": "int32",
-              "minimum": 0
-            }
-          },
-          {
-            "name": "includeResolved",
-            "in": "query",
-            "required": false,
-            "description": "一并返回已优化的条目",
-            "schema": {
-              "type": "boolean",
-              "default": false
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OptimizationPoints"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Problem"
-          }
-        }
-      }
-    },
     "/v1/projects/{projectId}/optimization/candidates": {
       "post": {
         "operationId": "OptimizationService_propose",
@@ -338,7 +285,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Proposal"
+                "oneOf": [
+                  { "$ref": "#/components/schemas/Proposal" },
+                  { "$ref": "#/components/schemas/ExperimentProposal" }
+                ]
               },
               "examples": {
                 "from_diagnosis": {
@@ -356,8 +306,8 @@
           }
         },
         "summary": "创建优化候选",
-        "description": "根据已完成诊断及固定的 Skill 修订生成并保存候选。成功返回候选编号。",
-        "x-native-scope": "候选保存固定 Skill 文件和诊断来源。指定计划复测使用真实 Trace 对比输出或配置的 Skill 执行器及评估器。"
+        "description": "选择故障诊断报告或其中的具体建议，基于指定的 Skill 版本生成优化候选。服务端核验建议与 Skill 版本的关联，保存候选并返回编号。",
+        "x-native-scope": "新建候选只接受故障诊断来源。通过 sourcePoints 选取建议时，平台可复测已核实的关联实验。没有可复测实验时支持自行验证。"
       }
     },
     "/v1/projects/{projectId}/optimization/candidates/{candidateId}/retests": {
@@ -438,13 +388,16 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Retest"
+                "oneOf": [
+                  { "$ref": "#/components/schemas/Retest" },
+                  { "$ref": "#/components/schemas/ExperimentRetest" }
+                ]
               }
             }
           }
         },
         "summary": "按候选编号提交复测",
-        "x-native-scope": "候选保存固定 Skill 文件和诊断来源。指定计划复测使用真实 Trace 对比输出或配置的 Skill 执行器及评估器。"
+        "x-native-scope": "按来源实验复测时，选择全部可复测的关联实验。数据集实验沿用原配置，轨迹实验按确认的执行配置运行。已创建的历史任务可继续复测。"
       }
     }
   },
@@ -506,6 +459,81 @@
       }
     },
     "schemas": {
+      "ExperimentProposal": {
+        "type": "object",
+        "required": ["skill", "sourcePoints"],
+        "properties": {
+          "skill": {"$ref": "#/components/schemas/Asset"},
+          "verificationMode": {"type": "string", "enum": ["platform", "manual"], "description": "没有可重跑实验的建议支持自行验证。显式选择平台验证时，复测计划应逐个提供轨迹来源的执行配置。"},
+          "sourcePoints": {
+            "type": "array",
+            "description": "只接受故障诊断报告和建议序号组成的引用。服务端从报告读取建议及其关联实验。",
+            "items": {
+              "type": "object",
+              "required": ["diagnosisId", "findingIndex"],
+              "properties": {"diagnosisId": {"type": "string", "minLength": 1, "maxLength": 256}, "findingIndex": {"type": "integer", "minimum": 0, "description": "诊断建议的原始序号，从 0 开始。"}},
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 30,
+            "uniqueItems": true
+          },
+          "constraints": {"type": "string", "maxLength": 8000}
+        },
+        "additionalProperties": false
+      },
+      "TraceVerificationTarget": {
+        "type": "object",
+        "required": ["sourceExperimentId", "agent", "executionTarget", "agentTimeoutSeconds"],
+        "properties": {
+          "sourceExperimentId": {"type": "string", "minLength": 1, "maxLength": 256},
+          "agent": {"type": "string", "minLength": 1, "maxLength": 256},
+          "executionTarget": {"type": "string", "minLength": 1, "maxLength": 256},
+          "model": {"type": "string", "minLength": 1, "maxLength": 256},
+          "agentTimeoutSeconds": {"type": "integer", "minimum": 30, "maximum": 300}
+        },
+        "additionalProperties": false
+      },
+      "ExperimentRetest": {
+        "type": "object",
+        "required": ["plan"],
+        "properties": {
+          "plan": {
+            "type": "object",
+            "required": ["mode", "sources", "maxRounds", "goal", "patience", "protect", "early"],
+            "properties": {
+              "mode": {"type": "string", "enum": ["source_experiments"]},
+              "sources": {
+                "type": "array",
+                "description": "包含所有已核验可复测的来源实验，每个来源仅出现一次。无可执行来源的诊断建议不增加复测实验。",
+                "items": {"type": "string", "minLength": 1},
+                "minItems": 1,
+                "maxItems": 30,
+                "uniqueItems": true
+              },
+              "traceTargets": {
+                "type": "array",
+                "description": "每个轨迹实验独立配置一次。数据集实验沿用原配置，无需传入。重试复用确认过的配置。",
+                "items": {"$ref": "#/components/schemas/TraceVerificationTarget"},
+                "maxItems": 30,
+                "uniqueItems": true
+              },
+              "maxRounds": {"type": "integer", "minimum": 1, "maximum": 10},
+              "goal": {"type": "integer", "minimum": 1, "maximum": 100, "description": "提前停止的目标通过率，按全部来源实验的用例总数计算。"},
+              "scoreThreshold": {
+                "type": "integer", "minimum": 0, "maximum": 100, "default": 80,
+                "description": "新复测省略时按 80 分受理，与显式传入 80 等价。原实验和复测中所有评估器均须达到该分数，且有明确通过标准的评估器须判定通过。仅已受理且未保存阈值的历史任务在重试时沿用满分规则。"
+              },
+              "patience": {"type": "integer", "minimum": 0, "maximum": 10},
+              "protect": {"type": "boolean", "description": "启用保护时，原来通过的用例不能退化。包括默认阈值在内，采用分数阈值的任务还要求原来通过的评估器仍通过，原来达到阈值的得分不下降。"},
+              "early": {"type": "boolean"}
+            },
+            "additionalProperties": false
+          },
+          "files": {"type": "object", "additionalProperties": {"type": "string"}}
+        },
+        "additionalProperties": false
+      },
       "SkillCatalog": {
         "type": "object",
         "required": [
@@ -625,6 +653,7 @@
           "changeLog": {
             "type": "string"
           },
+          "optimizationVerification": {"type": "string", "enum": ["manual", "platform"]},
           "externalVerification": {
             "$ref": "#/components/schemas/ExternalSkillVerification"
           }
@@ -748,75 +777,6 @@
             }
           }
         ]
-      },
-      "OptimizationPoints": {
-        "type": "object",
-        "required": [
-          "issues"
-        ],
-        "properties": {
-          "issues": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/OptimizationPoint"
-            }
-          }
-        }
-      },
-      "OptimizationPoint": {
-        "type": "object",
-        "required": [
-          "id",
-          "summary",
-          "severity",
-          "category"
-        ],
-        "properties": {
-          "id": {
-            "type": "string",
-            "minLength": 1
-          },
-          "summary": {
-            "type": "string"
-          },
-          "severity": {
-            "type": "string",
-            "enum": [
-              "high",
-              "medium",
-              "low"
-            ]
-          },
-          "category": {
-            "type": "string"
-          },
-          "improvementSuggestion": {
-            "type": "string"
-          },
-          "evidence": {
-            "type": "string"
-          },
-          "source": {
-            "type": "object",
-            "required": [
-              "label"
-            ],
-            "properties": {
-              "label": {
-                "type": "string"
-              },
-              "url": {
-                "type": "string",
-                "description": "可选的站内资源路径"
-              }
-            }
-          },
-          "resolvedAt": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
-          }
-        }
       },
       "Ref": {
         "type": "object",

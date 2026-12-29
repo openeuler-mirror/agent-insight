@@ -2216,7 +2216,7 @@ test('experiment execution and scores are reproducible across two platform insta
       parcelTurns.map(turn => [turn.input, turn.expectedOutput]).sort());
   });
 
-  await t.test('runs Workbench recorded evaluation and scores newly indexed Watch Mode traces across instances', async t => {
+  await t.test('runs recorded Skill evaluation and scores newly indexed Watch Mode traces across instances', async t => {
     const skill = 'watch-order-skill';
     const skillContent = '---\nname: watch-order-skill\ndescription: Read shipping status\n---\n\n## Read shipping status\n\nUse the current order record.';
     const form = new FormData();
@@ -2228,12 +2228,8 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.equal(uploadedResponse.status, 201);
     const uploaded = await uploadedResponse.json();
     assert.equal(uploaded.version, 1);
-    const sessionRoot = base + '/optimization/skill-workbench/sessions';
-    const { session } = await ok(a, sessionRoot, 201, { method: 'POST', body: { title: 'Recorded Workbench' } });
-    const sessionPath = sessionRoot + '/' + session.id;
-    const bound = await ok(b, sessionPath + '/context', 200, { method: 'PUT', body: { version: uploaded.version, skillName: skill } });
-    assert.equal(bound.session.files['SKILL.md'], skillContent);
-    assert.ok((await ok(a, base + '/optimization/skill-sessions?kind=workbench', 200)).sessions.some(row => row.id === session.id));
+    const pinned = await ok(b, base + '/optimization/skills/' + skill + '/versions/' + uploaded.version, 200);
+    assert.equal(pinned.content, skillContent);
 
     async function ingest(version, answer, input = 'Where is order A-1024?', traceId = randomUUID().replaceAll('-', '')) {
       const begin = BigInt(Date.now()) * 1_000_000n;
@@ -2256,7 +2252,7 @@ test('experiment execution and scores are reproducible across two platform insta
         }
         await delay(100);
       }
-      assert.fail('Workbench Trace indexing did not finish');
+      assert.fail('Skill Trace indexing did not finish');
     }
     const firstTrace = await ingest(1, 'Shipped');
     const oldStart = BigInt(Date.now() - 86400_000) * 1_000_000n;
@@ -2274,7 +2270,7 @@ test('experiment execution and scores are reproducible across two platform insta
     }
     const workbenchPath = base + '/evaluation/skill-workbench/skills/' + skill + '/experiments';
     const requested = { method: 'POST', key: 'workbench-recorded', body: {
-      name: 'Archived orders', version: uploaded.version, sessionId: session.id, preset: 'use-case', traceSource: 'existing',
+      name: 'Archived orders', version: uploaded.version, preset: 'use-case', traceSource: 'existing',
       dataset: assets.dataset, evaluators: assets.evaluators, evidence: [{ ...firstTrace, caseId: 'order' }],
       watchMode: true, caseIds: ['order'],
     } };
@@ -2290,7 +2286,7 @@ test('experiment execution and scores are reproducible across two platform insta
         if (report.experiment.state === 'completed' && report.results.length === count) return report;
         await delay(140);
       }
-      assert.fail('Workbench experiment scores did not arrive');
+      assert.fail('Skill experiment scores did not arrive');
     }
     async function checkSkillLinks(path, report) {
       const page = await ok(b, path, 200);
@@ -2328,7 +2324,8 @@ test('experiment execution and scores are reproducible across two platform insta
     assert.equal(initial.results[0].traceId, firstTrace.traceId);
     await checkSkillLinks(target, initial);
     assert.equal(initial.experiment.plan.dataset.digest, dataset.digest);
-    assert.equal((await ok(a, sessionPath, 200)).session.tasks.find(task => task.resultId === accepted.experiment.id).status, 'completed');
+    const catalog = await ok(a, workbenchPath + '?version=' + uploaded.version, 200);
+    assert.equal(catalog.experiments.find(row => row.id === accepted.experiment.id)?.status, 'completed');
     const differentVersion = await ingest(2, 'Shipped');
     const unmatched = await ingest(1, 'Shipped', 'A different question');
     const watched = await ingest(1, 'Delayed', 'Where is order A-1024?', 'fe'.repeat(16));
@@ -2365,7 +2362,7 @@ test('experiment execution and scores are reproducible across two platform insta
     if (runtime) {
       const installation = await ok(a, '/v1/platform/reliability/install-tokens', 201, { method: 'POST', body: { platform: 'linux' } });
       const registration = await ok(a, base + '/platform/reliability/clients/register', 201, {
-        method: 'POST', authorized: false, body: { installToken: installation.installToken, client: { name: 'Workbench Skill runner' } },
+        method: 'POST', authorized: false, body: { installToken: installation.installToken, client: { name: 'Skill runner' } },
       });
       const worker = spawn(process.execPath, ['--import', 'tsx', 'apps/client/cli/execute-evaluations.ts'], {
         cwd: root, env: { ...process.env, ...deviceOpenCodeEnv(runtimeBinary, runtime), DEVICE_OPENCODE_MODEL: 'fixture/selected', DEVICE_CLIENT_URL: b,
@@ -2383,14 +2380,14 @@ test('experiment execution and scores are reproducible across two platform insta
           target.supportsSkillSnapshot && target.models.includes('fixture/selected'));
         if (!skillTarget) await delay(150);
       }
-      assert.ok(skillTarget, 'Workbench device failed to advertise Skill support. ' + workerLog);
+      assert.ok(skillTarget, 'Skill execution device failed to advertise Skill support. ' + workerLog);
       const comparisonContent = skillContent.replace('Use the current order record.', 'Use the revised order record.');
       const compared = await ok(a, base + '/optimization/skills/' + skill + '/versions', 201, {
         method: 'POST', body: { content: comparisonContent, changeLog: 'Alternative order status Skill' },
       });
       assert.equal(compared.version, 2);
       const comparison = await ok(a, workbenchPath, 201, { method: 'POST', key: 'workbench-real-ab', body: {
-        name: 'Compare pinned order Skill versions', version: uploaded.version, sessionId: session.id,
+        name: 'Compare pinned order Skill versions', version: uploaded.version,
         preset: 'skill-ab', traceSource: 'existing', compareVersion: compared.version,
         traces: [{ traceId: firstTrace.traceId, revision: firstTrace.revision }],
         executionTarget: skillTarget.key, model: 'fixture/selected', evaluators: assets.evaluators,
@@ -2421,7 +2418,7 @@ test('experiment execution and scores are reproducible across two platform insta
           .flatMap(content => content.match(/Use the (current|revised) order record\./)?.[1] ?? []));
       assert.deepEqual(loadedVersions(), ['current', 'revised']);
       const generated = await ok(b, workbenchPath, 201, { method: 'POST', key: 'workbench-generate', body: {
-        name: 'Generated orders', version: uploaded.version, sessionId: session.id, preset: 'use-case', traceSource: 'generate',
+        name: 'Generated orders', version: uploaded.version, preset: 'use-case', traceSource: 'generate',
         dataset: assets.dataset, evaluators: assets.evaluators, caseIds: ['order'], executionTarget: skillTarget.key, model: 'fixture/selected',
       } });
       const generatedPath = path + '/' + generated.experiment.id;

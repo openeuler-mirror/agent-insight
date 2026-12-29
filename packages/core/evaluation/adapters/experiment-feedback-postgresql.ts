@@ -29,6 +29,10 @@ const resultValues = (a: Result) => [...values(a), a.resultId];
 const targetValues = (a: ScopedTarget) => [...values(a), a.kind, a.targetId];
 const deleteValues = (a: Scope & { commentId: string }) => [...values(a), a.commentId];
 
+// A changed score invalidates the saved diagnosis for all target Skills on that experiment.
+export const invalidateTraceReviews = statement<'write', Scope, never>('write', 'evaluation.invalidate-trace-reviews',
+  `UPDATE evaluation_trace_skill_reviews SET stale=1 WHERE ${ownership} AND stale=0`, values);
+
 const selectComments = statement<'read', ScopedTarget, CommentRow>('read', 'evaluation.list-experiment-comments',
   'SELECT comment_id, body, author_id, created_at FROM evaluation_experiment_comments WHERE ' + ownership +
     ' AND target_kind=$5 AND target_id=$6 ORDER BY created_at, comment_id LIMIT 500', targetValues);
@@ -81,6 +85,7 @@ export function createExperimentFeedbackPostgresql(runner: TransactionRunner<Wor
         const statementInput = { ...result, score };
         if (!(await session.execute(updateScore, statementInput)).affectedRows) await session.execute(insertScore, statementInput);
       } else await session.execute(removeScore, result);
+      await session.execute(invalidateTraceReviews, result);
     });
   const scoresOperation = storage.snapshot('scores',
     async (session, ctx, experimentId: string, resultIds: readonly string[]) =>

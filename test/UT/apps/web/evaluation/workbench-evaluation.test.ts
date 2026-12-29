@@ -1,35 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createWorkbenchEvaluationApi, workbenchBenchmarkSkill, workbenchSkillGroups } from '../../../../../apps/web/src/lib/api/modules/evaluation/workbench-evaluation';
-import { createSkillWorkbenchClient } from '../../../../../apps/web/src/lib/api/modules/optimization/skill-workbench';
-import { evaluatorField, readWorkbenchEvaluatorConfiguration, readWorkbenchRuntimeOptions } from '../../../../../apps/web/src/lib/api/modules/evaluation/workbench-run-options';
+import { createWorkbenchEvaluationApi } from '../../../../../apps/web/src/lib/api/modules/evaluation/workbench-evaluation';
 import { ApiRequestError } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
 
-test('reads and runs the selected draft snapshot, separating it from a formal asset', async () => {
-  const inputs: { path: string; init?: RequestInit }[] = [];
-  const api = createWorkbenchEvaluationApi(async (path, init) => {
-    inputs.push({ path: String(path), init });
-    return init?.method === 'POST'
-      ? Response.json({ kind: 'running', reused: true }, { status: 202 })
-      : Response.json({ skillName: '表 3', version: 0, gate: { state: 'not_started', highIssueCount: 0, message: '' }, evaluation: null });
+test('reads the static evaluation for the selected Skill version', async () => {
+  const api = createWorkbenchEvaluationApi(async path => {
+    assert.equal(String(path), '/v1/projects/p%201/evaluation/skill-workbench/skills/%E8%A1%A8%203/versions/1/evaluations');
+    return Response.json({ skillName: '表 3', version: 1, gate: { state: 'not_started', highIssueCount: 0 }, evaluation: null });
   });
-  const draft = { name: '表 3', version: 0, sessionId: 'draft#2' };
-  assert.equal((await api.staticEvaluation('p 1', draft)).evaluation, null);
-  assert.equal((await api.runStaticEvaluation('p 1', draft, true, 'one')).kind, 'running');
-  await api.runStaticEvaluation('p 1', { name: '表 3', version: 0 }, false, 'two');
-
-  const path = '/v1/projects/p%201/evaluation/skill-workbench/skills/%E8%A1%A8%203/versions/0/evaluations';
-  assert.equal(inputs[0].path, path + '?sessionId=draft%232');
-  assert.equal(inputs[1].path, path);
-  assert.equal(inputs[1].init?.credentials, 'same-origin');
-  assert.equal(new Headers(inputs[1].init?.headers).get('idempotency-key'), 'one');
-  assert.deepEqual(JSON.parse(String(inputs[1].init?.body)), { sessionId: 'draft#2', formalAsset: false, force: true });
-  assert.deepEqual(JSON.parse(String(inputs[2].init?.body)), { formalAsset: true, force: false });
+  assert.equal((await api.staticEvaluation('p 1', { name: '表 3', version: 1 })).evaluation, null);
 });
 
 test('reads experiment options by Skill version, freezes selected inputs, and generates a trigger dataset', async () => {
   const seen: [string, string | undefined, unknown][] = [];
-  const asset = { name: 'skill/one', version: 2, sessionId: 'work-2' };
+  const asset = { name: 'skill/one', version: 2 };
   const experiment = { id: 'exp-1', name: 'compare', status: 'draft', preset: 'skill-ab', caseCount: 1, createdAt: '2026-11-28T00:00:00Z' };
   const dataset = { id: 'dataset 1', revision: 'r2', digest: 'digest', name: 'Trigger cases', caseCount: 2, eligiblePresets: ['trigger'] };
   const api = createWorkbenchEvaluationApi(async (path, init) => {
@@ -50,67 +34,22 @@ test('reads experiment options by Skill version, freezes selected inputs, and ge
   assert.equal(created.grayscaleTaskId, 'task-2');
   assert.deepEqual(created.selectedCaseIds, ['case-1']);
   assert.deepEqual(await api.generateTriggerDataset('p', asset.name, 'model-1', 'four'), dataset);
+  await api.generateTriggerDataset('p', asset.name, undefined, 'five', undefined, 'Shipping test', 2);
   const base = '/v1/projects/p/evaluation/skill-workbench/skills/skill%2Fone';
   assert.deepEqual(seen, [
     [base + '/experiments?version=2', undefined, undefined],
-    [base + '/experiments', 'POST', { ...input, sessionId: 'work-2', version: 2 }],
+    [base + '/experiments', 'POST', { ...input, version: 2 }],
     [base + '/trigger-datasets', 'POST', { modelConfigId: 'model-1' }],
+    [base + '/trigger-datasets', 'POST', { datasetName: 'Shipping test', skillVersion: 2 }],
   ]);
 });
 
-test('editing a Skill Benchmark loads its original plan and rejects a different Skill, version or comparison mode', async () => {
-  const asset = { name: 'guide', version: 4 };
-  const versions = [4, 3, 2, 1, 0];
-  assert.deepEqual(workbenchSkillGroups(4, versions), { control: 4, skill: 3 });
-  assert.deepEqual(workbenchSkillGroups(4, [4]), { control: null, skill: 4 });
-  for (const groups of [{ control: 4, skill: 2 }, { control: null, skill: 0 },
-    { control: 4, skill: null }, { control: null, skill: 4 }]) {
-    const draft = { preset: 'skill-ab' as const, versionAEnabled: groups.control !== null,
-      versionBEnabled: groups.skill !== null, compareVersion: groups.skill ?? undefined };
-    assert.deepEqual(workbenchSkillGroups(4, versions, draft), groups);
-    const ref = workbenchBenchmarkSkill(asset.name, 4, groups);
-    assert.deepEqual(workbenchSkillGroups(4, versions, undefined, ref), groups);
-    if (groups.skill === 4) assert.deepEqual(ref, { ...asset, compare: true });
-    else assert.deepEqual(ref.groups, groups);
-  }
-  assert.deepEqual(workbenchBenchmarkSkill(asset.name, 4), { ...asset, compare: false });
-  const item = { id: 'benchmark-native-one', name: 'Comparison', preset: 'skill-ab' as const,
-    status: 'completed', caseCount: 1, createdAt: '2026-12-18T09:04:15Z' };
-  const plan = { mode: 'benchmark', agentSkill: { ...asset, compare: true }, caseIds: ['case-2'],
-    dataset: { id: 'swe', revision: 'v1', digest: 'digest' }, agent: 'build', platform: 'opencode',
-    clientId: 'device-1', model: 'model', concurrency: 2, timeoutSeconds: 240,
-    additionalEvaluators: [{ key: 'answer', version: '1' }] };
-  const client = createWorkbenchEvaluationApi(async (url, init) => {
-    assert.equal(url, '/v1/projects/p/evaluation/experiments/' + item.id + '/report');
-    assert.equal(init?.method ?? 'GET', 'GET');
-    return Response.json({ experiment: { id: item.id, plan } });
-  });
-  assert.deepEqual(await client.reusableBenchmarkPlan('p', asset, item), plan);
-  await assert.rejects(client.reusableBenchmarkPlan('p', { ...asset, name: 'other' }, item));
-  await assert.rejects(client.reusableBenchmarkPlan('p', { ...asset, version: 3 }, item));
-  const single = { ...item, preset: 'use-case' as const };
-  await assert.rejects(client.reusableBenchmarkPlan('p', asset, single));
-  plan.agentSkill.compare = false;
-  assert.deepEqual(await client.reusableBenchmarkPlan('p', asset, single), plan);
-});
-
-test('preserves a coded conflict and persists the workbench evaluation view by session', async () => {
+test('preserves a coded error when reading a versioned static evaluation', async () => {
   const api = createWorkbenchEvaluationApi(async () => Response.json({
-    code: 'WORKBENCH_CONTEXT_CHANGED', message: '工作版本已变化', error_id: 'err', request_id: 'req', retryable: false,
-  }, { status: 409 }));
-  await assert.rejects(api.runStaticEvaluation('p', { name: 'asset', version: 1, sessionId: 'draft' }, false, 'five'),
-    error => error instanceof ApiRequestError && error.details.code === 'WORKBENCH_CONTEXT_CHANGED');
-
-  const client = createSkillWorkbenchClient(async (path, init) => {
-    assert.equal(String(path), '/v1/projects/p/optimization/skill-workbench/sessions/one%20two');
-    assert.equal(init?.method, 'PATCH');
-    assert.deepEqual(JSON.parse(String(init?.body)), { activeView: 'evaluation' });
-    return Response.json({ session: {
-      id: 'one two', title: 'Draft', activeView: 'evaluation', skillName: 'asset', workVersion: 1, source: 'uploaded',
-      stage: 'ready', updatedAt: '2026-11-28T00:00:00Z', files: {}, messages: [], tasks: [],
-    } });
-  });
-  assert.equal((await client.setView('p', 'one two', 'evaluation')).activeView, 'evaluation');
+    code: 'SKILL_NOT_FOUND', message: 'Skill not found', error_id: 'err', request_id: 'req', retryable: false,
+  }, { status: 404 }));
+  await assert.rejects(api.staticEvaluation('p', { name: 'asset', version: 1 }),
+    error => error instanceof ApiRequestError && error.details.code === 'SKILL_NOT_FOUND');
 });
 
 test('uses existing Trace inputs for fresh A/B execution and preserves exact evidence for score-only workbench runs', async () => {
@@ -139,8 +78,11 @@ test('uses existing Trace inputs for fresh A/B execution and preserves exact evi
 
 test('accepts native executable Workbench experiment receipts without a grayscale task', async () => {
   const asset = { name: 'skill', version: 3 };
+  const agentVersion = { id: 'agent-' + 'a'.repeat(64), revision: '2', digest: 'sha256:' + 'b'.repeat(64) };
   const api = createWorkbenchEvaluationApi(async (_path, init) => {
     const draft = JSON.parse(String(init?.body));
+    assert.equal(draft.version, asset.version);
+    assert.deepEqual(draft.agentVersion, draft.preset === 'use-case' ? agentVersion : undefined);
     assert.equal(draft.executionTarget, 'opencode');
     assert.equal(draft.agentTimeoutSeconds, 300);
     assert.equal(draft.executionConcurrency, 1);
@@ -156,7 +98,7 @@ test('accepts native executable Workbench experiment receipts without a grayscal
   assert.equal(comparison.experiment.id, 'wb-native-exp-1');
   assert.equal(comparison.grayscaleTaskId, undefined);
   const generated = await api.createExperiment('p', asset, {
-    ...common, preset: 'use-case', traceSource: 'generate', dataset: { id: 'd', revision: '1', digest: 'sha256:9' }, caseIds: ['case-1'],
+    ...common, preset: 'use-case', traceSource: 'generate', agentVersion, dataset: { id: 'd', revision: '1', digest: 'sha256:9' }, caseIds: ['case-1'],
   }, 'generated');
   assert.equal(generated.experiment.preset, 'use-case');
 });
@@ -168,51 +110,23 @@ test('fails with a readable error when an executable Workbench run has an incomp
   }, 'bad'), /WEB_API_RESPONSE_ERROR/);
 });
 
-test('starts a static repair for the exact blocked evaluation on the same workbench session', async () => {
-  const client = createSkillWorkbenchClient(async (path, init) => {
-    assert.equal(String(path), '/v1/projects/p/optimization/skill-workbench/sessions/draft%20two/optimization');
-    assert.equal(init?.method, 'POST');
-    assert.equal(new Headers(init?.headers).get('idempotency-key'), 'repair-key');
-    assert.deepEqual(JSON.parse(String(init?.body)), { action: 'repair-static-quality', staticEvaluationId: 'review-1' });
-    return Response.json({
-      optSessionId: 'opt-4', reused: false, task: { id: 'task-1', type: 'optimization', status: 'pending' },
-      session: { id: 'draft two', title: 'Draft', skillName: 'asset', workVersion: 1, source: 'uploaded',
-        stage: 'busy', updatedAt: '2026-11-28T00:00:00Z', files: {}, messages: [], tasks: [] },
-    }, { status: 202 });
-  });
-  const result = await client.repairStaticQuality('p', 'draft two', 'review-1', 'repair-key');
-  assert.equal(result.optSessionId, 'opt-4');
-  assert.equal(result.task.id, 'task-1');
-});
-
-test('serializes selected evaluator-specific options, run policy, and the runtime definition revision', () => {
-  const form = new FormData();
-  form.set(evaluatorField('preset-text-exact-match', 'punctuationInsensitive'), 'true');
-  form.set(evaluatorField('preset-similarity-text', 'threshold'), '85.5');
-  form.set('evaluatorExecutionMode', 'uniform');
-  form.set('uniformAttempt.timeout', '600');
-  form.set('uniformAttempt.retries', '2');
-  form.set(evaluatorField('llm-judge', 'override'), 'on');
-  form.set(evaluatorField('llm-judge', 'attempt') + '.timeout', '90');
-  form.set(evaluatorField('llm-judge', 'attempt') + '.retries', '0');
-  const selected = readWorkbenchEvaluatorConfiguration(form,
-    ['preset-text-exact-match', 'preset-similarity-text', 'llm-judge'], ['llm-judge']);
-  assert.equal(selected.evaluatorConfigs?.['preset-text-exact-match'].punctuationInsensitive, true);
-  assert.equal(selected.evaluatorConfigs?.['preset-similarity-text'].threshold, 86);
-  assert.deepEqual(selected.evaluatorExecutionConfig, {
-    mode: 'uniform', uniform: { attemptTimeoutSeconds: 600, maxRetries: 2 },
+test('forwards evaluator overrides and the pinned runtime revision without a workbench session', async () => {
+  const evaluatorConfigs = { 'preset-text-exact-match': { punctuationInsensitive: true } };
+  const evaluatorExecutionConfig = {
+    mode: 'uniform' as const, uniform: { attemptTimeoutSeconds: 600, maxRetries: 2 },
     overrides: { 'llm-judge': { attemptTimeoutSeconds: 90, maxRetries: 0 } },
+  };
+  const agentOptions = { runtimeKey: 'opencode', definitionDigest: 'hash', version: 2 as const, values: { tools: { enabled: true } } };
+  const api = createWorkbenchEvaluationApi(async (_, init) => {
+    const body = JSON.parse(String(init?.body));
+    assert.equal('sessionId' in body, false);
+    assert.deepEqual(body.evaluatorConfigs, evaluatorConfigs);
+    assert.deepEqual(body.evaluatorExecutionConfig, evaluatorExecutionConfig);
+    assert.deepEqual(body.agentOptions, agentOptions);
+    return Response.json({ experiment: { id: 'exp-1', preset: 'use-case' }, selectedCaseIds: ['order'] }, { status: 201 });
   });
-
-  form.set('runtimeDefinition', 'opencode');
-  form.set('runtimeParameters', '{"tools":{"enabled":true}}');
-  const definitions = [{
-    runtimeKey: 'opencode', definitionDigest: 'hash', displayName: 'OpenCode',
-    targets: [], parameters: [], presets: [], configuration: { version: 2 as const, defaults: {} },
-  }];
-  assert.deepEqual(readWorkbenchRuntimeOptions(form, definitions), {
-    runtimeKey: 'opencode', definitionDigest: 'hash', version: 2, values: { tools: { enabled: true } },
-  });
-  form.set('runtimeParameters', '[]');
-  assert.throws(() => readWorkbenchRuntimeOptions(form, definitions), /WEB_WORKBENCH_RUNTIME_OPTIONS/);
+  await api.createExperiment('p', { name: 'orders', version: 2 }, {
+    preset: 'use-case', traceSource: 'generate', executionTarget: 'runner-1', caseIds: ['order'],
+    dataset: { id: 'ds', revision: '2', digest: 'hash' }, evaluatorConfigs, evaluatorExecutionConfig, agentOptions,
+  }, 'run-options');
 });

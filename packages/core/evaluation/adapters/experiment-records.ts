@@ -509,9 +509,15 @@ export function createExperimentRecords(runner: TransactionRunner<WorkspaceConte
           : row.target_agent || (experiment.plan.mode === 'execute_then_score' ? experiment.plan.executionTarget : undefined);
         const watchMode = experiment.plan.mode === 'score_only' && experiment.plan.watch !== undefined && Boolean(row.watch_mode);
         const partial = row.state === 'failed' || (row.state === 'completed' && results.length < raw.length);
-        const listSummary = summarizeExperimentList(partial ? 'partial' : row.state, row.total_cases, results, result =>
-          scores.get(managedExperimentResultId(row.experiment_id, result)));
-        return { ...experiment, listSummary: { ...listSummary, watchMode, ...(agentName && { agentName }) } };
+        const belowMax = experiment.plan.mode === 'score_only' && row.state === 'completed' ? new Set<string>() : undefined;
+        const listSummary = summarizeExperimentList(partial ? 'partial' : row.state, row.total_cases, results, result => {
+          const adjusted = scores.get(managedExperimentResultId(row.experiment_id, result));
+          if (belowMax && result.status === 'scored' && result.maximum > result.minimum &&
+              (adjusted ?? result.score) < result.maximum) belowMax.add(result.caseId);
+          return adjusted;
+        });
+        return { ...experiment, listSummary: { ...listSummary, watchMode, ...(agentName && { agentName }),
+          ...(belowMax && { belowMaxCaseCount: belowMax.size }) } };
       });
     });
   const reportOperation = storage.snapshot('report',

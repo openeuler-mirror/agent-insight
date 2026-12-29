@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createArtifactDiagnosisPlugin } from '../../../../extensions/diagnosis/analyzers/artifact-diagnosis';
+import { triggerDescriptionFile } from '../../../../packages/core/diagnosis/interfaces/artifact-diagnosis';
+import { caseDiagnosisContext } from '../../../../packages/core/diagnosis/interfaces/case-diagnosis-context';
 import type { DiagnosisPluginHost } from '../../../../packages/core/diagnosis/interfaces/diagnosis-plugin-service';
 import type { AgentTaskRuntime } from '../../../../packages/core/foundation/agent-runtime/interfaces/agent-runtime';
 const context = { projectId: 'p', workspaceId: 'w', principalId: 'u', requestId: 'r' };
@@ -36,6 +38,41 @@ test('artifact analysis submits only exact frozen file quotations and never inve
   assert.match(result.findings[0].explanation, /answer.json/); assert.match(result.findings[0].explanation, /\[1,2\]/);
   assert.equal(result.report.payload?.executionTraceAvailable, false);
   assert.equal(events.filter(event => (event as { type: string }).type === 'stage').length, 4);
+});
+
+test('only a verified wrong routing decision with matching Skill evidence yields a trigger finding', async () => {
+  const description = 'Check all orders';
+  const skill = { name: 'shipping', version: 2, digest: 'sha256:' + 'c'.repeat(64) };
+  const score = { id: 'trigger-result', evaluator: 'preset-skill-trigger', score: 0 };
+  const task = { input: 'Cancel my order', actualOutput: 'trigger', referenceOutput: 'skip', results: [score] };
+  const snapshot = { experimentId: 'wb-native-exp-test', caseId: 'c', inputHash: 'fixed', interactionCount: 0, ...task, trigger: { description }, skill };
+  const frozen = { ...bundle, task, files: [{ ...bundle.files[0], id: triggerDescriptionFile, name: triggerDescriptionFile, content: description }] };
+  const plugin = createArtifactDiagnosisPlugin({ runtime: {
+    key: 'fixture', version: '1', capabilities: () => ({ workspace: false, maximumTimeoutMs: 180000 }),
+    async run(scope, input) {
+      await input.tools!.find(tool => tool.name === 'submit_report')!.invoke(scope, {
+        summary: 'The scope includes cancellation.', limitations: ['The workflow was not executed.'],
+        findings: [{ title: 'Trigger too broad', analysis: 'Any order request matches.',
+          references: [{ artifactId: triggerDescriptionFile, quote: description }], suggestions: ['Limit to shipping inquiries.'] }],
+      }, { readOnly: false });
+      return { text: 'Verified', artifacts: [] };
+    },
+  } });
+  const analyze = (selection: Parameters<typeof caseDiagnosisContext>[0], evidence = frozen) => plugin.analyze(context, {
+    protocolVersion: 1, evidence: [source], options: {}, contexts: [caseDiagnosisContext(selection)],
+  }, { async readEvidence() { return evidence; }, async publish() {} });
+  const result = await analyze(snapshot);
+  assert.equal(result.report.payload?.executionTraceAvailable, false);
+  assert.deepEqual(result.findings[0].skill, skill);
+  assert.equal(result.findings[0].correctionGuidance, 'Limit to shipping inquiries.');
+  assert.deepEqual(result.skills, [skill]);
+  for (const selection of [{ ...snapshot, skill: undefined }, { ...snapshot, trigger: { description: 'A different version' } },
+    { ...snapshot, results: [{ ...score, evaluator: 'text-match' }] }, { ...snapshot, results: [{ ...score, score: 100 }] },
+    { ...snapshot, results: [{ ...score, id: 'other' }] }]) {
+    assert.equal((await analyze(selection)).findings[0].skill, undefined);
+  }
+  const correct = { ...task, actualOutput: 'skip' };
+  assert.equal((await analyze({ ...snapshot, ...correct }, { ...frozen, task: correct })).findings[0].skill, undefined);
 });
 
 test('a runtime without a verified artifact report cannot publish a successful result', async () => {

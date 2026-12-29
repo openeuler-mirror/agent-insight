@@ -74,9 +74,6 @@ import { createTriggerSetRecords } from '../../../../packages/core/evaluation/ad
 import { createEvaluationTaskWorker } from '../../../../packages/core/evaluation/application/evaluation-task-worker';
 import { createSpecializedEvaluation } from '../../../../packages/core/evaluation/application/specialized-evaluation';
 import { createSkillTriggerModel } from '../../../../packages/core/evaluation/application/skill-evaluation-model';
-import { createWorkbenchWorkspace } from '../../../../packages/core/optimization/application/workbench-workspace';
-import { scanWorkbenchStatic } from '../../../../packages/core/evaluation/application/workbench-static-check';
-import { createSkillOptimizationSessions } from '../../../../packages/core/optimization/application/skill-optimization-sessions';
 import { createSkillOptimizationSessionRecords } from '../../../../packages/core/optimization/adapters/skill-optimization-session-records';
 import {
   createEnterpriseSkillSync, requireEnterpriseSyncLease,
@@ -181,8 +178,7 @@ import { createTrajectoryExperimentMock, isTrajectoryExperimentMockId } from '..
 import { createWorkbenchEvaluationMock, workbenchMockIds, workbenchMockSkillName, workbenchMockSkillVersions } from '../../../../packages/core/evaluation/adapters/workbench-evaluation-mock';
 import { createWorkbenchRecords } from '../../../../packages/core/evaluation/adapters/workbench-native-postgresql';
 import { createWorkbenchQualityRecords } from '../../../../packages/core/evaluation/adapters/workbench-quality-postgresql';
-import { createNativeWorkbench, workbenchNativeIds } from '../../../../packages/core/evaluation/application/workbench-native';
-import { skillEdits } from '../../../../packages/core/optimization/application/skill-edits';
+import { createNativeWorkbench, workbenchCatalog, workbenchNativeIds } from '../../../../packages/core/evaluation/application/workbench-native';
 import { createNativeWorkbenchQuality } from '../../../../packages/core/evaluation/application/workbench-quality-native';
 import { createTraceDiagnosisRecords } from '../../../../packages/core/diagnosis/adapters/trace-diagnosis-run-records';
 import { createNativeTraceDiagnosis } from '../../../../packages/core/diagnosis/application/native-execution-diagnosis';
@@ -224,7 +220,7 @@ import { createTraceTagRecords } from '../../../../packages/core/observation/ada
 import { createExecutionResultUpdater } from '../../../../packages/core/observation/application/execution-annotations';
 import { createExecutionAnnotationRecords } from '../../../../packages/core/observation/adapters/execution-annotation-records';
 import { appendRasEvents, createRasEventRecords } from '../../../../packages/core/observation/adapters/ras-event-records';
-import type { ObservationValue } from '../../../../packages/core/observation/interfaces/trace-service';
+import type { ObservationValue, TraceEvidence } from '../../../../packages/core/observation/interfaces/trace-service';
 import { createObservationTelemetryArchive } from '../../../../packages/core/observation/adapters/telemetry-archive';
 import { createTelemetryIngestion } from '../../../../packages/core/observation/application/telemetry-ingestion';
 import { createClickHouseTraceBrowserIndex } from '../../../../packages/core/observation/adapters/clickhouse-browser-index';
@@ -824,15 +820,15 @@ const managedExperimentMutations = createManagedExperimentMutations({
   records: createManagedExperimentRecords(runner), datasets, observation: service, readTraceSources,
   evidence: experimentEvidence, evaluators, customEvaluators: customExperimentEvaluators, projection: executionProjection,
 });
+async function readCaseSnapshot(context: WorkspaceContext, source: TraceEvidence) {
+  const saved = await service.getFrozenSnapshot(context, source.traceId, source.artifact);
+  const spans = await readTraceSnapshotSpans(context, artifacts, saved.artifact, saved.traceId);
+  // Identical subtrees in different Trace revisions share one content-addressed artifact.
+  return { ...source, interactionCount: spans.filter(span => typeof span.attributes.role === 'string').length };
+}
 const ordinaryExperimentManagement = createExperimentManagementReader({
   experiments, datasets, readTrace: service.getTraceDetail, readPlan: managedExperimentMutations.readPlan,
-  watch: experimentWatch,
-  async readSnapshot(context, source) {
-    const saved = await service.getFrozenSnapshot(context, source.traceId, source.artifact);
-    const spans = await readTraceSnapshotSpans(context, artifacts, saved.artifact, saved.traceId);
-    // Identical subtrees in different Trace revisions share one content-addressed artifact.
-    return { ...source, interactionCount: spans.filter(span => typeof span.attributes.role === 'string').length };
-  },
+  watch: experimentWatch, readSnapshot: readCaseSnapshot,
 });
 const diagnosis = process.env.DIAGNOSIS_WORKSPACE_MOCK === '1'
   ? createDiagnosisMock({ executionId: mockTraceDiagnosisRoutes.demoExecution.executionId }) : undefined;
@@ -870,18 +866,7 @@ async function readDiagnosisSkillDigest(context: WorkspaceContext, name: string,
     throw error;
   }
 }
-const optimizationSessionRecords = createSkillOptimizationSessionRecords(runner, nativeSkillCatalog.publishOptimizationDraft);
-const nativeOptimization = createSkillOptimizationSessions({
-  projectId, catalog: nativeSkillCatalog, records: optimizationSessionRecords,
-  readDiagnosisRun: (context, id) => diagnosisCopilot.readRun(context, id),
-  inspect: scanWorkbenchStatic,
-  instructions: optimizationInstructions,
-  resolution: (id, version) => createSettingDocument(runner, 'skill-point-resolutions:' + id + ':' + version, 'principal', () => ({})),
-  async bindCompletion(context, taskId) {
-    const complete = await bindSkillEdits(context);
-    return (scope, prompt, attempt) => complete(scope, prompt, { operation: 'skill-optimization', taskId, attempt, json: true });
-  },
-});
+const optimizationSessionRecords = createSkillOptimizationSessionRecords(runner);
 const debugRecords = createTraceDiagnosisRecords(runner);
 const diagnosisServices = composeDiagnosis({
   runner, records: debugRecords, projectId, observation: service, projection: executionProjection, artifacts,
@@ -899,13 +884,25 @@ const persistedDiagnosisReports = diagnosisServices.runs;
 const readDiagnosisOptimizationSource = diagnosisServices.readOptimizationSource;
 const nativeWorkbenchRecords = createWorkbenchRecords(runner);
 const nativeCandidateRecords = createCandidateRecords(runner, skillRecords.publishOptimizationDraft);
+async function skillTargets(context: WorkspaceContext) {
+  const { agents } = await listExperimentTargets(context);
+  return agents.flatMap(entry => entry.targets.filter(target => target.supportsSkillSnapshot).map(target => ({
+    key: target.clientId + ':' + (target.platform === 'opencode' ? '' : target.platform + ':') + target.agent,
+    version: harborDeviceEvaluationVersion, platform: target.platform,
+    hostname: target.hostname || target.clientId, agent: target.agent, models: target.models.map(model => model.id),
+    supportsSkillSnapshot: true, supportsTriggerRouting: false, maxTimeoutSeconds: 300,
+    maxConcurrency: target.supportsParallelSkillCases ? ordinaryExecutionLimits.maxConcurrency : 1,
+    selection: { clientId: target.clientId, platform: target.platform, agent: target.agent },
+  })));
+}
 const candidateComposition = composeOptimizationCandidates({
+  datasets, skillTargets,
   records: nativeCandidateRecords, tasks: evaluationTaskRecords,
-  workbench: nativeWorkbenchRecords, quality: createWorkbenchQualityRecords(runner),
+  workbench: nativeWorkbenchRecords,
   experiments, readExperimentPlan: managedExperimentMutations.readPlan, readTrace: service.getTraceDetail,
-  catalog: nativeSkillCatalog, sessions: nativeOptimization, complete: completeWorkspaceText, runtime,
+  catalog: nativeSkillCatalog, complete: completeWorkspaceText, runtime,
   instructions: optimizationInstructions,
-  diagnose: readDiagnosisOptimizationSource,
+  diagnose: readDiagnosisOptimizationSource, diagnosisRuns: diagnosisServices.runs,
   comparison: createCandidateComparison({
     datasets, evaluators, runtime,
     async readEvidence(context, traceId, reference) {
@@ -915,15 +912,15 @@ const candidateComposition = composeOptimizationCandidates({
   }),
 });
 const diagnosisCopilot = composeDiagnosisCopilot({
-  projectId, runner, workbench: nativeWorkbenchRecords, sessions: optimizationSessionRecords, candidates: nativeCandidateRecords,
-  tasks: evaluationTaskRecords, runtime, diagnose: readDiagnosisOptimizationSource, resolveVersion: nativeSkillCatalog.resolveVersion,
+  runner, sessions: optimizationSessionRecords, candidates: nativeCandidateRecords,
+  tasks: evaluationTaskRecords, runtime, resolveVersion: nativeSkillCatalog.resolveVersion,
   retest: candidateComposition.retestFromSource,
   instructions: optimizationInstructions,
   reportRetestError: (error, context, jobId) => reporter.capture(error, {
     requestId: context.requestId, module: 'optimization-diagnosis-retest', jobId, instanceId,
   }).response,
 });
-const nativeOptimizationCatalog = { ...nativeSkillCatalog, ...nativeOptimization, ...candidateComposition.candidates };
+const nativeOptimizationCatalog = { ...nativeSkillCatalog, ...candidateComposition.candidates };
 const skillCatalog = skillOptimization ?? nativeSkillCatalog;
 const interactionFixturesEnabled = process.env.PLATFORM_AGENT_RUNTIME_MOCK === '1';
 const reportAgentError = (error: unknown, context: CallContext) =>
@@ -996,48 +993,20 @@ async function completeWorkspaceText(context: WorkspaceContext, prompt: string, 
 }
 const nativeWorkbench = workbenchMockEnabled ? undefined : createNativeWorkbench({
   records: nativeWorkbenchRecords, catalog: nativeSkillCatalog, datasets, evaluators, benchmark: nativeBenchmark,
+  agentVersions: agentEvaluationVersions,
   customEvaluators: { ...customExperimentEvaluators, list: context => listPublishedExperimentEvaluators(context, customEvaluator) },
   observation: service, evidence: createExperimentEvidence(service, artifacts), reporter, runtime,
   device: {
-    async targets(context) {
-      const { agents } = await listExperimentTargets(context);
-      return agents.flatMap(entry => entry.targets.filter(target => target.supportsSkillSnapshot).map(target => ({
-        key: target.clientId + ':' + (target.platform === 'opencode' ? '' : target.platform + ':') + target.agent,
-        version: harborDeviceEvaluationVersion, platform: target.platform,
-        hostname: target.hostname || target.clientId, agent: target.agent, models: target.models.map(model => model.id),
-        supportsSkillSnapshot: true, supportsTriggerRouting: false, maxTimeoutSeconds: 300,
-        maxConcurrency: target.supportsParallelSkillCases ? ordinaryExecutionLimits.maxConcurrency : 1,
-        selection: { clientId: target.clientId, platform: target.platform, agent: target.agent },
-      })));
-    },
+    targets: skillTargets,
     resolveSourceTrace: registeredDevice.resolveSourceTrace,
     execute: (context, input) => registeredDevice.executor.executeCase({ ...context, principalId: 'evaluation-worker' }, input),
   },
   triggerActivity: createSkillTriggerModel(storedModelConfiguration),
 });
-async function bindSkillEdits(context: WorkspaceContext, expectedRevision?: string) {
-  const configuration = storedModelConfiguration;
-  const id = configuration && (await configuration.readSettings(context)).activeConfigId;
-  if (configuration && id) {
-    const binding = await configuration.bindModel(context, id);
-    if (expectedRevision && binding.revision !== expectedRevision) {
-      throw new ApplicationError({ code: 'MODEL_CONFIGURATION_CHANGED', category: 'conflict',
-        safeMessage: 'Run static evaluation again with the current model configuration.', retryable: false });
-    }
-    return (scope: WorkspaceContext, prompt: string, options: ModelCompletionOptions) =>
-      configuration.completeBoundText(scope, binding, prompt, { ...options, requireActive: true });
-  }
-  if (configuredRuntime && !expectedRevision) {
-    return async (scope: WorkspaceContext, prompt: string) =>
-      (await configuredRuntime.run(scope, { agentKey: configuredRuntime.key, prompt, timeoutMs: 120_000 })).text;
-  }
-  throw new ApplicationError({ code: 'OPTIMIZATION_MODEL_REQUIRED', category: 'unavailable',
-    safeMessage: 'Configure a model before starting Skill optimization.', retryable: false });
-}
 const workbenchQuality = nativeWorkbench && createNativeWorkbenchQuality({
-  records: createWorkbenchQualityRecords(runner), leaseMs,
-  getSession: nativeWorkbench.service.getSession, getSkillVersion: nativeWorkbench.service.getSkillVersion,
-  edits: skillEdits, bindRepair: bindSkillEdits,
+  records: createWorkbenchQualityRecords(runner),
+  getSkillVersion: nativeWorkbench.service.getSkillVersion,
+  reportError: (error, context) => reporter.capture(error, { requestId: context.requestId, module: 'skill-static', instanceId }).response,
   async staticReviewModel(context, operation = 'skill-static') {
     const configuration = storedModelConfiguration;
     if (!configuration) return;
@@ -1051,8 +1020,6 @@ const workbenchQuality = nativeWorkbench && createNativeWorkbenchQuality({
           timeoutMs, operation, attempt, taskId: context.requestId }),
     };
   },
-  publish: nativeSkillCatalog.publishFilesForExternalVerification,
-  reportError: (error, context) => reporter.capture(error, { requestId: context.requestId, module: 'workbench-repair', instanceId }).response,
 });
 const nativeGrayscale = createGrayscaleTasks({
   records: createGrayscaleTaskRecords(runner), tasks: evaluationTaskRecords, datasets, configs: evaluationConfiguration,
@@ -1063,34 +1030,11 @@ const nativeGrayscale = createGrayscaleTasks({
 });
 const workbenchNativeService = nativeWorkbench && workbenchQuality && {
   ...nativeWorkbench.service, ...workbenchQuality, ...nativeGrayscale.service,
-  generateTriggerDataset: (context: CallContext, name: string, modelId: string | undefined, key: string) =>
-    nativeSpecialized.generateWorkbenchTriggerDataset(context, name, modelId, key),
-  async listRepairCandidates(context: CallContext, input: { name: string; version: number; sessionId?: string }) {
-    const { name, version, sessionId } = input;
-    if (sessionId?.startsWith('skill-opt-session-')) return nativeOptimizationCatalog.listCandidates(context, name, version, sessionId);
-    const repairs = await workbenchQuality.listRepairCandidates(context, input);
-    if (sessionId || version < 1) return repairs;
-    return [...repairs, ...await nativeOptimizationCatalog.listCandidates(context, name, version)];
-  },
-  async getSession(context: CallContext, id: string) {
-    const session = await nativeWorkbench.service.getSession(context, id);
-    const repair = await workbenchQuality.repairStatus(context, id);
-    if (!repair || repair.task.skillName !== session.skillName || repair.task.version !== session.workVersion) return session;
-    const active = ['queued', 'running'].includes(repair.task.status);
-    const tasks = [...session.tasks.filter(task => task.id !== repair.task.id), repair.task]
-      .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
-    return { ...session, optSessionId: repair.repairSessionId, stage: active ? 'busy' as const : session.stage, tasks };
-  },
-  async cancelWorkspaceOptimization(context: CallContext, sessionId: string, taskId: string) {
-    const result = await workbenchQuality.cancelRepair(context, sessionId, taskId);
-    if (result) return result;
-    throw new ApplicationError({ code: 'WORKBENCH_REPAIR_NOT_FOUND', category: 'not-found',
-      safeMessage: 'The workbench repair operation was not found.', retryable: false });
-  },
+  generateTriggerDataset: (context: CallContext, name: string, modelId: string | undefined, key: string, datasetName?: string, skillVersion?: number) =>
+    nativeSpecialized.generateWorkbenchTriggerDataset(context, name, modelId, key, datasetName, skillVersion),
 };
 const workbench = workbenchMockEnabled ? createWorkbenchEvaluationMock({
   readCatalogVersion: skillOptimization?.getVersion,
-  publishRepairVersion: skillOptimization?.publishFilesForExternalVerification,
   readTrace: (context, id) => service.getTraceDetail(workspaceContext(context), id),
   readDataset: (context, id, revision) => datasets.get(workspaceContext(context), id, revision),
   readSkillVersion: (context, name, version) => readSkillForWorkflow(context, name, version),
@@ -1160,11 +1104,8 @@ const trajectoryExperimentController = createTrajectoryExperimentController(
 const workbenchController = workbench
   ? createWorkbenchEvaluationController(workbench, authorize, maxEvaluationBodyBytes, workbenchMockEnabled ? {
     ids: workbenchMockIds, skillName: workbenchMockSkillName,
-    workspace: skillOptimization && skillGenerator ? createWorkbenchWorkspace(workbench, skillOptimization, skillGenerator) : undefined,
   } : {
-    ids: workbenchNativeIds, native: true, diagnosisCopilot,
-    workspace: skillGenerator ? createWorkbenchWorkspace(workbench, skillOptimization ?? nativeOptimizationCatalog, skillGenerator) : undefined,
-    optimization: skillOptimization ?? nativeOptimization,
+    ids: workbenchNativeIds, native: true,
   }, workbenchMockEnabled ? fixtureFeedback : undefined) : undefined;
 const traceDiagnosis = diagnosis ?? {
   ...persistedDiagnosisReports,
@@ -1202,12 +1143,17 @@ const caseDiagnosisController = diagnosis ? createCaseDiagnosisController(create
   createExperimentCaseDiagnosis(ordinaryExperimentManagement, service, diagnosisServices.caseRecords, benchmark && readBenchmarkDiagnosisCase ? {
     matches: id => benchmark.recognizesExperiment(id), read: readBenchmarkDiagnosisCase,
     evidence: createBenchmarkArtifactEvidence(benchmark, createArtifactDiagnosisEvidence(artifacts)),
-  } : undefined), authorize, maxEvaluationBodyBytes, id => isOrdinaryExperimentId(id) || !!benchmark?.recognizesExperiment(id),
+  } : undefined, nativeWorkbench && {
+    matches: isWorkbenchExperiment, readCaseEvidence: nativeWorkbench.readCaseEvidence, readSnapshot: readCaseSnapshot,
+    freezeArtifact: createArtifactDiagnosisEvidence(artifacts).freeze,
+  }), authorize, maxEvaluationBodyBytes, id => isOrdinaryExperimentId(id) || !!benchmark?.recognizesExperiment(id) ||
+    (!!nativeWorkbench && isWorkbenchExperiment(id)),
 );
 const experimentManagementController = createExperimentManagementController(ordinaryExperimentManagement, authorize, experimentFeedback,
   { rename: experiments.rename, stopWatch: experimentWatch.stop, maxBytes: maxEvaluationBodyBytes });
 const experimentCatalog = createExperimentCatalog(experiments, benchmark,
-  benchmarkMockEnabled ? undefined : createExperimentListIndex(runner, Boolean(nativeBenchmark)));
+  benchmarkMockEnabled ? undefined : createExperimentListIndex(runner, Boolean(nativeBenchmark), Boolean(nativeWorkbench)),
+  nativeWorkbench ? workbenchCatalog(nativeWorkbenchRecords) : undefined);
 const experimentController = createExperimentController(experiments, authorize, experimentCatalog, benchmark);
 const evaluationController = createEvaluationController(datasets, {
   drafts: baseDatasets,
@@ -1566,6 +1512,10 @@ eventWorkers.set('ordinary-experiment', createConcurrentWorkTrigger(
 ));
 scheduleWorker('skill-optimization', 'skill-optimization-worker',
   createEvaluationTaskWorker(diagnosisCopilot.workerRecords, reporter, leaseMs, diagnosisCopilot.handlers));
+if (!skillOptimization && nativeWorkbench) {
+  scheduledWorkers.push(wakeableWorker('optimization-verification-worker',
+    createEvaluationTaskWorker(evaluationTaskRecords, reporter, leaseMs, candidateComposition.verificationHandlers)));
+}
 scheduleWorker('evaluation-task', 'evaluation-worker', createEvaluationTaskWorker(evaluationTaskRecords, reporter, leaseMs, {
   ...(!evaluationRequestsMockEnabled && evaluationJobs.handlers), ...(specialized === nativeSpecialized.service && nativeSpecialized.handlers),
   ...(!workbenchMockEnabled && nativeGrayscale.handlers), ...(!skillOptimization && candidateComposition.handlers),
@@ -1596,7 +1546,6 @@ if (nativeBenchmark && harborAdditionalWorker) {
 if (harborImports) scheduledWorkers.push(wakeableWorker('harbor-hub-import-worker', harborImports.work));
 if (!mockStandaloneTrajectory || !mockExperimentTrajectory) scheduleWorker('trajectory', 'trajectory-worker', nativeTrajectory.workOnce, true);
 if (nativeWorkbench) scheduleWorker('workbench', 'workbench-worker', nativeWorkbench.workOnce, true);
-if (workbenchQuality) scheduleWorker('workbench-repair', 'workbench-repair-worker', workbenchQuality.workOnce);
 if (nativeTraceDiagnosis) scheduleWorker('trace-diagnosis', 'trace-diagnosis-worker', nativeTraceDiagnosis.workOnce);
 if (nativeDebugWorkbench) scheduleWorker('debug-workbench', 'debug-workbench-worker', nativeDebugWorkbench.workOnce);
 

@@ -26,19 +26,51 @@ Install Docker, the target Agent and model credentials under the execution user.
 
 For OpenCode, select a named Agent reported by the device, such as `build` or `plan`. The client mounts its configuration and a matching executable in the sandbox. If the local binary is incompatible, the client retrieves the same version for the sandbox's Linux architecture. Execution stops if the configuration or matching version is unavailable. Results from older experiments that selected only `opencode` remain available. To run those cases again, create an experiment with a named Agent.
 
-Confirm that the device reports benchmark support. In the experiment wizard run the environment check for the selected Agent and model. Start with one case. Verify the job, score, related trace and uploaded artifacts before increasing concurrency. Keep the same device state directory when reconnecting.
+Confirm that the device reports benchmark support. Keep the same device state directory when reconnecting.
 
-See the [full operator guide in Chinese](../../../zh/how-to/platform/harbor-benchmark.md) for historical imports and reliability jobs.
+## Start a Harbor experiment
 
-## Additional evaluators
+Open **Experiments → New experiment → Evaluate on a dataset**. Choose the Agent, host and model. Keep **No Skill specified**. Open the Harbor benchmark card in **Dataset** and start with one case.
 
-Enable device trace reporting and select evaluators that do not require a reference answer. The platform waits up to two minutes for the trace index. Pending evaluators for one answer share a frozen trace and one server grading sandbox. Each Skill comparison group has its own answer, trace and sandbox. Retrying one evaluator reuses the same evidence and leaves the official score and other results unchanged.
+```mermaid
+flowchart TD
+    A["Select cases and optionally enable reliability evaluation"] --> B{"Next · environment check passed?"}
+    B -->|No| C["Fix the environment or go back to adjust the target"]
+    C --> A
+    B -->|Yes| D["Keep official scoring and add optional evaluators"]
+    D --> E["Review and submit"]
+    E --> F["Check progress, scores and traces in the case table"]
+```
+
+Click a case's execution status to inspect individual stages. Verify the job, score, related trace and uploaded artifacts before increasing concurrency.
+
+### Additional evaluators
+
+Enable device trace reporting. For benchmarks that support extra scoring, **Select evaluators** offers built-in evaluators that work without a reference answer. Published custom evaluators are available when reliability evaluation is off. The experiment records the custom configuration, version and attached grading Skills.
+
+The platform waits up to two minutes for the trace index. Pending evaluators for one answer share a frozen trace and one server grading sandbox. Retrying one evaluator reuses the same evidence and leaves the official score and other results unchanged.
 
 ## Run a Benchmark with a Skill
 
-In the Skill workbench, create an A/B test with an ordinary dataset or a Harbor Benchmark. Group A can use the current working version or no Skill. Group B can use any available version or no Skill. Choose distinct settings. Update the execution client for group-specific versions. Each frozen JSON file map, including `SKILL.md` and resources, must fit in 64 KiB.
+In a new experiment, pinning a Skill version or selecting **Disable this Skill** disables benchmark cards. To run Harbor, return to **Evaluation method** and select **No Skill specified**. The Agent keeps its own configuration and may still load installed Skills.
 
-Benchmark trials use separate sandboxes with the same tasks, agent, model and verifier. The report shows each group’s version, scored count and mean. The paired difference averages B minus A over complete pairs. Missing or mismatched evidence invalidates the result. Older comparisons keep group A without a Skill and group B with the working version. Reliability experiments do not support this option.
+To compare two pinned versions, [run separate experiments](../evaluation/skill-experiments.md#compare-versions) on the same ordinary Q&A dataset. Set a baseline in the experiment list and choose **Experiment comparison**.
+
+Historical Harbor reports with groups still show each group's Skill version or disabled state, scored count and mean. The paired difference averages B minus A over cases scored in both groups. Each group uses its own answer, trace and grading sandbox.
+
+## Reliability experiments
+
+Open a Harbor benchmark in **Dataset**, enable **Reliability Evaluation**, choose perturbation categories and subtypes, and check the projected run count before selecting **Next**. Each case has repeated baseline runs and runs under the selected conditions. The environment check verifies the client protocol, perturbation catalog and Agent adapter.
+
+The report shows overall reliability, consistency and robustness at the top. Scores from additional evaluators appear in the case table. Use **Filter perturbations** to isolate a category or subtype. Open a case to verify that the perturbation occurred and that feedback reached the model. See the [full operator guide in Chinese](../../../zh/how-to/platform/harbor-benchmark.md) for details on historical imports and reliability metrics.
+
+The example runs one order task three times, twice without a fault and once with a tool timeout. Overall reliability is 95.0%. On smaller screens, scroll horizontally to see all six additional evaluator scores.
+
+![Three runs of one order task, overall reliability and six additional evaluator scores](../../../images/harbor-reliability.en.png)
+
+Select the status under **Execution progress** to check scheduling, execution, scoring and result upload. When a trace is linked, select **View execution trace** to inspect it.
+
+![Baseline progress and the execution trace link](../../../images/harbor-progress.en.png)
 
 ## Server grading for ordinary experiments
 
@@ -72,7 +104,7 @@ The verifier image supplies runtime dependencies including Node.js, Python, Open
 
 For each grading run the API mounts these two files read-only at `/app` through a temporary Docker volume. The grading container has no access to the API directory or Docker socket. The API cleans up the volume on completion, failure or cancellation.
 
-Skill case analysis and A/B reports link each case to its execution trace and each score to its evaluator trace. While a trace is being linked, scores remain available and the page refreshes automatically. Opening an older report with a saved source Trial schedules a lookup for missing execution traces. To obtain an evaluator trace for an older score, rescore that item only if you intend to update the score.
+In an ordinary experiment with a pinned Skill, case details link to the execution trace and each score's evaluator trace. While a trace is being linked, scores remain available and the page refreshes automatically. Opening an older report with a saved source Trial schedules a lookup for missing execution traces. To obtain an evaluator trace for an older score, rescore that item only if you intend to update the score.
 
 Evaluator Skill scripts share the case container with the verifier. Each invocation gets its own process group and temporary directory, a 30-second timeout and a 16 KiB stdout limit. Scripts require Seccomp. Use trusted evaluator scripts because the container shares a filesystem across evaluators.
 
@@ -94,7 +126,7 @@ Updated devices resubmit locally saved receipts for older commands. They report 
 - xiaoO advertises `xiaooSkillSnapshot` and registers the snapshot in the project directory. Its collector hashes the complete `skill` tool output.
 - Jiuwen personal and enterprise editions advertise `jiuwenSkillSnapshot`. The gateway must report the `read_file` call and complete output. Remote and enterprise gateways also need `file.upload_chunk`. Uploaded files follow gateway session retention. The shared Skill library stays unchanged.
 
-The server verifies the name, version and digest. Missing load evidence in a treatment or detected Skill use in a control fails the case. Regrading reuses the saved evidence.
+The server verifies the name, version and digest. A case fails if load evidence is missing for a pinned version or if a Skill loads when **Disable this Skill** is selected. Regrading reuses the saved evidence.
 
 **Device enrollment prepares one Harbor installation for ordinary experiments and Benchmarks.** The installer (`--token` or `--install-key`) follows these steps.
 

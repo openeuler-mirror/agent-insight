@@ -47,7 +47,7 @@ async function start(t, env) {
       cutoff.abort();
     }
   });
-  for (let attempt = 0; attempt < 40; attempt++) {
+  for (let attempt = 0; attempt < 100; attempt++) {
     if (process.exitCode !== null) break;
     try {
       if ((await fetch(origin + '/health', { signal: AbortSignal.timeout(1000) })).ok) return { origin, log: () => output };
@@ -59,7 +59,7 @@ async function start(t, env) {
   throw new Error('The platform did not become healthy\n' + output);
 }
 
-test('native evaluation jobs, Skill workflows and experiment management across PostgreSQL and ClickHouse', { timeout: 150_000 }, async t => {
+test('native evaluation jobs, Skill workflows and experiment management across PostgreSQL and ClickHouse', { timeout: 360_000 }, async t => {
   const project = 'default';
   const token = randomUUID() + randomUUID();
   const stack = 'eval-specialized-st-' + randomUUID().slice(0, 12);
@@ -69,6 +69,9 @@ test('native evaluation jobs, Skill workflows and experiment management across P
   const dir = await mkdtemp(join(tmpdir(), 'agent-insight-specialized-st-'));
   let generationCalls = 0;
   let detectionCalls = 0;
+  let missTracking = false;
+  const diagnosisCalls = [];
+  const description = 'Ship and track packages.';
   const staticCalls = [];
   let incompleteStaticReview = false;
   const model = createHttpServer(async (req, res) => {
@@ -77,11 +80,35 @@ test('native evaluation jobs, Skill workflows and experiment management across P
       for await (const chunk of req) chunks.push(chunk);
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       const prompt = body.messages.at(-1).content;
+      // Let the platform's OpenCode process run the normal artifact diagnosis tools against this local provider.
+      if (body.stream && body.tools?.some(tool => tool.function.name.endsWith('submit_report'))) {
+        const artifactId = 'trigger-description.txt';
+        const [tool, args] = [
+          ['read_context', {}],
+          ['read_artifact', { artifactId }],
+          ['submit_report', { summary: 'Tracking requests get missed', findings: [{
+            title: 'Tracking requests get missed', analysis: 'Tracking numbers are not mentioned explicitly.',
+            references: [{ artifactId, quote: description }], suggestions: ['Specify tracking numbers in the description.'],
+          }], limitations: ['Only the recorded routing decision and Skill description are available.'] }],
+        ][diagnosisCalls.length];
+        const name = body.tools.find(entry => entry.function.name.endsWith(tool)).function.name;
+        if (tool === 'submit_report') assert.ok(JSON.stringify(body.messages.at(-1)).includes(description));
+        diagnosisCalls.push(tool);
+        const id = 'diagnosis-' + diagnosisCalls.length;
+        const delta = { role: 'assistant', tool_calls: [{ index: 0, id, type: 'function',
+          function: { name, arguments: JSON.stringify(args) } }] };
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        for (const choice of [{ index: 0, delta, finish_reason: null }, { index: 0, delta: {}, finish_reason: 'tool_calls' }]) {
+          res.write('data: ' + JSON.stringify({ id, object: 'chat.completion.chunk', model: body.model, choices: [choice] }) + '\n\n');
+        }
+        return res.end('data: [DONE]\n\n');
+      }
       assert.ok(!Object.hasOwn(body, 'max_tokens') && !Object.hasOwn(body, 'max_completion_tokens'));
       let reply;
       if (body.tools?.length) {
         detectionCalls++;
-        const matches = prompt.startsWith('Ship') || prompt.startsWith('Track');
+        const matches = prompt.startsWith('Ship') || (prompt.startsWith('Track') &&
+          (!missTracking || body.tools[0].function.description.includes('tracking numbers')));
         reply = { finish_reason: matches ? 'tool_calls' : 'stop', message: matches
           ? { tool_calls: [{ type: 'function', function: { name: 'invoke_skill', arguments: '{}' } }] }
           : { content: 'No matching Skill.' } };
@@ -93,6 +120,12 @@ test('native evaluation jobs, Skill workflows and experiment management across P
           reply = { detailed_evaluation: incompleteStaticReview ? [] : dimensions.map(dimension => ({
             dimension, score: 5, justification: 'The Skill defines a focused workflow.', issues: [],
           })) };
+        } else if (prompt.startsWith('Propose a revised Agent Skill')) {
+          const final = prompt.includes('Last verification failures');
+          const description = final ? 'Ship parcels and look up tracking numbers.' : 'Send parcels and confirm delivery.';
+          reply = { summary: 'Clarify tracking', files: {
+            'SKILL.md': ['---', 'name: parcel-routing', 'description: ' + description, '---', '# Parcel routing', 'Use the shipping receipt.'].join('\n'),
+          } };
         } else if (prompt.startsWith('Design between')) {
           generationCalls++;
           reply = { items: [
@@ -135,7 +168,7 @@ test('native evaluation jobs, Skill workflows and experiment management across P
   async function request(instance, url, status = 200, { method = 'GET', body, key } = {}) {
     const isMultipart = body instanceof FormData;
     const response = await fetch(instance.origin + rootPath + url, {
-      method, signal: AbortSignal.timeout(8000),
+      method, signal: AbortSignal.timeout(45_000),
       headers: { Authorization: 'Bearer ' + token, ...(key && { 'Idempotency-Key': key }),
         ...(body !== undefined && !isMultipart && { 'Content-Type': 'application/json' }) },
       ...(body !== undefined && { body: isMultipart ? body : JSON.stringify(body) }),
@@ -147,10 +180,12 @@ test('native evaluation jobs, Skill workflows and experiment management across P
   const post = (body, key = randomUUID()) => ({ method: 'POST', body, key });
   async function until(work, done) {
     let value;
-    for (let n = 0; n < 60; n++) {
+    // Native OpenCode and Harbor grading both run in worker processes.
+    const deadline = Date.now() + 60_000;
+    while (Date.now() < deadline) {
       value = await work();
       if (done(value)) return value;
-      await delay(100);
+      await delay(250);
     }
     assert.fail('Timed out: ' + JSON.stringify(value) + first.log() + second.log());
   }
@@ -159,7 +194,7 @@ test('native evaluation jobs, Skill workflows and experiment management across P
   const skillName = 'parcel-routing';
   const skillForm = new FormData();
   skillForm.append('paths', skillName + '/SKILL.md');
-  skillForm.append('files', new Blob(['---\nname: parcel-routing\ndescription: Ship and track packages.\n---\n# Parcel routing\nFind the shipping receipt.']), 'SKILL.md');
+  skillForm.append('files', new Blob(['---\nname: parcel-routing\ndescription: ' + description + '\n---\n# Parcel routing\nFind the shipping receipt.']), 'SKILL.md');
   await request(first, '/optimization/skills/upload', 201, post(skillForm));
 
   const skill = evalPath + '/skills/' + skillName;
@@ -211,8 +246,10 @@ test('native evaluation jobs, Skill workflows and experiment management across P
   assert.deepEqual(await request(first, trigger + '/draft', 202, command), drafted);
   assert.equal(generationCalls, 1);
   const workbenchDataset = await request(first, evalPath + '/skill-workbench/skills/' + skillName + '/trigger-datasets', 201,
-    post({ modelConfigId: configured.activeConfigId }));
+    post({ modelConfigId: configured.activeConfigId, datasetName: 'Logistics routing — trigger check' }));
+  assert.equal(workbenchDataset.dataset.name, 'Logistics routing — trigger check');
   const persisted = await request(second, evalPath + '/datasets/' + workbenchDataset.dataset.id);
+  assert.equal(persisted.name, workbenchDataset.dataset.name);
   assert.equal(persisted.cases.length, 4);
   assert.equal(persisted.cases[0].values.should_trigger, true);
 
@@ -231,7 +268,7 @@ test('native evaluation jobs, Skill workflows and experiment management across P
   assert.ok(target?.models.includes(configured.activeConfigId));
   const generatedAsset = workbenchDataset.dataset;
   const wbRun = await request(first, wb, 201, post({ preset: 'trigger', traceSource: 'generate', version: 1,
-    executionTarget: target.key, model: configured.activeConfigId,
+    executionTarget: target.key, model: configured.activeConfigId, executionConcurrency: 4,
     dataset: { id: generatedAsset.id, revision: generatedAsset.revision, digest: generatedAsset.digest },
     caseIds: persisted.cases.map(row => row.id) }));
   const wbPath = evalPath + '/experiments/' + wbRun.experiment.id;
@@ -239,6 +276,81 @@ test('native evaluation jobs, Skill workflows and experiment management across P
   const wbResult = await until(() => request(first, wbPath + '/report'), row => row.job?.state === 'completed' || row.job?.state === 'failed');
   assert.equal(wbResult.job.state, 'completed', JSON.stringify(wbResult));
   assert.deepEqual(wbResult.results.map(row => row.score), [100, 100, 100, 100]);
+
+  assert.equal(wbResult.experiment.skill.failedCases, 0);
+  missTracking = true;
+  const source = await request(first, wb, 201, post({ name: 'Tracking feedback', preset: 'trigger',
+    traceSource: 'generate', version: 1, executionTarget: target.key, model: configured.activeConfigId, executionConcurrency: 4,
+    dataset: { id: generatedAsset.id, revision: generatedAsset.revision, digest: generatedAsset.digest },
+    caseIds: persisted.cases.map(row => row.id) }));
+  const sourceId = source.experiment.id;
+  const sourcePath = evalPath + '/experiments/' + sourceId;
+  await request(second, sourcePath + '/runs', 202, post());
+  const baseline = await until(() => request(first, sourcePath + '/report'), row => row.job?.state === 'completed');
+  assert.equal(baseline.experiment.skill.failedCases, 1);
+  const failedScores = baseline.results.filter(result => result.status === 'scored' && result.score < result.maximum);
+  assert.equal(failedScores.length, 1);
+  const { caseId } = failedScores[0];
+  const diagnosisPath = '/diagnosis/experiments/' + sourceId + '/cases/' + encodeURIComponent(caseId) + '/diagnoses';
+  const { candidates, runs } = await request(second, diagnosisPath);
+  assert.deepEqual(runs, []);
+  assert.equal(candidates.length, 1);
+  const resultIds = [candidates[0].id];
+  const preview = await request(first, diagnosisPath, 200, post({ resultIds, preview: true }));
+  assert.equal(preview.snapshot.input, 'Track parcel B');
+  assert.equal(preview.capability.available, true);
+  assert.equal(preview.snapshot.trigger.description, description);
+  assert.equal(preview.snapshot.actualOutput, 'skip');
+  assert.equal(preview.snapshot.referenceOutput, 'trigger');
+  assert.equal(preview.snapshot.traceId, undefined);
+  const run = await request(second, diagnosisPath, 202, post({ resultIds, expectedInputHash: preview.inputHash, background: true }));
+  const diagnosed = await until(async () => (await request(first, diagnosisPath)).runs.find(row => row.id === run.id),
+    row => ['completed', 'failed'].includes(row?.state));
+  assert.equal(diagnosed.state, 'completed', JSON.stringify({ diagnosed, diagnosisCalls }));
+  assert.deepEqual(diagnosisCalls, ['read_context', 'read_artifact', 'submit_report']);
+  const history = '/optimization/skill-workbench/skills/' + skillName + '/optimizations';
+  const { points } = await request(second, history + '?version=1&diagnosisPoints=true');
+  assert.equal(points.length, 1);
+  assert.equal(points[0].diagnosisId, run.id);
+  assert.equal(points[0].experimentId, sourceId);
+  assert.equal(points[0].traceSource, 'generate');
+  assert.deepEqual(points[0].caseIds, [caseId]);
+  assert.deepEqual(points[0].traceIds, []);
+  const original = await request(first, '/optimization/skills/' + skillName + '/versions/1');
+  const propose = post({ skill: original.skill, sourcePoints: [{ diagnosisId: run.id, findingIndex: points[0].findingIndex }] });
+  const proposals = '/optimization/candidates';
+  const candidate = await request(second, proposals, 201, propose);
+  assert.deepEqual(await request(first, proposals, 201, propose), candidate);
+  const publish = history + '/' + candidate.id + '/publish';
+  const confirm = post({ confirmed: true, verificationMode: 'external', activate: false });
+  await request(first, publish, 409, confirm);
+  const retests = proposals + '/' + candidate.id + '/retests';
+  // A zero score meets this threshold, but an explicit trigger failure must still block the case.
+  const settings = { mode: 'source_experiments', scoreThreshold: 0, maxRounds: 4, goal: 100, early: true, patience: 2, protect: true };
+  await request(first, retests, 400, post({ plan: { ...settings, sources: [wbRun.experiment.id] } }));
+  const recheck = post({ plan: { ...settings, sources: [sourceId] } });
+  const proof = await request(first, retests, 202, recheck);
+  assert.deepEqual(await request(second, retests, 202, recheck), proof);
+  const readTask = async () => (await request(second, history + '?version=1')).records.find(row => row.id === candidate.id);
+  const result = await until(readTask, row => ['retest_passed', 'retest_failed', 'abandoned'].includes(row?.status));
+  assert.equal(result.status, 'retest_passed', JSON.stringify(result.workflow));
+  assert.equal(result.workflow.settings.scoreThreshold, 0);
+  assert.deepEqual(result.workflow.rounds.map(row => [row.initial, row.passed, row.protectedDrops]), [[3, 3, 0], [3, 4, 0]]);
+  assert.deepEqual(result.workflow.rounds[0].experiments[0].failedCaseIds, [caseId]);
+  assert.equal(result.workflow.bestRound, 2);
+  assert.equal(result.workflow.rounds.length, 2);
+  const rounds = await request(first, evalPath + '/experiments?taskId=' + candidate.id);
+  assert.equal(rounds.total, 2);
+  assert.deepEqual(rounds.items.map(item => item.optimization.round).sort(), [1, 2]);
+  const grouped = await request(second, evalPath + '/experiments?group=task&kind=skill');
+  assert.equal(grouped.items.filter(item => item.optimization?.taskId === candidate.id).length, 1);
+  const published = await request(second, publish, 200, confirm);
+  assert.equal(published.version.version, 2);
+  assert.deepEqual(await request(first, publish, 200, confirm), published);
+  const external = await request(first, '/optimization/skills/' + skillName + '/versions/2');
+  assert.equal(external.activeVersion, 1);
+  assert.match(external.content, /tracking numbers/);
+  missTracking = false;
 
   assert.equal((await request(second, trigger + '/run/' + triggered.run.id + '/cancel', 200, post())).run.status, 'done');
   await request(first, trigger, 200, { method: 'DELETE' });

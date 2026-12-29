@@ -1,5 +1,6 @@
 'use client';
 
+import { ChoiceSelect } from '@/components/shared/ui/choice-select';
 import { Plus } from 'lucide-react';
 import { Input } from '@/components/shared/ui/input';
 import { useI18n } from '@/i18n/provider';
@@ -91,9 +92,9 @@ export function DatasetConversationFields({ turns, onChange }: { turns: Conversa
             {t('evaluation.datasetParity.simplifyLegacyRules')}
           </button>
         </div> : <label className="block text-xs">{t('evaluation.datasetParity.outputMatch')}
-          <select className={control} name={turn.id + ':match'} value={stringValue(expected?.outputMatch)}
-            onChange={event => {
-              const match = event.target.value;
+          <ChoiceSelect label={t('evaluation.datasetParity.outputMatch')} className="mt-1 w-full" name={turn.id + ':match'}
+            value={stringValue(expected?.outputMatch)}
+            onValueChange={match => {
               if (match === 'exact' || match === 'contains') {
                 onChange(turns.map(item => item.id === turn.id ? { ...item, expectation: { ...expected, outputMatch: match } } : item));
               }
@@ -101,7 +102,7 @@ export function DatasetConversationFields({ turns, onChange }: { turns: Conversa
             {!expected?.outputMatch && <option value="">{t('evaluation.datasetParity.historicalOutputMatch')}</option>}
             <option value="exact">{t('evaluation.datasetParity.exactMatch')}</option>
             <option value="contains">{t('evaluation.datasetParity.containsMatch')}</option>
-          </select>
+          </ChoiceSelect>
         </label>}
         <p className="text-xs text-foreground-muted">{t('evaluation.datasetParity.outputMatchHelp')}</p>
         <label className="block text-xs">{t('evaluation.datasetParity.expectedSkill')}

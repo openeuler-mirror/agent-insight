@@ -7,7 +7,7 @@ import type { TraceTag } from './version-management';
 
 export const traceFilterKeys = [
   'query', 'timeFrom', 'timeTo', 'tagIds', 'framework', 'agentName', 'skill',
-  'sourceKind', 'traceUser', 'ownership', 'scope', 'status', 'anomaly', 'sort', 'dir', 'filters',
+  'sourceKind', 'traceUser', 'traceHost', 'ownership', 'scope', 'status', 'anomaly', 'sort', 'dir', 'filters',
 ] as const;
 
 export type TraceFilters = Partial<Record<typeof traceFilterKeys[number], string>>;
@@ -87,6 +87,7 @@ export interface TraceRun {
   anomaly?: 'normal' | 'detecting' | 'abnormal';
   observedIp?: string;
   traceUser?: string;
+  traceHost?: string;
   framework?: string;
   sourceKind?: string;
   agents?: readonly string[];
@@ -115,6 +116,7 @@ export interface TraceFilterOptions {
   sources: string[];
   agents: string[];
   users?: string[];
+  hosts?: string[];
 }
 
 const traceFacetColumns = ['skill', 'subagentType', 'framework', 'sourceKind', 'agentName', 'model'] as const;
@@ -210,7 +212,7 @@ export function createTraceOperations(transport: typeof fetch = fetch) {
       const data = await requestJson(transport, `${observation(projectId)}/observation-data?${query}`, signal) as
         { filterOptions?: TraceFilterOptions } | undefined;
       const options = data?.filterOptions;
-      if (!options || ![options.frameworks, options.sources, options.agents, options.users ?? []]
+      if (!options || ![options.frameworks, options.sources, options.agents, options.users ?? [], options.hosts ?? []]
           .every(items => Array.isArray(items) && items.every(value => typeof value === 'string'))) {
         throw createUiError('web.errors.traceOperations.apiResponseError', 'WEB_API_RESPONSE_ERROR');
       }

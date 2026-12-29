@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { ChevronDown, ChevronRight, Copy, Check, X } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { useI18n } from '@/i18n/provider';
 import { createUiError } from '@/i18n/client-message';
@@ -29,7 +29,7 @@ import { TraceRasBadge, TraceRasDetails } from './TraceRasDetails';
 const skillLibrary = createSkillLibraryClient();
 const slowMs = 60000;
 const typeLabel = {
-  agent: 'Agent', task: 'Task', model: 'LLM', tool: 'Tool', skill: 'Skill', message: 'Message', ras: 'RAS', span: 'Span',
+  task: 'Task', model: 'LLM', tool: 'Tool', skill: 'Skill', message: 'Message', ras: 'RAS', span: 'Span',
 } as const;
 type SpanIndex = ReturnType<typeof indexTraceSpans>;
 type SpanRow = SpanIndex['items'][number];
@@ -42,13 +42,14 @@ function countKinds(rows: readonly SpanRow[]) {
   return counts;
 }
 
-export function TraceAgentDetails({ row, index, fullIndex, projectId, onSelect, spanHref, preferredTab, onTabChange, nodeMarkers, latencyMs }: {
+export function TraceAgentDetails({ row, index, fullIndex, projectId, onSelect, spanHref, skillVerification, preferredTab, onTabChange, nodeMarkers, latencyMs }: {
   row: SpanRow;
   index: SpanIndex;
   fullIndex: SpanIndex;
   projectId: string;
   onSelect(id: string): void;
   spanHref(id: string): string;
+  skillVerification?: ReactNode;
   preferredTab: TraceAgentTab;
   onTabChange(tab: TraceAgentTab): void;
   nodeMarkers: NodeMarkers;
@@ -65,7 +66,7 @@ export function TraceAgentDetails({ row, index, fullIndex, projectId, onSelect, 
   const tabs: { id: TraceAgentTab; label: string; count?: number }[] = [
     { id: 'overview', label: t('traceDetail.overview') },
     { id: 'timeline', label: t('observation.trace-timeline.chronological'), count: events.length },
-    { id: 'skills', label: 'Skills', count: skills.length },
+    { id: 'skills', label: t('traceAgent.skillsTab'), count: skills.length },
     ...(prompts.length ? [{ id: 'prompt' as const, label: t('traceAgent.systemPrompt'), count: prompts.length }] : []),
     ...(hooks.length ? [{ id: 'hooks' as const, label: t('traceDetail.hookContext'), count: hooks.length }] : []),
   ];
@@ -170,7 +171,10 @@ export function TraceAgentDetails({ row, index, fullIndex, projectId, onSelect, 
       </div>}
       {tab === 'timeline' && <AgentTimeline events={events} childrenByEvent={childrenByEvent} spanHref={spanHref} index={fullIndex}
         onSelect={onSelect} nodeMarkers={nodeMarkers} />}
-      {tab === 'skills' && <SkillsTab key={JSON.stringify(skills)} projectId={projectId} skills={skills} />}
+      {tab === 'skills' && <>
+        <SkillsTab key={JSON.stringify(skills)} projectId={projectId} skills={skills} />
+        {skillVerification}
+      </>}
       {tab === 'prompt' && <ContextBlock entries={prompts} />}
       {tab === 'hooks' && <ContextBlock entries={hooks} hook />}
     </div>

@@ -19,8 +19,8 @@ Start with [your first trace](../tutorial/README.md). For external transactional
 ## Evaluation
 
 - [Datasets and evaluators](evaluation/datasets-evaluators.md)
-- [Scoring and task dispatch](evaluation/experiments.md)
-- [Skill experiments](evaluation/skill-experiments.md)
+- [Evaluate datasets, score traces and compare experiments](evaluation/experiments.md)
+- [Skill routing, execution and version comparison](evaluation/skill-experiments.md)
 
 ## Diagnosis, optimization and reliability
 
