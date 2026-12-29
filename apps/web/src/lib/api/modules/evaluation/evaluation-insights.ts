@@ -1,5 +1,6 @@
 import { createUiError } from '../../../../i18n/client-message';
 import { ApiRequestError, type ApiError } from '../../../shared/errors/api-request';
+import type { VersionTraceStatus } from '../../../modules/observation/version-trace-status';
 
 export type QualityWindow = '1d' | '1w' | '1m';
 type QualityStatus = '达标' | '关注' | '异常';
@@ -121,7 +122,7 @@ export interface VersionTraces {
     traceId?: string;
     query: string | null;
     timestamp: string;
-    traceStatus: 'running' | 'success';
+    traceStatus: VersionTraceStatus;
     taskCompletionScore: number | null;
     tokens: number | null;
     latencySec: number | null;

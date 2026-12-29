@@ -1,3 +1,5 @@
+import type { TraceStatus } from './trace-service';
+
 export interface VersionMetrics {
   traceCount: number;
   taskCompletionScoreAvg: number | null;
@@ -28,7 +30,7 @@ export interface VersionTraces {
     traceId?: string;
     query: string | null;
     timestamp: string;
-    traceStatus: 'running' | 'success';
+    traceStatus: TraceStatus;
     taskCompletionScore: number | null;
     tokens: number | null;
     latencySec: number | null;
