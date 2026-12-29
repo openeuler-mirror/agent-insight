@@ -58,11 +58,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\ai-setup.ps1"
 - 添加或撤销自定义 `ras-judge` 后，请使用与宿主相同的配置目录重新安装并重启 OpenCode。v2 建议在 `opencode.json` 或 `opencode.jsonc` 中配置，默认不读取旧的 `config.json`。安装器仅移除能确认归属且未被修改的默认裁判。若提示有多个定义，请检查 `agents/ras-judge.md` 和宿主实际加载的模型、步数及权限。
 - OpenCode 2.x 可能只在部分项目中加载 `~/.opencode`。除非显式将该目录或其中的配置文件设为全局来源，安装器会保留全局裁判。若自动探测不到版本，已有托管裁判也会保留。请确认宿主主版本后在安装页选定版本并重装。
 
-**模型网关**。`--model-proxy enable` 等价于在 OpenCode 全局配置目录执行一次 `model-proxy.ps1` / `model-proxy.sh opencode`。
+**模型网关**。在 **配置 → 客户端安装** 勾选「安装时启用模型网关」，或使用 `--model-proxy enable`，只处理当前 OpenCode 版本的全局配置。
 
 - 执行前必须完全退出 OpenCode，否则改写会被回写覆盖。
-- 安装时备份原始模型地址到 `~/.agent-insight/inference-proxy/backups/`，把全局配置的模型地址改写到本机网关并启动网关。项目内单独配置的地址不受影响，需在该项目目录重新执行一次启用命令。
-- 启用失败只打印警告，采集器安装结果不受影响。不传该参数时安装器只准备网关组件并打印启用命令，模型调用保持直连。[验证方式](../observability/inference-gateway.md)
+- 安装时备份原始模型地址到 `~/.agent-insight/inference-proxy/backups/`，把全局配置的模型地址改写到本机网关并启动网关。项目地址不变。若只有项目配置了模型地址，请在项目目录执行安装输出中的 `model-proxy` 命令，无需重装。
+- 启用失败只打印警告，不影响采集器安装。不勾选时保留当前模型地址，已启用的转发仍然生效。要恢复直连，请按[本地网关指南](../observability/inference-gateway.md)还原对应的配置备份。
 
 **Node.js 路径**。宿主的 PATH 中没有 Node.js 时，在宿主环境或 `~/.agent-insight/.env` 设置 `AGENT_INSIGHT_NODE_BIN` 为可执行文件绝对路径，例如 `C:\ucode\runtime\node.exe`。宿主环境优先，安装命令本身仍需 Node.js。支持改名的 Node.js 和 Bun。重启后检查 `~/.agent-insight/logs/opencode_plugin.log`：出现 `uploaderRuntime.fallback` 表示已尝试自动查找，`runtimeUnavailable=1` 表示需修正路径或权限。
 

@@ -4,7 +4,7 @@
 
 Installing an OpenCode or Qoder CN CLI collector prepares gateway components and leaves the model endpoint intact. Confirm that your original configuration works, then close the Agent before enabling local forwarding.
 
-Installing the OpenCode collector with `--model-proxy enable` (or `&model-proxy=enable` appended to the installer URL on Windows) replaces the manual step below. See [client installation](../platform/client-install.md).
+Installing the OpenCode collector with `--model-proxy enable` (or `&model-proxy=enable` appended to the installer URL on Windows) enables forwarding for global settings only. For project settings, run the manual command below in the project directory. See [client installation](../platform/client-install.md).
 
 ## Enable explicitly
 

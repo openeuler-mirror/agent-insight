@@ -107,7 +107,7 @@ const { createInterface } = require('node:readline/promises');
 const { Writable } = require('node:stream');
 const windows = process.platform === 'win32';
 const home = os.homedir();
-const insight = process.env.AGENT_INSIGHT_HOME || path.join(home, '.agent-insight');
+const insight = path.resolve(process.env.AGENT_INSIGHT_HOME || path.join(home, '.agent-insight'));
 const otlp = install.origin + '/v1/projects/' + encodeURIComponent(install.projectId) + '/observation/otlp';
 const bearer = 'Authorization=Bearer%20' + install.key;
 const environment = {
@@ -233,10 +233,7 @@ function prepareGateway(agents, announce) {
     save(manifest, JSON.stringify({ version: bundle.version, release: bundle.release, components: metadata }));
     run(process.execPath, [path.join(staging, 'inference_runtime.mjs'), 'install-prepared', insight, manifest, agents.join(',')],
       { stdio: 'ignore', timeout: 45000, windowsHide: true });
-    const launcher = path.resolve(insight, windows ? 'model-proxy.ps1' : 'model-proxy.sh');
-    const quoted = "'" + launcher.replaceAll("'", windows ? "''" : "'\\''") + "'";
-    const command = (windows ? '& ' : 'sh ') + quoted + " '" + agents.join(',') + "'";
-    if (announce) process.stdout.write('LLM gateway ready. Enable explicitly: ' + command + '\n');
+    if (announce) process.stdout.write('LLM gateway ready. Enable explicitly: ' + gatewayCommand(agents) + '\n');
     return true;
   } catch {
     process.stderr.write('LLM gateway components unavailable. Collector installation continues. Reinstall to prepare the gateway.\n');
@@ -250,20 +247,19 @@ function prepareGateway(agents, announce) {
   }
 }
 
-// Enables the prepared gateway for OpenCode's global configuration, mirroring an explicit
-// model-proxy run from the OpenCode configuration directory.
+function gatewayCommand(agents) {
+  const quote = value => "'" + value.replaceAll("'", windows ? "''" : "'\\''") + "'";
+  const launcher = quote(path.join(insight, windows ? 'model-proxy.ps1' : 'model-proxy.sh'));
+  const prefix = process.env.AGENT_INSIGHT_HOME && !path.isAbsolute(process.env.AGENT_INSIGHT_HOME)
+    ? (windows ? '$env:AGENT_INSIGHT_HOME=' : 'AGENT_INSIGHT_HOME=') + quote(insight) + (windows ? '; ' : ' ') : '';
+  return prefix + (windows ? '& ' : 'sh ') + launcher + " '" + agents.join(',') + "'";
+}
+
 function enableGateway() {
-  const launcher = path.resolve(insight, windows ? 'model-proxy.ps1' : 'model-proxy.sh');
-  const configured = process.env.OPENCODE_CONFIG_DIR;
-  const directory = configured || path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'opencode');
-  const working = fs.existsSync(directory) ? directory : home;
-  process.stdout.write('Enabling the model gateway for OpenCode in ' + working + '.\n');
+  process.stdout.write('Enabling the model gateway for the global OpenCode configuration.\n');
   try {
-    const result = windows
-      ? spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', launcher, 'opencode'],
-        { env: environment, cwd: working, encoding: 'utf8', timeout: 90000, windowsHide: true })
-      : spawnSync('sh', [launcher, 'opencode'],
-        { env: environment, cwd: working, encoding: 'utf8', timeout: 90000 });
+    const result = spawnSync(process.execPath, [path.join(insight, 'inference_runtime.mjs'), 'run', insight, 'configure-global'],
+      { env: environment, encoding: 'utf8', timeout: 90000, windowsHide: true });
     if (result.error) throw result.error;
     if (result.status !== 0) {
       throw new Error((result.stderr || '').trim().split('\n').filter(Boolean).pop() || 'model proxy exited unsuccessfully');
@@ -272,8 +268,8 @@ function enableGateway() {
     const coverage = JSON.parse(output).coverage || [];
     const managed = coverage.reduce((total, item) => total + Number(item.managedEndpoints || 0), 0);
     if (managed < 1) {
-      process.stderr.write('Model gateway enabled, but no OpenCode model endpoint was rewritten. ' +
-        'Run the same command from the directory that holds the OpenCode configuration to finish.\n');
+      process.stderr.write('Model gateway started, but no global OpenCode model endpoints are forwarded. ' +
+        'To enable project forwarding, run this in the project directory: ' + gatewayCommand(['opencode']) + '\n');
       return;
     }
     process.stdout.write('Model gateway enabled: ' + managed + ' model endpoint(s) forward through the local gateway. ' +

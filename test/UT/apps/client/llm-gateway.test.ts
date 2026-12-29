@@ -179,20 +179,45 @@ test('the installation enables the gateway for the OpenCode global configuration
     async getInstaller() { return { bytes: Buffer.from('') }; },
   } as ClientInstallDownloadService;
   const install = createPersonalInstallers(dist, 'http://127.0.0.1:43953');
-  const env = { ...process.env, AGENT_INSIGHT_HOME: insight, XDG_CONFIG_HOME: join(directory, 'xdg-config'),
-    OPENCODE_CONFIG_DIR: configDirectory, OPENCODE_CONFIG: '', OPENCODE_DISABLE_PROJECT_CONFIG: 'true', AGENT_INSIGHT_API_KEY: 'fixture-only' };
+  const defaults = join(directory, 'xdg-config', 'opencode');
+  await mkdir(defaults, { recursive: true });
+  await writeFile(join(defaults, 'opencode.json'), '{invalid');
+  const project = join(directory, 'opencode.json');
+  const legacy = join(configDirectory, 'config.json');
+  const nested = join(configDirectory, 'opencode config', 'opencode.json');
+  await mkdir(join(configDirectory, 'opencode config'));
+  for (const file of [project, legacy, nested]) await writeFile(file, JSON.stringify(original));
+  const env = { ...process.env, AGENT_INSIGHT_HOME: './insight', XDG_CONFIG_HOME: 'xdg-config',
+    OPENCODE_CONFIG_DIR: 'opencode config', OPENCODE_CONFIG: '', OPENCODE_DISABLE_PROJECT_CONFIG: '', AGENT_INSIGHT_API_KEY: 'fixture-only' };
+  await mkdir(insight);
+  await writeFile(join(insight, 'opencode-release.json'), JSON.stringify({ major: '2' }));
   const script = join(directory, useWindows ? 'install.ps1' : 'install.sh');
   const artifact = await install.installer(context, { platform, variant: 'standard', frameworks: ['opencode'], modelProxy: 'enable' },
     'fixture-only');
   await writeFile(script, artifact.bytes);
-  const result = useWindows
-    ? await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], { cwd: directory, env })
-    : await run('bash', [script], { cwd: directory, env });
-  assert.match(result.stdout, /Model gateway enabled/);
+  const execute = () => useWindows
+    ? run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], { cwd: directory, env })
+    : run('bash', [script], { cwd: directory, env });
+  const result = await execute();
+  assert.match(result.stdout, /Model gateway enabled: 1 model endpoint/, result.stderr);
   assert.doesNotMatch(result.stdout, /Enable explicitly/);
   const rewritten = JSON.parse(await readFile(config, 'utf8')).providers.test.settings.baseURL as string;
   assert.match(rewritten, /^http:\/\/127\.0\.0\.1:\d+\/managed\/opencode\//);
   assert.notEqual(rewritten, original.providers.test.settings.baseURL);
   assert.equal(JSON.parse(await readFile(runtimeFile, 'utf8')).policy, 'explicit-v1');
+  const record = join(insight, 'inference-proxy', 'installation.json');
+  const saved = JSON.parse(await readFile(record, 'utf8'));
+  saved.files.push({ agent: 'opencode', file: project });
+  await writeFile(record, JSON.stringify(saved));
+  await writeFile(config, '{}');
+  await writeFile(join(defaults, 'opencode.json'), JSON.stringify(original));
+  env.OPENCODE_DISABLE_PROJECT_CONFIG = 'true';
+  const retry = await execute();
+  assert.match(retry.stderr, /no global OpenCode model endpoints/);
+  assert.ok(retry.stderr.includes(join(insight, useWindows ? 'model-proxy.ps1' : 'model-proxy.sh')));
+  assert.match(retry.stderr, /'opencode'/);
+  for (const file of [project, legacy, nested, join(defaults, 'opencode.json')]) {
+    assert.equal(await readFile(file, 'utf8'), JSON.stringify(original));
+  }
 });
 
