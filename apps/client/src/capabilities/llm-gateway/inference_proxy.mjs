@@ -178,7 +178,7 @@ function installedOpenCodeFiles(c) {
 }
 function syncKnown(c, install, origin, extra = []) {
   // 安装只同步本次全局配置，历史登记仍留给手工命令。
-  const files = c.globalOnly ? mergeFiles(installedOpenCodeFiles(c))
+  const files = c.globalOnly ? installedOpenCodeFiles(c)
     : mergeFiles((install.files || []).filter(item => install.agents.includes(item.agent)), discoverConfigFiles({ ...c, agents: install.agents }), extra)
   const result = syncConfigFiles({ insightDir: c.insightDir, origin, files, env: c.env, onBackup: c.onBackup, globalOnly: c.globalOnly })
   const persistent = result.managed.filter(item => !['resolved', 'inline'].includes(path.relative(fs.realpathSync(c.root), item.file).split(path.sep)[0]))

@@ -226,17 +226,20 @@ export function syncConfigFiles({ insightDir, origin, files, env = process.env, 
   const stateFile = stateLocation(insightDir)
   const state = loadState(stateFile)
   const changes = [], unsupported = [], managedEndpoints = [], backups = []
-  const documents = [], seen = new Set()
+  const documents = new Map(), loadOrder = []
   for (const item of files) {
     if (!['qoder', 'opencode'].includes(item.agent)) throw new Error('Unsupported Agent configuration type')
     if (!fs.existsSync(item.file)) { unsupported.push({ ...item, reason: 'missing_file' }); continue }
-    const document = { ...readConfig(item.file), agent: item.agent }
-    if (seen.has(document.file)) throw new Error(`Duplicate configuration file: ${document.file}`)
-    seen.add(document.file)
-    documents.push(document)
+    // 重复引用参与每一次覆盖，但同一真实文件只备份、写回一次。
+    const file = fs.realpathSync(path.resolve(item.file))
+    const previous = documents.get(file)
+    if (previous && (!globalOnly || previous.agent !== item.agent)) throw new Error(`Duplicate configuration file: ${file}`)
+    const document = previous || { ...readConfig(file), agent: item.agent }
+    documents.set(file, document)
+    loadOrder.push(document)
   }
-  const global = globalOnly ? globalCandidates(documents, env) : null
-  for (const document of documents) {
+  const global = globalOnly ? globalCandidates(loadOrder, env) : null
+  for (const document of documents.values()) {
     const existing = state.files[document.file]
     if (existing && existing.agent !== document.agent) throw new Error('Configuration Agent ownership mismatch')
     const entry = { agent: document.agent, fields: existing?.fields || {} }
@@ -245,7 +248,11 @@ export function syncConfigFiles({ insightDir, origin, files, env = process.env, 
     for (const [key, prior] of Object.entries(entry.fields)) {
       const token = document.strings.get(key)
       const owned = token && [prior, ...(prior.aliases || [])].find(record => record.managed === token.value)
-      if (owned) restoredTokens.push({ token, replacement: owned.originalToken || JSON.stringify(owned.original) })
+      if (!owned) continue
+      const restore = { token, replacement: owned.originalToken || JSON.stringify(owned.original) }
+      restoredTokens.push(restore)
+      // 即使无法确定当前生效来源，也要解除旧版本对动态地址的固定转发。
+      if (globalOnly && owned.original.includes('{env:')) replacements.push(restore)
     }
     for (const candidate of global?.get(document) ?? candidates(document, document.agent)) {
       const { field, protocol, token } = candidate
@@ -257,7 +264,6 @@ export function syncConfigFiles({ insightDir, origin, files, env = process.env, 
       const owned = prior && [prior, ...(prior.aliases || [])].find(record => record.managed === token.value)
       const original = owned ? owned.original : token.value
       if (globalOnly && original.includes('{env:')) {
-        if (owned) replacements.push({ token, replacement: owned.originalToken || JSON.stringify(original) })
         reject('dynamic_environment_endpoint')
         continue
       }
