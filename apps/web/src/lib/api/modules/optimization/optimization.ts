@@ -84,11 +84,6 @@ export type SkillFile = { size: number } & (
   | { isText: false }
 );
 
-export type TeamPlan = {
-  id: string; name: string; version: number; updatedAt: string; skill: SkillRevision;
-  selection: { findings: number[]; constraints?: string };
-};
-
 export function createOptimizationClient(transport: typeof fetch = fetch) {
   async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     let response: Response;
@@ -152,15 +147,6 @@ export function createOptimizationClient(transport: typeof fetch = fetch) {
       return request<{ id: string }>(base(projectId) + '/candidates/' + encodeURIComponent(id) + '/retests', {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
         body: JSON.stringify({ plan: { ...settings, mode: 'source_experiments' }, files }), signal,
-      });
-    },
-    listTeamPlans(projectId: string, diagnosisId: string, signal?: AbortSignal) {
-      return request<{ plans: TeamPlan[] }>(base(projectId) + '/team-plans?' + new URLSearchParams({ diagnosisId }), { signal });
-    },
-    saveTeamPlan(projectId: string, diagnosisId: string, skill: SkillRevision, selection: TeamPlan['selection'], signal?: AbortSignal) {
-      return request<{ id: string }>(base(projectId) + '/team-plans', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ diagnosisId, skill, selection }), signal,
       });
     },
     proposeCandidate(projectId: string, diagnosisId: string, skill: SkillRevision, key: string,

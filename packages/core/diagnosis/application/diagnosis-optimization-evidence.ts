@@ -8,7 +8,7 @@ export function diagnosisOptimizationEvidence(run: DiagnosisRun, sourceExperimen
     findings: findings.map(finding => finding.explanation),
     recordedFindings: findings.flatMap((finding, index) => eligible.has(index) && finding.skill?.digest ?
       [{ index, explanation: finding.explanation, skill: finding.skill, code: finding.code, evidence: finding.evidence }] : []),
-    ...(isTeamDiagnosis(run) && { requiresTeamRetest: true as const }),
+    ...(isTeamDiagnosis(run) && { teamDiagnosis: true as const }),
     sourceExperimentId,
   };
 }

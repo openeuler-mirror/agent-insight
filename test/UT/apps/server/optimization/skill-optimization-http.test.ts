@@ -1,4 +1,3 @@
-import { composeOptimizationCandidates } from '../../../../../apps/server/src/bootstrap/optimization-candidates';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
@@ -179,6 +178,7 @@ test('experiment candidates support manual verification, immutable publication a
   const historicalFinding = { id: 'finding', caseIds: ['A102'], title: 'Unknown', change: 'Handle missing status',
     category: 'business', reviewedAt: '2026-10-08T09:00:00.000Z' };
   const runtime: VerificationOptions['runtime'] = {
+    team() { throw new Error('New candidates may not dispatch team replays'); },
     async source(_, id, asset) {
       assert.deepEqual(asset, { name, version: 1 });
       return { id, name: id, skill: name, version: 1, digest: 'digest', findings: [historicalFinding] };
@@ -209,6 +209,10 @@ test('experiment candidates support manual verification, immutable publication a
         const experimentId = diagnosisId.slice(4);
         return { ...historicalFinding, category: 'diagnosis', experimentId, diagnosisId, findingIndex,
           id: 'finding-' + diagnosisId, digest: 'diagnosis-digest', traceIds: ['trace-1'] };
+      }
+      if (diagnosisId === 'team' && findingIndex === 1) {
+        return { ...historicalFinding, id: 'team-finding', diagnosisId, findingIndex, digest: 'team-digest', category: 'diagnosis',
+          experimentId: 'trace', traceIds: ['trace-1'], team: { member: 'auditor', spanId: 'load', traceId: 'trace-1' } };
       }
       if (diagnosisId !== 'diagnosis' || findingIndex > 2) throw missing();
       return { id: 'diagnosis-' + findingIndex, diagnosisId, findingIndex, traceIds: ['trace-1'], caseIds: [],
@@ -261,7 +265,7 @@ test('experiment candidates support manual verification, immutable publication a
           assert.equal(query.limit, 50);
           if (!query.cursor) return { items: [{ ...diagnosis, state: 'running' }], nextCursor: 'next' };
           assert.equal(query.cursor, 'next');
-          // Team findings are reviewed via the cluster plan, never a manually publishable workflow.
+          // A team score alone cannot identify which Skill execution to optimize.
           const team = { ...diagnosis, id: 'team-run', contexts: [caseDiagnosisContext({
             experimentId: 'team-source', caseId: 'A102', inputHash: 'hash', input: 'Order?', actualOutput: 'Unknown',
             referenceOutput: null, interactionCount: 1,
@@ -315,6 +319,30 @@ test('experiment candidates support manual verification, immutable publication a
     assert.equal(reads, 2);
     assert.equal(generations, 1);
     assert.deepEqual((await get(id)).workflow.points, [point]);
+
+    // A pinned team load supplies evidence for one Skill, without requiring the team runtime.
+    const row = { agent: 'auditor', name, leader: false, traceId: 'trace-1', executionSpanId: 'exec',
+      spanId: 'load', baseline, checks: [] };
+    const teamProtocol = (teamSkills: typeof row[]) => ({
+      input: { executionId: 'trace-2' }, binding: { descriptor: { ref: { key: 'team-evidence' } } }, stages: [], result: { report: { payload: { teamSkills } } },
+    }) as unknown as DiagnosisRun['protocol'];
+    current = { ...diagnosis, protocol: teamProtocol([row, { ...row, executionSpanId: 'other' }]) };
+    await request('/candidates', 'POST', proposal, 409, 'owner', { key: 'ambiguous-team' });
+    current = { ...diagnosis, protocol: teamProtocol([row]) };
+    await request('/candidates', 'POST', { ...proposal, verificationMode: 'platform' }, 409, 'owner', { key: 'no-team-replay' });
+    assert.equal(generations, 1);
+    const manual = await request('/candidates', 'POST', { ...proposal, verificationMode: 'manual' }, 201, 'owner', { key: 'team-single' });
+    const candidate = await get(manual.id);
+    assert.equal(candidate.workflow.points.length, 1);
+    assert.equal(candidate.workflow.points[0].team.executionSpanId, 'exec');
+    assert.equal(candidate.workflow.points[0].traceSource, undefined);
+    assert.equal(candidate.requiresTeamRetest, undefined);
+    assert.equal(candidate.hasRetestableSource, false);
+    assert.equal(candidate.canConfirmManually, true);
+    assert.equal(candidate.status, 'pending_retest');
+    await run(manual.id, 'manual-no-dispatch', 409);
+    await call(history + '/' + manual.id + '/publish', 'POST', publish, 409);
+    assert.equal(generations, 2);
   });
   await t.test('existing traces can produce a draft without an executable target', async () => {
     await create('bad-mode', ['trace'], 'unrecognized', 400);
@@ -576,15 +604,17 @@ test('experiment candidates support manual verification, immutable publication a
     improved = 2;
     failedDispatch = false;
     const start = t.mock.method(runtime, 'start');
-    const sourcePoints = [{ diagnosisId: 'diagnosis', findingIndex: 1 }, { diagnosisId: 'diagnosis', findingIndex: 2 },
-      diagnosisRef('experiment')];
+    const sourcePoints = [{ diagnosisId: 'team', findingIndex: 1 }, { diagnosisId: 'diagnosis', findingIndex: 1 },
+      { diagnosisId: 'diagnosis', findingIndex: 2 }, diagnosisRef('experiment')];
     const { id } = await call('/candidates', 'POST', { skill, sourcePoints }, 201, 'owner', { key: 'combined' });
     const record = await get(id);
     assert.equal(record.verificationMode, 'platform');
-    assert.equal(record.workflow.points[0].experimentId, 'experiment');
-    assert.equal(record.workflow.points[1].experimentId, 'reference');
-    assert.equal(record.workflow.points[2].reviewedAt, '2026-10-08T09:00:00.000Z');
-    assert.deepEqual(promptFindings, ['Timeout 1 · Retry the request', 'Timeout 2 · Retry the request', 'Unknown · Handle missing status']);
+    assert.equal(record.workflow.points[0].team.member, 'auditor');
+    assert.equal(record.workflow.points[0].traceSource, undefined);
+    assert.equal(record.workflow.points[1].experimentId, 'experiment');
+    assert.equal(record.workflow.points[2].experimentId, 'reference');
+    assert.equal(record.workflow.points[3].reviewedAt, '2026-10-08T09:00:00.000Z');
+    assert.deepEqual(promptFindings, ['Unknown · Handle missing status', 'Timeout 1 · Retry the request', 'Timeout 2 · Retry the request']);
     await call('/candidates/' + id + '/retests', 'POST', { plan: { mode: 'source_experiments', maxRounds: 2,
       sources: ['experiment', 'reference'], goal: 100, patience: 0, early: false, protect: true } }, 400);
     const job = await run(id, 'mixed-sources');
@@ -683,35 +713,53 @@ test('experiment candidates support manual verification, immutable publication a
       assert.equal(done.status, 'retest_passed');
     });
   });
-  await t.test('team plans are owner-scoped and repeatable without generating or verifying a single-Skill candidate', async () => {
-    const service = createSkillCandidates({ records, catalog, generate, inspect, plans: createSkillOptimizationSessionRecords(runner),
-      async diagnose(_, diagnosisId) {
-        return { ...(diagnosisId === 'team' && { requiresTeamRetest: true as const }), findings: ['Collect receipts'],
-          recordedFindings: [{ index: 1, skill: { name, version: 1, digest: skill.digest }, explanation: 'Collect receipts' }] };
-      },
-      assertSingleAgentSource: unused, retest: unused, queue: { read: readProof, latest: unused, submit: unused } });
-    const request = await harness(t, { service: { ...catalog, ...service } });
+  await t.test('legacy team plans are read-only and owner-scoped, new selections use single-Skill verification', async () => {
+    const sessions = createSkillOptimizationSessionRecords(runner);
+    const id = 'skill-opt-session-legacy-team';
     const selection = { findings: [1], constraints: 'Keep ids' };
     const input = { diagnosisId: 'team', skill, selection };
+    await sessions.insert(context, {
+      id, title: name, skillName: name, baseVersion: 1, base: skill, updatedAt: new Date().toISOString(), revision: 0,
+      messages: [], iterations: [], applied: {}, draftSequence: 0,
+      diagnosisSource: { id: 'team', workbenchId: id, constraints: selection.constraints },
+      plan: { id: 'plan', status: 'draft', items: [{ id: 'item', rank: 1, title: 'Collect receipts',
+        route: 'core', status: 'pending', targetFile: 'SKILL.md', sourceFinding: { index: 1, code: 'team' } }] },
+    });
+    const service = createSkillCandidates({ records, catalog, generate, inspect, plans: sessions,
+      async diagnose(_, diagnosisId) {
+        return { ...(diagnosisId === 'team' && { teamDiagnosis: true as const }), findings: ['Collect receipts'],
+          recordedFindings: [{ index: 1, skill: { name, version: 1, digest: skill.digest }, explanation: 'Collect receipts' }] };
+      },
+      proposeFromExperiments: verification.proposeFromExperiments,
+      assertSingleAgentSource: unused, retest: unused, queue: { read: readProof, latest: unused, submit: unused } });
+    const request = await harness(t, { service: { ...catalog, ...service } });
     const before = drafts;
-    await request('/team-plans', 'POST', { ...input, diagnosisId: 'ordinary' }, 404);
-    await request('/team-plans', 'POST', { ...input, selection: { findings: [0] } }, 409);
-    const saved = await request('/team-plans', 'POST', input, 201);
-    assert.deepEqual(await request('/team-plans', 'POST', input, 201), saved);
+    await request('/team-plans', 'POST', input, 404);
+    await request('/candidates', 'POST', { ...input, selection: { findings: [0] } }, 409, 'owner', { key: 'invalid-team-selection' });
     assert.deepEqual(await request('/team-plans?diagnosisId=team', 'GET', undefined, 200, 'other'), { plans: [] });
     const { plans } = await request('/team-plans?diagnosisId=team');
     assert.equal(plans.length, 1);
-    assert.equal(plans[0].id, saved.id);
+    assert.equal(plans[0].id, id);
     assert.deepEqual(plans[0].selection, selection);
     assert.deepEqual(plans[0].skill, skill);
     assert.equal(drafts, before);
-    const options = { key: 'team-' + saved.id };
+    const options = { key: 'team-' + id };
     const proposal = await request('/candidates', 'POST', input, 201, 'owner', options);
     assert.deepEqual(await request('/candidates', 'POST', input, 201, 'owner', options), proposal);
     assert.equal(drafts, before + 1);
     const candidate = await get(proposal.id);
-    assert.equal(candidate.requiresTeamRetest, true);
+    assert.equal(candidate.requiresTeamRetest, undefined);
     assert.equal(candidate.hasRetestableSource, false);
+    assert.equal(candidate.verificationMode, 'manual');
+    assert.equal(candidate.canConfirmManually, true);
+    // A previously saved pending team candidate must never become manually publishable.
+    await records.update(context, proposal.id, entry => {
+      entry.requiresTeamRetest = true;
+      entry.verificationMode = 'platform';
+    });
+    assert.equal((await get(proposal.id)).canConfirmManually, false);
+    await call(history + '/' + proposal.id + '/confirm-manual', 'POST', confirm, 409);
+    await run(proposal.id, 'legacy-no-dispatch', 409);
   });
 
   await t.test('queued diagnosis jobs still produce a readable candidate after the session routes retire', async () => {

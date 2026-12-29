@@ -14,7 +14,7 @@ export function optimizationTargets(skills: readonly {
 }
 
 type Finding = Omit<SourceFinding, 'digest'>;
-type Point = Pick<Finding, 'team' | 'category' | 'title' | 'change' | 'diagnosisId' | 'findingIndex'>;
+type Point = Pick<Finding, 'category' | 'title' | 'change' | 'diagnosisId' | 'findingIndex'>;
 
 export function sourcePointRef({ category, diagnosisId, findingIndex }: Finding): SourcePointRef | undefined {
   if (category !== 'diagnosis' || !diagnosisId?.trim() || findingIndex === undefined ||
@@ -37,6 +37,12 @@ export function replayablePoint<T extends Finding>(point: T): point is T & { exp
   return !!point.experimentId && (!point.diagnosisId || !!point.traceSource);
 }
 
+// Older rule checks embedded the role label in the title. Keep the stored finding intact.
+export function findingTitle({ title, team }: Pick<Finding, 'title' | 'team'>) {
+  const prefix = team?.member && team.member + ' · ';
+  return prefix && title.startsWith(prefix) ? title.slice(prefix.length).trim() || title : title;
+}
+
 export function findingExperimentHref({ experimentId, caseIds }: Finding) {
   if (!experimentId) return;
   return caseIds[0] ? experimentCaseHref(experimentId, caseIds[0]) : '/experiments/' + encodeURIComponent(experimentId);
@@ -48,7 +54,7 @@ const normalizedFinding = (value: string) => value.normalize('NFKC').trim().repl
 export function groupFindings<P extends Point>(points: readonly P[]) {
   const groups = new Map<string, { key: string; points: P[] }>();
   for (const point of points) {
-    const key = JSON.stringify([point.team?.member, point.team?.subjectId, point.category, normalizedFinding(point.title), normalizedFinding(point.change)]);
+    const key = JSON.stringify([point.category, normalizedFinding(point.title), normalizedFinding(point.change)]);
     const group = groups.get(key) ?? { key, points: [] };
     group.points.push(point);
     groups.set(key, group);
@@ -58,8 +64,7 @@ export function groupFindings<P extends Point>(points: readonly P[]) {
 
 // Keep equivalent findings together, but select their sources independently when arriving from a report.
 export function findingSelection(items: Finding[], initial: string[] | undefined, choices: ReadonlyMap<string, boolean>) {
-  const preferred = initial ? new Set(initial) : items.some(item => item.team)
-    ? new Set(items.filter(item => !item.team).map(item => item.id)) : undefined;
+  const preferred = initial && new Set(initial);
   const ordered = preferred ? [...items.filter(p => preferred.has(p.id)), ...items.filter(p => !preferred.has(p.id))] : items;
   const groups = groupFindings(ordered);
   const points = ordered.filter(p => choices.get(p.id) ?? preferred?.has(p.id) ?? true);
@@ -138,7 +143,7 @@ export function verificationSelection(points: readonly Omit<SourceFinding, 'dige
   });
   const traceTargets = rows.flatMap(row => row.target ? [row.target] : []);
   const missing = rows.filter(row => row.target && (row.target.sourceExperimentId !== row.id || !validTraceTarget(row.target, devices)));
-  const total = rows.reduce((sum, row) => sum + (row.experiment?.caseCount ?? row.matches[0].team?.caseCount ?? 0), 0);
+  const total = rows.reduce((sum, row) => sum + (row.experiment?.caseCount ?? 0), 0);
   const valid = rows.length > 0 && !rows.some(row => row.issue) && !missing.length;
   return { rows, devices, total, valid, missing, plan: { sources, ...(traceTargets.length && { traceTargets }) } };
 }

@@ -1,6 +1,4 @@
 'use client';
-import { DiagnosisOptimizationDraft, diagnosisOptimizationHistoryAnchor } from './DiagnosisOptimizationDraft';
-import { isTeamDiagnosis } from '@/lib/modules/diagnosis/team-optimization';
 import { teamPointLink } from '@/lib/modules/evaluation/evaluation-scoring-evidence';
 import { readCaseDiagnosisContext } from '../../../../../../packages/core/diagnosis/interfaces/case-diagnosis-context';
 import type { CaseDiagnosisSnapshot } from '../../../../../../packages/core/diagnosis/interfaces/case-diagnosis-service';
@@ -310,14 +308,6 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
         </div>}
         {!run && error === undefined && <p role="status" className="text-sm text-foreground-muted">{translate('diagnosis.diagnosis-run-view.loading-diagnosis-task')}</p>}
         {run && <>
-          {isTeamDiagnosis(run) && run.state === 'completed' && <a href={'#' + diagnosisOptimizationHistoryAnchor}
-            onClick={() => {
-              const history = document.getElementById(diagnosisOptimizationHistoryAnchor);
-              if (history instanceof HTMLDetailsElement) history.open = true;
-            }}
-            className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
-            {translate('diagnosis.runParity.viewOptimizationHistory')}<ChevronDown className="size-4" aria-hidden />
-          </a>}
           {caseSnapshot && <>
             <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
               <Link className="break-words text-primary hover:underline"
@@ -399,7 +389,6 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
         </Button>
         {rerunError !== undefined && <p role="alert" className="break-words text-error">{errorMessage(rerunError)}</p>}
       </div>}
-      {isTeamDiagnosis(run) && <DiagnosisOptimizationDraft historyOnly key={run.id} projectId={projectId} run={run} />}
       {error!==undefined&&<p role="alert" className="text-error">{errorMessage(error)}</p>}
     </PageContainer>
   </main>;
@@ -407,8 +396,6 @@ export function DiagnosisRunView({ projectId, runId, backHref }: { projectId: st
     <WorkspaceTopBar title={translate('nav.fault')} actions={
       <Button size="sm" variant="outline" asChild><Link href={backHref}>{translate('common.back')}</Link></Button>
     } />
-    <PageContainer>{renderReport()}
-      {run && isTeamDiagnosis(run) && <DiagnosisOptimizationDraft historyOnly key={run.id} projectId={projectId} run={run} />}
-    </PageContainer>
+    <PageContainer>{renderReport()}</PageContainer>
   </main>;
 }

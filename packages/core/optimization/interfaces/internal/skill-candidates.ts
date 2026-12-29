@@ -39,10 +39,10 @@ export interface CandidateProofQueue {
   latest(context: WorkspaceContext, candidateId: string): Promise<CandidateProof | undefined>;
 }
 export type SkillCandidateService = Pick<SkillOptimizationService,
-  'saveTeamPlan' | 'listTeamPlans' | 'proposeFromDiagnosis' | 'retestWithPlan' | 'downloadCandidate' | 'listCandidates' | 'retestCandidate' | 'confirmManualVerification' | 'publishCandidate' | 'abandonCandidate'>;
+  'listTeamPlans' | 'proposeFromDiagnosis' | 'retestWithPlan' | 'downloadCandidate' | 'listCandidates' | 'retestCandidate' | 'confirmManualVerification' | 'publishCandidate' | 'abandonCandidate'>;
 
 export interface OptimizationDiagnosis {
-  readonly requiresTeamRetest?: true;
+  readonly teamDiagnosis?: true;
   readonly findings: readonly string[];
   readonly recordedFindings?: readonly (DiagnosisOptimizationFinding & {
     readonly explanation: string;
@@ -52,7 +52,8 @@ export interface OptimizationDiagnosis {
 }
 
 export interface SkillCandidateOptions {
-  plans?: Pick<import('./skill-optimization-sessions').OptimizationSessionTransactionalRecords, 'insert' | 'listTeamPlans'>;
+  proposeFromExperiments?: SkillOptimizationService['proposeFromExperiments'];
+  plans?: Pick<import('./skill-optimization-sessions').OptimizationSessionTransactionalRecords, 'listTeamPlans'>;
   records: CandidateStore;
   queue: CandidateProofQueue;
   catalog: Pick<SkillCatalogService, 'getVersion'> & {

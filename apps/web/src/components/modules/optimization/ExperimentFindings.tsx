@@ -7,7 +7,7 @@ import { Button } from '@/components/shared/ui/button';
 import { Pagination } from '@/components/modules/diagnosis/pagination';
 import type { SourceFinding } from '@/lib/api/modules/optimization/skill-candidates';
 import { FindingSource } from './FindingSource';
-import { findingSelection, groupFindings, optimizationFindings } from '@/lib/modules/optimization/experiment-optimization';
+import { findingSelection, findingTitle, groupFindings, optimizationFindings } from '@/lib/modules/optimization/experiment-optimization';
 
 const k = 'optimization.experiments.';
 const pageSize = 6;
@@ -29,9 +29,9 @@ export function ExperimentSources({ id, name, cases = [] }: { id: string; name: 
   </div>;
 }
 
-export function ExperimentFindings({ faults, busy, onConfirm, initial, initialConstraints, confirmed, next, choices, choose }: {
+export function ExperimentFindings({ faults, busy, onConfirm, initial, confirmed, next, choices, choose }: {
   faults: SourceFinding[]; busy: boolean;
-  onConfirm(points: Omit<SourceFinding, 'digest'>[], constraints: string): void; initial?: string[]; initialConstraints?: string;
+  onConfirm(points: Omit<SourceFinding, 'digest'>[], constraints: string): void; initial?: string[];
   choices: ReadonlyMap<string, boolean>; choose(sources: { id: string }[], checked: boolean): void;
   confirmed?: SourceFinding[]; next(): void;
 }) {
@@ -40,10 +40,7 @@ export function ExperimentFindings({ faults, busy, onConfirm, initial, initialCo
   const { groups, points } = findingSelection(items, confirmed ? items.map(item => item.id) : initial, confirmed ? new Map() : choices);
   const selected = new Set(points.map(p => p.id));
   const [page, setPage] = useState(1);
-  const [constraints, setConstraints] = useState(initialConstraints ?? '');
-  const team = points.find(p => p.team)?.team;
-  const incompatible = !!team && points.some(p => p.team?.member !== team.member || p.team?.subjectId !== team.subjectId);
-  const unavailable = !!team && points.some(p => !p.traceSource);
+  const [constraints, setConstraints] = useState('');
   const all = points.length === items.length;
   const count = points.length;
   return <section className={box}>
@@ -60,17 +57,18 @@ export function ExperimentFindings({ faults, busy, onConfirm, initial, initialCo
       <div className="mt-4 divide-y divide-border border-y border-border">
         {groups.slice((page - 1) * pageSize, page * pageSize).map(({ key, points: sources }) => {
           const point = sources[0];
+          const title = findingTitle(point);
           const checked = sources.some(row => selected.has(row.id));
           const partial = checked && sources.some(row => !selected.has(row.id));
           const showSources = partial || sources.length > 30 || (initial && sources.length > 1 &&
             sources.some(row => initial.includes(row.id)) && sources.some(row => !initial.includes(row.id)));
           return <div key={key} className="flex min-w-0 flex-col gap-3 py-4 md:flex-row md:items-center md:gap-8">
             <label className={'flex min-w-0 flex-1 items-start gap-3' + (confirmed ? '' : ' cursor-pointer')}>
-              {!confirmed && <input type="checkbox" aria-label={point.title} className={check + ' mt-1'} checked={checked}
+              {!confirmed && <input type="checkbox" aria-label={title} className={check + ' mt-1'} checked={checked}
                 ref={input => { if (input) input.indeterminate = partial; }}
                 onChange={e => choose(sources, e.target.checked)} />}
               <span className="min-w-0 break-words">
-                <span className="flex flex-wrap items-center gap-2"><strong>{point.title}</strong>
+                <span className="flex flex-wrap items-center gap-2"><strong>{title}</strong>
                   {!point.diagnosisId && <span className={tag}>{t(k + point.category)}</span>}</span>
                 {point.change !== point.title && <span className="mt-1 block whitespace-pre-wrap text-foreground-secondary">{point.change}</span>}
               </span>
@@ -90,15 +88,12 @@ export function ExperimentFindings({ faults, busy, onConfirm, initial, initialCo
       {confirmed ? <div className="mt-4 flex justify-end">
         <Button disabled={busy} onClick={next}>{t(k + 'viewStrategy')}</Button>
       </div> : <>
-        {team && <p className={muted + ' mt-3'} role="status">
-          {t(incompatible ? 'team.oneMember' : unavailable ? 'team.invalidSource' : 'team.fullReplay')}
-        </p>}
-        <details className="mt-4" open={initialConstraints ? true : undefined}><summary className="cursor-pointer text-xs text-foreground-secondary">{t(k + 'constraints')}</summary>
+        <details className="mt-4"><summary className="cursor-pointer text-xs text-foreground-secondary">{t(k + 'constraints')}</summary>
           <textarea className={field + ' mt-2 min-h-20 w-full py-2'} aria-label={t(k + 'constraints')} maxLength={8000}
             value={constraints} onChange={e => setConstraints(e.target.value)} /></details>
         <div className="mt-4 flex flex-wrap items-center justify-between gap-4">
           <p className={muted}>{points.length > 30 ? t(k + 'limit') : t(k + 'picked', { issues: groupFindings(points).length, count })}</p>
-          <Button disabled={busy || incompatible || unavailable || !points.length || points.length > 30} onClick={() => onConfirm(points, constraints.trim())}>
+          <Button disabled={busy || !points.length || points.length > 30} onClick={() => onConfirm(points, constraints.trim())}>
             {t(k + 'configure')}
           </Button>
         </div>

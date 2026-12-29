@@ -284,7 +284,6 @@ export interface TeamOptimizationPlan {
 }
 
 export interface SkillOptimizationService {
-  saveTeamPlan?(context: CallContext, diagnosisId: string, skill: SkillReference, selection: DiagnosisFindingSelection): Promise<{ id: string }>;
   listTeamPlans?(context: CallContext, diagnosisId: string): Promise<TeamOptimizationPlan[]>;
   proposeFromExperiments?(context: WorkspaceContext, asset: SkillReference, points: SourcePointRef[],
     constraints: string | undefined, key: string, verificationMode?: SkillCandidate['verificationMode']): Promise<{ id: string }>;

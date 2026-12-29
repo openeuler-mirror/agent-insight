@@ -32,7 +32,7 @@ export function DiagnosisSkillSuggestions({ projectId, group, actions }: {
         <h6 className="flex items-center gap-1.5 font-semibold">
           <Lightbulb className="size-4 shrink-0 text-primary" aria-hidden />{t('diagnosis.runParity.skillSuggestions')}
         </h6>
-        <span className="min-w-0 rounded-md bg-primary-subtle px-2 py-0.5 text-xs font-medium text-primary [overflow-wrap:anywhere]">{group.member && group.member + ' · '}{name} v{version}</span>
+        <span className="min-w-0 rounded-md bg-primary-subtle px-2 py-0.5 text-xs font-medium text-primary [overflow-wrap:anywhere]">{name} v{version}</span>
       </div>
       {match?.data && <Button size="sm" className="ml-auto shrink-0 text-xs" asChild>
         <Link href={href}>{t('optimization.experiments.openSkillOptimization')}<ArrowRight aria-hidden /></Link>

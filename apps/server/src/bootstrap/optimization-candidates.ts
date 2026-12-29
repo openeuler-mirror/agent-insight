@@ -146,9 +146,9 @@ export function composeOptimizationCandidates(options: {
     },
   });
   const candidates = createSkillCandidates({
-    plans: options.plans,
+    plans: options.plans, proposeFromExperiments: verification.proposeFromExperiments,
     async assertSingleAgentSource(context, candidate) {
-      if (candidate.requiresTeamRetest) throw error('TEAM_RETEST_REQUIRED', 'A team candidate requires a complete team comparison.');
+      if (candidate.requiresTeamRetest) throw error('TEAM_RETEST_REQUIRED', 'Start a new Skill optimization from the original diagnosis.');
       const id = candidate.sourceExperimentId;
       if (id && !id.startsWith('wb-native-exp-')) requireSingleAgent(await options.readExperimentPlan(context, id));
     },

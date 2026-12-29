@@ -348,7 +348,7 @@ export function SkillCandidateRecords({ projectId, name, version, diagnosisId, r
         </time>}
       </div>
       <p className="whitespace-pre-wrap break-words">{record.summary}</p>
-      {record.requiresTeamRetest && <TeamVerificationNotice />}
+      {record.requiresTeamRetest && actionable.has(status) && status !== 'retest_passed' && <TeamVerificationNotice />}
       {!record.requiresTeamRetest && actionable.has(status) && !record.hasRetestableSource && status !== 'retest_passed' &&
         <p className="text-xs text-foreground-secondary">{t('optimization.skillCandidateRecords.manualEvaluationHint')}</p>}
       {record.verification && <DraftVerification verification={record.verification} />}

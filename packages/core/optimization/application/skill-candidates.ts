@@ -50,7 +50,7 @@ export function recordedDiagnosisFindings(diagnosis: OptimizationDiagnosis, base
 }
 
 function newCandidate(input: Pick<StoredCandidate, 'id' | 'name' | 'base' | 'baseVersion' | 'summary' | 'original' | 'files' |
-  'fingerprint' | 'requiresTeamRetest' | 'hasRetestableSource' | 'sessionId' | 'sourceExperimentId' | 'staticEvaluationId' | 'diagnosisId' | 'verification'>): StoredCandidate {
+  'fingerprint' | 'hasRetestableSource' | 'sessionId' | 'sourceExperimentId' | 'staticEvaluationId' | 'diagnosisId' | 'verification'>): StoredCandidate {
   if (filesDigest(input.original) === filesDigest(input.files)) throw conflict('The candidate is identical to the base Skill.');
   return { ...input, status: 'pending_retest', candidateVersionLabel: 'v' + input.baseVersion + '-candidate' };
 }
@@ -122,7 +122,7 @@ export function createSkillCandidates(options: SkillCandidateOptions): SkillCand
       ...(entry.requiresTeamRetest && { requiresTeamRetest: true }),
       ...(entry.workflow && { workflow: entry.workflow, verificationMode: entry.verificationMode ?? 'platform',
         manuallyVerifiedAt: entry.manuallyVerifiedAt, canConfirmManually: canConfirmManually(entry),
-        canRetryVerification: interruptedDispatch(entry) }),
+        canRetryVerification: !entry.requiresTeamRetest && interruptedDispatch(entry) }),
       ...(diagnosisId && { sourceDiagnosisId: diagnosisId }), ...(retest && { retest }),
       ...(verification && { verification }), error: entry.retestError, diff };
   }
@@ -136,31 +136,8 @@ export function createSkillCandidates(options: SkillCandidateOptions): SkillCand
   return {
     async listTeamPlans(input, diagnosisId) {
       const context = scope(input);
-      if (!options.plans || !(await options.diagnose(context, diagnosisId)).requiresTeamRetest) throw missing();
+      if (!options.plans || !(await options.diagnose(context, diagnosisId)).teamDiagnosis) throw missing();
       return options.plans.listTeamPlans(context, diagnosisId);
-    },
-    async saveTeamPlan(input, diagnosisId, asset, selection) {
-      const context = scope(input);
-      const diagnosis = await options.diagnose(context, diagnosisId);
-      if (!options.plans || !diagnosis.requiresTeamRetest) throw missing();
-      const { name, version } = await catalog.resolveVersion(context, asset);
-      const findings = recordedDiagnosisFindings(diagnosis, { name, version, digest: asset.digest }, selection);
-      // Reuse the original diagnosis-plan identity so previously saved plans remain idempotent.
-      const hash = fingerprint([context.projectId, context.principalId, diagnosisId, asset.id, asset.revision,
-        asset.digest, findings.map(finding => finding.index), selection.constraints ?? '']);
-      const suffix = [hash.slice(0, 8), hash.slice(8, 12), hash.slice(12, 16), hash.slice(16, 20), hash.slice(20, 32)].join('-');
-      const id = 'skill-opt-session-' + suffix;
-      await options.plans.insert(context, {
-        id, title: (name + ' v' + version).slice(0, 120), skillName: name, baseVersion: version,
-        updatedAt: new Date().toISOString(), base: asset, revision: 0, messages: [], iterations: [], applied: {}, draftSequence: 0,
-        diagnosisSource: { id: diagnosisId, workbenchId: id, constraints: selection.constraints, experimentId: diagnosis.sourceExperimentId },
-        plan: { id: 'skill-opt-plan-' + suffix, status: 'draft',
-          items: findings.map(({ index, code, explanation }, rank) => ({
-            id: id + '-' + index, rank: rank + 1, title: explanation, route: 'core', status: 'pending',
-            targetFile: 'SKILL.md', sourceFinding: { index, code },
-          })) },
-      });
-      return { id };
     },
     async proposeFromDiagnosis(input, diagnosisId, asset, key, selection) {
       const context = scope(input);
@@ -172,15 +149,20 @@ export function createSkillCandidates(options: SkillCandidateOptions): SkillCand
         return { id };
       }
       const [diagnosis, base] = await Promise.all([options.diagnose(context, diagnosisId), catalog.resolveVersion(context, asset)]);
-      if (diagnosis.requiresTeamRetest && !selection) throw invalid('selection');
+      // Older clients submit a selection rather than sourcePoints. Use the same version-bound workflow.
+      if (diagnosis.teamDiagnosis) {
+        if (!selection || !options.proposeFromExperiments) throw invalid('selection');
+        const selected = recordedDiagnosisFindings(diagnosis, { name: base.name, version: base.version, digest: asset.digest }, selection);
+        return options.proposeFromExperiments(context, asset, selected.map(({ index }) => ({ diagnosisId, findingIndex: index })),
+          selection.constraints, key);
+      }
       const findings = selectedDiagnosisFindings(diagnosis, { name: base.name, version: base.version, digest: asset.digest }, selection);
       if (!findings.length) throw conflict('The diagnosis has no findings to address.');
       const proposal = await options.generate(context, { original: base.files, findings, ...(selection?.constraints && { constraints: selection.constraints }) });
       const verification = verifyDraftFiles(proposal.files, options.inspect(proposal.files).highIssueCount, proposal.restoredPaths);
       const stored = await records.put(context, newCandidate({ id, name: base.name, base: asset, baseVersion: base.version,
         original: base.files, files: proposal.files, summary: proposal.summary, fingerprint: expected, verification,
-        ...(diagnosis.requiresTeamRetest && { requiresTeamRetest: true }),
-        hasRetestableSource: !diagnosis.requiresTeamRetest && !!diagnosis.sourceExperimentId,
+        hasRetestableSource: !!diagnosis.sourceExperimentId,
         diagnosisId, sourceExperimentId: diagnosis.sourceExperimentId }));
       assertFingerprint(stored, expected);
       return { id: stored.id };

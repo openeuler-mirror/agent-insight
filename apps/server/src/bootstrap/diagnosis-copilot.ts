@@ -97,8 +97,8 @@ export function composeDiagnosisCopilot(options: {
         } catch (error) {
           owner.signal?.throwIfAborted();
           if (error instanceof ApplicationError && error.definition.code === 'OPTIMIZATION_TEAM_RETEST_REQUIRED') {
-            await append({ kind: 'behavior', status: 'skipped', reason: 'team-required' });
-            return { draft, candidate: { ...candidate, requiresTeamRetest: true, hasRetestableSource: false } } satisfies DiagnosisOutcome;
+            await append({ kind: 'behavior', status: 'skipped', reason: 'no-source' });
+            return { draft, candidate: { ...candidate, hasRetestableSource: false } } satisfies DiagnosisOutcome;
           }
           const failure = options.reportRetestError(error, owner, task.id);
           await append({ kind: 'behavior', status: 'failed', error: failure });

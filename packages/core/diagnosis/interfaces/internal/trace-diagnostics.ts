@@ -21,7 +21,7 @@ export type AnalyzeDiagnosisRun = (context: WorkspaceContext, id: string, input:
   caseSnapshot?: CaseDiagnosisSnapshot, reportProgress?: ReportDiagnosisProgress) => Promise<DiagnosisRun>;
 
 export interface DiagnosisOptimizationEvidence {
-  requiresTeamRetest?: true;
+  teamDiagnosis?: true;
   findings: string[];
   recordedFindings: {
     index: number;

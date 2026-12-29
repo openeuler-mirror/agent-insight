@@ -109,7 +109,8 @@ export function createSourceVerification(options: VerificationOptions) {
           !['not-found', 'gone', 'unsupported-operation', 'conflict'].includes(error.definition.category)) throw error;
     }
   }
-  async function resolveDiagnosisSources(context: WorkspaceContext, asset: DiagnosisPointTarget, points: readonly SourceFinding[]) {
+  async function resolveDiagnosisSources(context: WorkspaceContext, asset: DiagnosisPointTarget, points: readonly SourceFinding[],
+    legacyTeamReplay = false) {
     const sources = new Map<string, DiagnosisVerificationSource | undefined>();
     const digests = new Map<string, string>();
     const linked: SourceFinding[] = [];
@@ -118,15 +119,17 @@ export function createSourceVerification(options: VerificationOptions) {
       const { traceSource: _previous, ...point } = original;
       const id = point.experimentId;
       if (!id || !point.caseIds.length) { linked.push(point); continue; }
-      const key = JSON.stringify([id, point.team]);
-      if (!sources.has(key)) sources.set(key, await readDiagnosisSource(context, asset, id, point.team));
+      // Team attribution is evidence. Only an already queued legacy comparison can replay a team.
+      const owner = legacyTeamReplay ? point.team : undefined;
+      const key = JSON.stringify([id, owner]);
+      if (!sources.has(key)) sources.set(key, await readDiagnosisSource(context, asset, id, owner));
       const source = sources.get(key);
       if (!source || !point.caseIds.every(caseId => {
         const trace = source.failedCases.get(caseId);
         return source.failedCases.has(caseId) && (!trace || point.traceIds?.includes(trace));
       })) { linked.push(point); continue; }
       digests.set(id, source.digest);
-      linked.push({ ...point, ...(point.team && { team: { ...point.team, caseCount: source.caseCount } }), traceSource: source.traceSource, experimentName: source.name });
+      linked.push({ ...point, ...(owner && { team: { ...owner, caseCount: source.caseCount } }), traceSource: source.traceSource, experimentName: source.name });
     }
     return { points: linked, digests };
   }
@@ -151,7 +154,7 @@ export function createSourceVerification(options: VerificationOptions) {
           !isDeepStrictEqual(found.caseIds, point.caseIds) || !isDeepStrictEqual(found.traceIds, point.traceIds)) throw conflict();
       current.push(found);
     }
-    const { points, digests } = await resolveDiagnosisSources(context, asset, current);
+    const { points, digests } = await resolveDiagnosisSources(context, asset, current, entry.requiresTeamRetest);
     if (points.some((point, index) => !point.traceSource || point.traceSource !== linked[index].traceSource ||
       entry.diagnosisSourceDigests?.[point.experimentId!] !== digests.get(point.experimentId!))) throw conflict();
   }
@@ -188,18 +191,12 @@ export function createSourceVerification(options: VerificationOptions) {
       selectedPoints.push(await diagnosisFinding(context, target, diagnosisId, findingIndex));
     }
     const { points, digests } = await resolveDiagnosisSources(context, target, selectedPoints);
-    const team = points.find(point => point.team)?.team;
-    if (team && (verificationMode === 'manual' || points.some(point => !point.traceSource ||
-        point.team?.member !== team.member || point.team.subjectId !== team.subjectId))) {
-      throw skillWorkspaceError('TEAM_RETEST_REQUIRED', 'conflict', 'Select verified findings for one team member and run a complete team replay.');
-    }
     if (!digests.size && verificationMode === 'platform') throw conflict();
     const mode = verificationMode ?? (digests.size ? 'platform' : 'manual');
     const draft = await options.generate(context, { original: base.files, findings: uniqueInstructions(points), constraints });
     const verification = validate(draft.files, base.files);
     const saved = await records.put(context, { id, name: base.name, fingerprint, base: asset, baseVersion: base.version,
       original: base.files, files: draft.files, summary: draft.summary, verification, verificationMode: mode,
-      ...(team && { requiresTeamRetest: true as const }),
       hasRetestableSource: mode === 'platform', constraints,
       ...(digests.size && { diagnosisSourceDigests: Object.fromEntries(digests) }),
       workflow: { points, rounds: [] }, candidateVersionLabel: 'v' + base.version + '.1', status: 'pending_retest' });
@@ -212,6 +209,8 @@ export function createSourceVerification(options: VerificationOptions) {
     if (!Number.isInteger(scoreThreshold) || scoreThreshold < 0 || scoreThreshold > 100) throw invalid('scoreThreshold');
     const entry = await records.get(context, id);
     if (!entry?.workflow) throw missing();
+    if (entry.requiresTeamRetest) throw skillWorkspaceError('TEAM_RETEST_REQUIRED', 'conflict',
+      'Start a new Skill optimization from the original diagnosis.');
     if (entry.status !== 'pending_retest' || entry.verificationMode === 'manual') throw conflict();
     const { points } = entry.workflow;
     // Only an already accepted plan can use the legacy full-score rule. Keep the
@@ -276,7 +275,7 @@ export function createSourceVerification(options: VerificationOptions) {
     const { maxRounds, sources, scoreThreshold, protect } = settings!;
     const targets = targetsBySource(settings!);
     const asset = { name: entry.name, version: entry.baseVersion };
-    const owner = points[0].team;
+    const owner = entry.requiresTeamRetest ? points[0].team : undefined;
     const teamReplay = owner && runtime.team?.({ ...asset, digest: entry.base.digest }, owner);
     if (entry.requiresTeamRetest && (!teamReplay || targets.size)) throw conflict();
     const replay = teamReplay ?? runtime;
