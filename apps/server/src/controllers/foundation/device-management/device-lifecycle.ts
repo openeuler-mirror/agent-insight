@@ -1,4 +1,4 @@
-import { isTeamQuota, isTeamAsset, isEnterpriseEvaluationAgent } from '../../../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { isTeamCatalogSync, isTeamQuota, isTeamAsset, isEnterpriseEvaluationAgent } from '../../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { deviceCollectorInstallPrefix, type DeviceLifecycleService, type DevicePlatformReport } from '../../../../../../packages/core/foundation/device-management/device-lifecycle-service';
 import type { DeviceManagementService } from '../../../../../../packages/core/foundation/device-management/device-management-service';
@@ -44,13 +44,14 @@ export function parseDevicePlatforms(value: unknown): DevicePlatformReport {
     if (agents && new Set(agents.map(agent => agent.id)).size !== agents.length) invalid();
     if (evaluationAgents !== undefined && (!Array.isArray(evaluationAgents) || evaluationAgents.length > 64)) invalid();
     const traceAgents = evaluationAgents?.map(item => {
-      const { id: agent, label, models, traceAgentName, teamAssets, teamQuota } = object(item);
+      const { id: agent, label, models, traceAgentName, teamAssets, teamQuota, teamSync } = object(item);
       const runtime = { platform: id, agent };
       if (!isNativeEvaluationAgent(runtime) || !Array.isArray(models) || models.length > 256) invalid();
       if (teamAssets !== undefined && (id !== 'openjiuwen' || !isEnterpriseEvaluationAgent(runtime.agent) ||
         !Array.isArray(teamAssets) || teamAssets.length > 64 || !teamAssets.every(isTeamAsset))) invalid();
+      if (teamSync !== undefined && (!teamAssets || !isTeamCatalogSync(teamSync))) invalid();
       if (teamQuota !== undefined && (!teamAssets || !isTeamQuota(teamQuota))) invalid();
-      return { id: runtime.agent, label: text(label), ...(teamQuota && { teamQuota }), ...(teamAssets && { teamAssets }), models: models.map(model => text(model)),
+      return { id: runtime.agent, label: text(label), ...(teamSync && { teamSync }), ...(teamQuota && { teamQuota }), ...(teamAssets && { teamAssets }), models: models.map(model => text(model)),
         ...(traceAgentName !== undefined && { traceAgentName: text(traceAgentName, 128) }) };
     });
     if (traceAgents && new Set(traceAgents.map(agent => agent.id)).size !== traceAgents.length) invalid();

@@ -1,6 +1,6 @@
 import type { TraceEvidence } from '../../observation/interfaces/trace-service';
-import type { TeamAsset, TeamQuota, TeamExecution, TeamTrial } from '../../foundation/device-protocol/evaluation-execution';
-export type { TeamAsset, TeamQuota, TeamExecution };
+import type { TeamAsset, TeamQuota, TeamCatalogSync, TeamExecution, TeamTrial } from '../../foundation/device-protocol/evaluation-execution';
+export type { TeamAsset, TeamQuota, TeamCatalogSync, TeamExecution };
 import type { ExecutionConversation, DeviceSkillExecution } from '../../foundation/device-protocol/evaluation-execution';
 import type { ExperimentTraceAgent, ExperimentWatchScope } from './experiment-agent-identity';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
@@ -75,6 +75,7 @@ export interface ExperimentDeviceTarget {
   readonly host?: string;
   readonly models: readonly { readonly id: string; readonly label: string }[];
   readonly supportsGenericTrace: boolean;
+  readonly teamSync?: TeamCatalogSync;
   readonly teamQuota?: TeamQuota;
   readonly teamAssets?: readonly TeamAsset[];
   readonly supportsMultiTurn?: boolean;

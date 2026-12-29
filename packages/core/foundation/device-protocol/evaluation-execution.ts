@@ -29,6 +29,23 @@ export interface TeamAsset {
   readonly version?: string;
   readonly roles?: readonly { id: string; skills: readonly string[] }[];
 }
+// A cached directory keeps the time of its last successful read, even across retries.
+export const teamCatalogLifetimeMs = 5 * 60_000;
+export type TeamCatalogSync = Record<TeamAsset['kind'],
+  { state: 'ready' | 'cached'; observedAt: number } | { state: 'failed' }>;
+
+export function isTeamCatalogSync(value: unknown): value is TeamCatalogSync {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 2) return false;
+  const { swarm_skill, agent_group } = value as Partial<TeamCatalogSync>;
+  return [swarm_skill, agent_group].every(row => row && typeof row === 'object' && !Array.isArray(row) &&
+    (row.state === 'failed' ? Object.keys(row).length === 1 :
+      (row.state === 'ready' || row.state === 'cached') && Object.keys(row).length === 2 &&
+      Number.isSafeInteger(row.observedAt) && row.observedAt >= 0));
+}
+
+export function currentTeamDirectory(row: TeamCatalogSync[TeamAsset['kind']], now = Date.now()) {
+  return row.state !== 'failed' && row.observedAt <= now + 5000 && now - row.observedAt < teamCatalogLifetimeMs;
+}
 export interface TeamExecution {
   readonly mode: 'team';
   readonly assetRef: TeamAsset;

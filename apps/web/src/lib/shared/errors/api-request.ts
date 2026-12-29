@@ -187,6 +187,7 @@ const serviceErrorLabels: Record<string, string> = {
   DEVICE_OPENCODE_TRACE_TOO_LARGE: 'evaluation.ordinaryCaseProgress.failure.opencodeSize',
   DEVICE_OPENCODE_TIMEOUT: 'evaluation.ordinaryCaseProgress.failure.opencodeTimeout',
   DEVICE_JIUWEN_TIMEOUT: 'evaluation.ordinaryCaseProgress.failure.jiuwenTimeout',
+  EXPERIMENT_TEAM_CATALOG_PENDING: 'team.syncPending',
   EXPERIMENT_TEAM_CAPACITY: 'team.capacityShort',
   DEVICE_JIUWEN_NO_NODE: 'evaluation.ordinaryCaseProgress.failure.jiuwenNoNode',
 };

@@ -24,7 +24,7 @@ export async function startDeviceControl(options: {
   configDirectory?: string;
   agentVersion?: string;
   platforms?: DevicePlatformReport;
-  discoverPlatforms?: (signal: AbortSignal) => Promise<DevicePlatformReport>;
+  discoverPlatforms?: (signal: AbortSignal, previous: DevicePlatformReport) => Promise<DevicePlatformReport>;
   readiness?: { path: string; startId: string };
   signal?: AbortSignal;
   onError?: (error: unknown) => void;
@@ -45,6 +45,7 @@ export async function startDeviceControl(options: {
   });
   let reportedPlatforms = platforms;
   let initialInventory = options.platforms !== undefined;
+  let retryDiscovery = false;
   let lastDiscovery = initialInventory ? Date.now() : 0;
   const controller = new AbortController();
   const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
@@ -151,11 +152,12 @@ export async function startDeviceControl(options: {
         pending.clear();
         for (const ref of list) pending.set(ref.platform, ref);
       }
-      const refresh = !!options.discoverPlatforms && ((!initialInventory && receipt.refreshCapabilities) || Date.now() - lastDiscovery >= 60_000);
+      const refresh = !!options.discoverPlatforms && (retryDiscovery || (!initialInventory && receipt.refreshCapabilities) || Date.now() - lastDiscovery >= 60_000);
       initialInventory = false;
       if (refresh && options.discoverPlatforms) {
-        reportedPlatforms = await options.discoverPlatforms(active);
+        const discovered = await options.discoverPlatforms(active, reportedPlatforms);
         if (generation !== current || active.aborted) return;
+        reportedPlatforms = discovered;
         lastDiscovery = Date.now();
       }
       if ((reportedPlatforms.length || options.discoverPlatforms) && (initial || receipt.refreshCapabilities || refresh)) {
@@ -168,6 +170,12 @@ export async function startDeviceControl(options: {
       await publishReadiness(current, active);
       if (generation !== current || active.aborted) return;
       next = receipt.nextHeartbeatSeconds!;
+      // Retry once after a partial probe, then use the normal discovery cadence during a prolonged outage.
+      if (initial || refresh) {
+        retryDiscovery = !retryDiscovery && reportedPlatforms.some(platform => platform.evaluationAgents?.some(agent =>
+          agent.teamSync && Object.values(agent.teamSync).some(entry => entry.state !== 'ready')));
+        if (retryDiscovery) next = Math.min(10, next);
+      }
       initialized = true;
       await flush();
     } catch (error) {

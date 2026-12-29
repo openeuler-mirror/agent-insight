@@ -33,6 +33,9 @@ export function validateExperimentTarget(plan: Extract<ExperimentPlan, { mode: '
       (model && !target.models.some(item => item.id === model))) {
     throw experimentError('EXPERIMENT_DEVICE_TARGET_UNAVAILABLE', 'invalid-input', '所选设备、Agent 或模型当前不可用于实验执行。');
   }
+  if (plan.collaboration && target.teamSync && target.teamSync[plan.collaboration.assetRef.kind].state !== 'ready') {
+    throw experimentError('EXPERIMENT_TEAM_CATALOG_PENDING', 'unavailable', '团队目录正在重新同步，请稍后提交。', true);
+  }
   if (plan.collaboration && (availableTeams(target.teamQuota) ?? Infinity) < caseCount) {
     throw experimentError('EXPERIMENT_TEAM_CAPACITY', 'invalid-input', '企业版剩余团队名额不足以运行所选用例。');
   }

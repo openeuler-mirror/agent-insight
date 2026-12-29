@@ -11,6 +11,8 @@ import { test } from 'node:test';
 import { WebSocketServer } from 'ws';
 import { nativeHarborPython } from '../../../../apps/client/src/capabilities/execution/harbor-runtime';
 import { createNativeXiaoOEvaluationRuntime } from '../../../../apps/client/src/capabilities/execution/native-xiaoo-evaluation';
+import { teamCatalog } from '../../../../apps/client/src/capabilities/execution/jiuwen-team-catalog';
+import { detectDevicePlatforms } from '../../../../apps/client/src/capabilities/execution/device-platforms';
 import { createNativeJiuwenEvaluationRuntime } from '../../../../apps/client/src/capabilities/execution/native-jiuwen-evaluation';
 import { jiuwenNoExecutionNodeCode } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { createEvaluationHandler } from '../../../../apps/client/src/handlers/evaluation-execution';
@@ -271,6 +273,88 @@ test('JiuwenSwarm Enterprise reports a safe capacity error when ordinary session
     assert.equal(result.error.code, expectedCode);
     if (expectedCode === jiuwenNoExecutionNodeCode) assert.equal(result.error.message, '九问企业版暂无可用执行节点。');
   }
+});
+
+test('enterprise directory retains independent successful replies and only caches a missing kind for five minutes', async t => {
+  const gateway = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await once(gateway, 'listening');
+  t.after(() => { for (const client of gateway.clients) client.terminate(); gateway.close(); });
+  const address = gateway.address();
+  assert.ok(address && typeof address !== 'string');
+  const destination = { url: 'ws://127.0.0.1:' + address.port + '/ws' };
+  const requests: string[] = [];
+  let state = 'ready';
+  gateway.on('connection', socket => socket.on('message', raw => {
+    const { method, id } = JSON.parse(raw.toString());
+    requests.push(method);
+    const reply = (payload: unknown) => socket.send(JSON.stringify({ type: 'res', id, ok: true, payload }));
+    if (method === 'team.quota.get') return reply({ teams: { used: 1, limit: 5 } });
+    if (method === 'skills.list') return reply({ skills: [{ name: 'dispatch', skill_type: 'swarm_skill' }] });
+    if (state === 'timeout') return;
+    if (state === 'forbidden') return socket.send(JSON.stringify({ type: 'res', id, ok: false, error: { code: 'FORBIDDEN' } }));
+    if (state === 'error') return socket.send(JSON.stringify({ type: 'res', id, ok: false }));
+    reply({ agentGroups: state === 'empty' ? [] : [{ id: 'quality', installed: true }] });
+  }));
+  const probe = (previous?: Awaited<ReturnType<typeof teamCatalog>>) =>
+    teamCatalog(destination, AbortSignal.timeout(400), { previous });
+  const full = await probe();
+  assert.equal(full.teamAssets.length, 2);
+  const initial = full.teamSync.agent_group;
+  assert.ok(initial.state === 'ready');
+  state = 'timeout';
+  const partial = await probe();
+  assert.deepEqual(partial.teamAssets.map(a => a.name), ['dispatch']);
+  assert.equal(partial.teamSync.agent_group.state, 'failed');
+  assert.equal(partial.teamQuota?.used, 1);
+  const cached = await probe(full);
+  assert.deepEqual(cached.teamAssets, full.teamAssets);
+  assert.deepEqual(cached.teamSync.agent_group, { state: 'cached', observedAt: initial.observedAt });
+  state = 'error';
+  const retry = await probe(cached);
+  assert.deepEqual(retry.teamSync.agent_group, cached.teamSync.agent_group);
+  retry.teamSync.agent_group = { state: 'cached', observedAt: Date.now() - 300_000 };
+  assert.deepEqual((await probe(retry)).teamAssets, partial.teamAssets);
+  state = 'empty';
+  const empty = await probe(full);
+  assert.equal(empty.teamSync.agent_group.state, 'ready');
+  assert.deepEqual(empty.teamAssets, partial.teamAssets);
+  state = 'forbidden';
+  const denied = await probe(full);
+  assert.deepEqual(denied.teamAssets, []);
+  assert.equal(denied.teamQuota, undefined);
+  state = 'error';
+  assert.deepEqual((await probe(denied)).teamAssets, partial.teamAssets);
+  requests.length = 0;
+  const checked = await teamCatalog(destination, AbortSignal.timeout(1000), { required: 'swarm_skill' });
+  assert.deepEqual(checked.teamAssets, partial.teamAssets);
+  assert.deepEqual(requests, ['skills.list', 'team.quota.get']);
+
+  // The next discovery is a different authorized bot. Its failed group query must not import this bot's cached group.
+  const dir = await mkdtemp(join(tmpdir(), 'team-discovery-test-'));
+  const old = { ...process.env };
+  t.after(async () => {
+    for (const key of ['AGENT_INSIGHT_JIUWEN_ENTERPRISE_CONFIG', 'AGENT_INSIGHT_JIUWEN_WS_URL']) {
+      if (old[key] === undefined) delete process.env[key]; else process.env[key] = old[key];
+    }
+    await rm(dir, { recursive: true, force: true });
+  });
+  const controller = join(dir, 'enterprise-control.cjs');
+  const bot = 'jiuwen-ee-' + 'a'.repeat(32);
+  await writeFile(controller, `exports.enterpriseWs = {
+    refresh: async () => ({agentCatalog: [{id:'${bot}',models:['model'],label:'bot',ready:true}]}),
+    resolve: async () => (${JSON.stringify(destination)})
+  };`);
+  process.env.AGENT_INSIGHT_JIUWEN_ENTERPRISE_CONFIG = controller;
+  process.env.AGENT_INSIGHT_JIUWEN_WS_URL = 'disabled';
+  const discover = async (id: string) => {
+    const platforms = await detectDevicePlatforms(undefined, undefined, join(dir, 'job.py'),
+      [{ id: 'openjiuwen', evaluationAgents: [{ ...full, id, models: ['model'], label: 'bot' }] }]);
+    return platforms.find(p => p.id === 'openjiuwen')?.evaluationAgents?.[0];
+  };
+  assert.equal((await discover(bot))?.teamSync?.agent_group.state, 'cached');
+  const other = await discover('jiuwen-ee-' + 'b'.repeat(32));
+  assert.equal(other?.teamSync?.agent_group.state, 'failed');
+  assert.deepEqual(other?.teamAssets, partial.teamAssets);
 });
 
 test('enterprise teams isolate cases, bind only one source and wait for the leader and outer completion', async t => {

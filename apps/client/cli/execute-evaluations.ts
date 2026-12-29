@@ -116,9 +116,9 @@ async function openWorker(config: { url: string; token: string; projectId: strin
   };
   const xiaoO = xiaoOBinary ? createNativeXiaoOEvaluationRuntime(xiaoOBinary, nativeTrial) : undefined;
   const jiuwen = createNativeJiuwenEvaluationRuntime(script, nativeTrial, config);
-  async function discoverPlatforms() {
+  async function discoverPlatforms(previous?: DevicePlatformReport, signal?: AbortSignal) {
     if (inventory) return readPlatformInventory(inventory);
-    const discovered = await detectDevicePlatforms(binary, model, script);
+    const discovered = await detectDevicePlatforms(binary, model, script, previous, signal);
     for (const platform of discovered) {
       if (platform.id === 'xiaoo' && xiaoO) {
         platform.evaluationAgents = [{ id: 'xiaoo', label: 'xiaoo', models: (platform.models ?? []).slice(0, 256) }];
@@ -151,7 +151,10 @@ async function openWorker(config: { url: string; token: string; projectId: strin
   }, config, { multiTurn, skillSnapshot: multiTurn && !inventory,
     ...(xiaoO && !inventory && { xiaooSkillSnapshot: true }),
     ...(script && !inventory && platforms.some(item => item.id === 'openjiuwen') && { jiuwenSkillSnapshot: true }) }));
-  if (script && platforms.some(p => p.id === 'openjiuwen' && p.evaluationAgents?.some(a => isEnterpriseEvaluationAgent(a.id)))) {
+  // A slow enterprise login at startup must not permanently remove the v6 handler.
+  const hasTeams = (report: DevicePlatformReport) => report.some(p => p.id === 'openjiuwen' &&
+    p.evaluationAgents?.some(a => isEnterpriseEvaluationAgent(a.id)));
+  if (script && !inventory) {
     handlers.push(createEvaluationCommandHandler(jiuwen, config, teamDeviceEvaluationVersion));
   }
   const harbor = script ? await createHarborJobRunner({
@@ -163,14 +166,16 @@ async function openWorker(config: { url: string; token: string; projectId: strin
   const benchmarkSpool = benchmark || harbor ? await openBenchmarkSpool(directory, benchmarkSpoolScope(config)) : undefined;
   // Keep handlers for pending receipts even while unavailable for new tasks.
   const ordinaryCapabilities = handlers.map(handler => handler.capability);
-  function commandCapabilities(native: boolean, jobs: boolean) {
-    const available = ordinaryCapabilities.filter(capability => native || capability.type !== deviceEvaluationKind);
+  function commandCapabilities(native: boolean, jobs: boolean, teams: boolean) {
+    const available = ordinaryCapabilities.filter(capability => capability.type !== deviceEvaluationKind ||
+      (native && (capability.version !== teamDeviceEvaluationVersion || teams)));
     if (jobs) return [...available, { ...benchmarkExecutionCapability, inventory: { harborJob: true, harborPreparation: true, harborAgentSkill: true, harborSkillGroups: true } }];
     return benchmark ? [...available, benchmarkExecutionCapability] : available;
   }
   let publishedNative = initialNative;
   let publishedHarbor = Boolean(harbor && harborRuntime);
-  const capabilities = commandCapabilities(publishedNative, publishedHarbor);
+  let publishedTeams = hasTeams(platforms);
+  const capabilities = commandCapabilities(publishedNative, publishedHarbor, publishedTeams);
   const readyPath = process.env.DEVICE_CLIENT_READY_FILE;
   const startId = process.env.DEVICE_CLIENT_START_ID;
   if (!!readyPath !== !!startId) throw new Error('DEVICE_CLIENT_READINESS_CONFIGURATION_INVALID');
@@ -183,13 +188,15 @@ async function openWorker(config: { url: string; token: string; projectId: strin
   const startControl = async (signal: AbortSignal) => {
     control = await startDeviceControl({ channel, clientId: config.clientId, stateDirectory: directory,
       configDirectory: process.env.DEVICE_RAS_CONFIG_DIRECTORY, platforms, signal,
-      async discoverPlatforms(active) {
-        const [nextRuntime, native, discovered] = await Promise.all([detectHarbor(), detectNative(active), discoverPlatforms()]);
+      async discoverPlatforms(active, previous) {
+        const [nextRuntime, native, discovered] = await Promise.all([detectHarbor(), detectNative(active), discoverPlatforms(previous, active)]);
         active.throwIfAborted();
         harborRuntime = nextRuntime;
         const jobs = Boolean(harbor && nextRuntime);
-        if (jobs !== publishedHarbor || native !== publishedNative) {
-          await channel.updateCapabilities(commandCapabilities(native, jobs), active);
+        const teams = hasTeams(discovered);
+        if (jobs !== publishedHarbor || native !== publishedNative || teams !== publishedTeams) {
+          await channel.updateCapabilities(commandCapabilities(native, jobs, teams), active);
+          publishedTeams = teams;
           publishedHarbor = jobs;
           publishedNative = native;
         }

@@ -26,7 +26,7 @@ import { createSqliteRunner } from '../../../../packages/core/foundation/storage
 import { readSchemaPlan } from '../../../../packages/core/foundation/storage/schema/schema-plan';
 import { createExperimentDeviceTargets } from '../../../../packages/core/evaluation/application/experiment-device-targets';
 import { createExperimentService, evaluateExperimentCase } from '../../../../packages/core/evaluation/application/experiments';
-import { parseExperimentDraft } from '../../../../packages/core/evaluation/validation/experiment-input';
+import { parseExperimentDraft, validateExperimentTarget } from '../../../../packages/core/evaluation/validation/experiment-input';
 import { createManagedExperimentMutations } from '../../../../packages/core/evaluation/application/managed-experiment-mutations';
 import type { ExperimentServiceDependencies } from '../../../../packages/core/evaluation/interfaces/internal/experiments';
 import type { GradingSandbox } from '../../../../packages/core/evaluation/interfaces/internal/grading-sandbox';
@@ -285,6 +285,39 @@ test('recovers enterprise Trace mappings from the owned device directory without
   assert.equal(history?.traceAgentName, 'History name');
   assert.equal(history?.executable, false);
   assert.deepEqual(history?.targets, []);
+});
+
+test('team catalog entries expire independently and cached choices cannot be submitted', async () => {
+  const agent = 'jiuwen-ee-' + '5'.repeat(32);
+  const teamAssets = [{ kind: 'swarm_skill' as const, name: 'dispatch' }, { kind: 'agent_group' as const, name: 'quality' }];
+  const teamSync = { swarm_skill: { state: 'ready' as const, observedAt: Date.now() },
+    agent_group: { state: 'cached' as const, observedAt: Date.now() - 1000 } };
+  const teamQuota = { used: 2, limit: 5, observedAt: Date.now() };
+  const context = { projectId: 'p', workspaceId: 'p', principalId: 'owner', requestId: 'r' };
+  const inventory = createExperimentDeviceTargets({
+    async listRegistered() {
+      return [{ id: 'client', hostname: 'device', name: 'client', status: 'online', lastSeenAt: new Date().toISOString(),
+        commands: ['5', '6'].map(version => ({ type: 'evaluation.execute', version })),
+        platforms: [{ id: 'openjiuwen', evaluationAgents: [{ id: agent, label: 'bot', models: [], teamAssets, teamQuota, teamSync }] }] }];
+    },
+  });
+  const { agents } = await inventory(context);
+  const target = agents[0].targets[0];
+  assert.deepEqual(target.teamAssets, teamAssets);
+  assert.deepEqual(target.teamSync, teamSync);
+  assert.deepEqual(target.teamQuota, teamQuota);
+  const check = (index: number, count = 1) => validateExperimentTarget({
+    mode: 'device_execute_then_score', executionTarget: 'registered-device', deviceSelection: { clientId: 'client', platform: 'openjiuwen', agent },
+    collaboration: { mode: 'team', assetRef: teamAssets[index] },
+  } as Parameters<typeof validateExperimentTarget>[0], agents, count);
+  assert.equal(check(0).target, target);
+  assert.throws(() => check(0, 4), (e: any) => e.definition.code === 'EXPERIMENT_TEAM_CAPACITY');
+  assert.throws(() => check(1), (e: any) => e.definition.code === 'EXPERIMENT_TEAM_CATALOG_PENDING');
+  teamSync.agent_group.observedAt -= 300_000;
+  const updated = (await inventory(context)).agents[0].targets[0];
+  assert.deepEqual(updated.teamAssets, [teamAssets[0]]);
+  assert.equal(updated.teamSync?.agent_group.state, 'failed');
+  assert.equal(updated.teamSync?.swarm_skill.state, 'ready');
 });
 
 test('checks the pinned enterprise Agent when adding a Trace to an existing experiment', async () => {

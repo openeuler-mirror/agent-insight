@@ -397,11 +397,12 @@ export function ExperimentForm({ projectId, initialDataset, initialSkill, source
     }));
     const selectedTeam = teamOptions.find(item => item.key === teamChoice)?.asset;
     const capacity = experimentTeamCapacity(teamDevice?.teamQuota, selectedExecutionCaseIds.size);
-    return { teamDevice, teamOptions, selectedTeam, capacity };
+    return { teamDevice, teamOptions, selectedTeam, capacity, sync: teamDevice?.teamSync?.[teamKind] };
   }
-  const { teamDevice, teamOptions, selectedTeam, capacity: { seats, required, shortage } } = teamStateFor(selectedDevice);
+  const { teamDevice, teamOptions, selectedTeam, sync: teamSync, capacity: { seats, required, shortage } } = teamStateFor(selectedDevice);
+  const teamHint = teamAssetHint(agentName, teamDevice, teamOptions.length, Boolean(deviceAgentError), !deviceAgents, teamSync);
   // With some slots left, allow returning to the case picker to reduce the selection.
-  const teamBlocked = teamMode && (!selectedTeam || (step === 1 ? seats === 0 : shortage > 0));
+  const teamBlocked = teamMode && (!selectedTeam || (step === 4 && teamSync?.state === 'cached') || (step === 1 ? seats === 0 : shortage > 0));
   const checkTeamMembers = teamActive && selectedRefs.some(ref => ref.key === 'preset-team-checks');
   const missingChecks = useMemo(() => checkTeamMembers && !!dataset?.cases.some(row =>
     selectedExecutionCaseIds.has(row.id) && !teamCheckList(row.trajectory)),
@@ -783,7 +784,7 @@ export function ExperimentForm({ projectId, initialDataset, initialSkill, source
       if (issue) setError(issue);
       if (!issue && teamMode) {
         const fresh = teamStateFor(findExperimentDevice(available?.agents, device));
-        return !!fresh.selectedTeam && !fresh.capacity.shortage;
+        return !!fresh.selectedTeam && !fresh.capacity.shortage && (step !== 4 || fresh.sync?.state !== 'cached');
       }
       return !issue;
     } catch (failure) {
@@ -840,7 +841,7 @@ export function ExperimentForm({ projectId, initialDataset, initialSkill, source
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pendingImport) return;
-    if (pending.current) return;
+    if (pending.current || deviceCheck.current) return;
     if (step < 4) { await nextStep(); return; }
     if (!experimentNameText.trim()) { setError(t('evaluation.experimentForm.enterAnExperimentName')); return; }
     if (designIssue) { setError(t(designIssue)); return; }
@@ -914,6 +915,7 @@ export function ExperimentForm({ projectId, initialDataset, initialSkill, source
     } else {
       return;
     }
+    if (teamActive && !(await checkDevice())) return;
     await saveExperiment({ name: experimentName, plan: { ...nextPlan,
       ...(activeSettings.length && { evaluatorSettings: activeSettings }), ...(defaults && { evaluatorDefaults: defaults }),
     } });
@@ -1231,7 +1233,7 @@ export function ExperimentForm({ projectId, initialDataset, initialSkill, source
                       {role.id}{role.skills.length ? ' → ' + role.skills.join(' · ') : ''}
                     </span>)}
                   </div>}
-                  <p className="text-xs text-foreground-secondary" role="status">{t(teamAssetHint(agentName, teamDevice, teamOptions.length, Boolean(deviceAgentError), !deviceAgents))}</p>
+                  <p className="text-xs text-foreground-secondary" role="status">{t(teamHint)}</p>
                 </div>}
                 {!isBenchmark && !teamMode && configureSkill}
             </section>}
@@ -1369,7 +1371,9 @@ export function ExperimentForm({ projectId, initialDataset, initialSkill, source
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border px-5 py-3">
           <div className="mr-auto max-h-28 max-w-[72%] overflow-auto break-words text-xs">
             {checkingGrading && <p role="status" className="text-foreground-muted">{t('evaluation.verifier.preparing')}</p>}
-            {step > 1 && teamMode && !selectedTeam && <p role="alert" className="text-error">{t('team.reselect')}</p>}
+            {step > 1 && teamMode && (teamSync?.state === 'cached' || teamSync?.state === 'failed' || deviceAgentError
+              ? <p role="status" className="text-foreground-secondary">{t(teamHint)}</p>
+              : !selectedTeam && <p role="alert" className="text-error">{t('team.reselect')}</p>)}
             {teamActive && selectedTeam && (step === 2 || (step > 2 && shortage > 0)) && teamSummary}
             {step === 4 && missingChecks && <p role="alert" className="text-xs text-error">{t('team.missingChecks')}</p>}
             {localizedError && <p role="alert" className="text-error">{localizedError}</p>}
@@ -1382,8 +1386,8 @@ export function ExperimentForm({ projectId, initialDataset, initialSkill, source
           {step < 4 ? <Button key="advance" type="button" size="sm" className={canAdvance && selectingTraces ? 'min-w-20 disabled:opacity-100' : 'min-w-20'} onClick={nextStep}
             disabled={!canAdvance || teamBlocked || selectingTraces || checkingExecution}>
             {checkingDevice ? t(k + 'checkingDevice') : step === 2 && benchmarkExperiment.checking ? t('evaluation.benchmarkExperimentForm.checkingEnvironment') : t(k+'next')}</Button>
-            : <Button key="submit" type="submit" size="sm" disabled={saving || teamBlocked || missingChecks || Boolean(evaluatorIssue) || !experimentNameText.trim()}>
-              {saving ? t('evaluation.experimentForm.creating') : t('evaluation.experimentWizard.startExperiment')}</Button>}
+            : <Button key="submit" type="submit" size="sm" disabled={saving || checkingDevice || teamBlocked || missingChecks || Boolean(evaluatorIssue) || !experimentNameText.trim()}>
+              {checkingDevice ? t(k + 'checkingDevice') : saving ? t('evaluation.experimentForm.creating') : t('evaluation.experimentWizard.startExperiment')}</Button>}
         </div>
       </fieldset>
     </form>

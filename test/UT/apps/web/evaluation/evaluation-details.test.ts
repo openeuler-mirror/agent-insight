@@ -142,6 +142,11 @@ test('team report comparison pairs cases by ID, rejects unrelated runs and prese
   assert.equal(teamAssetHint(enterprise, undefined, 0, false, false), 'team.deviceRequired');
   assert.equal(teamAssetHint(enterprise, { agent: enterprise }, 0, false, false), 'team.unavailable');
   assert.equal(teamAssetHint(enterprise, { agent: enterprise }, 3, false, false), 'team.hint');
+  const device = { agent: enterprise };
+  assert.equal(teamAssetHint(enterprise, device, 0, false, false, { state: 'failed' }), 'team.syncFailed');
+  assert.equal(teamAssetHint(enterprise, device, 0, false, false, { state: 'ready', observedAt: 20 }), 'team.catalogEmpty');
+  assert.equal(teamAssetHint(enterprise, device, 1, false, false, { state: 'cached', observedAt: 20 }), 'team.cached');
+  assert.equal(teamAssetHint(enterprise, device, 1, false, false, { state: 'ready', observedAt: 20 }), 'team.hint');
   const quota = { used: 4, limit: 5, observedAt: 20000 };
   assert.equal(availableTeams(quota, 20001), 1);
   assert.equal(availableTeams({ ...quota, used: 6 }, 20002), 0);

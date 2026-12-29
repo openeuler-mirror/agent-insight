@@ -4,7 +4,8 @@ import { runNativeTrial, skillNotVerified, type NativeTrialProvider } from './ha
 import { probeCommand } from './environment-probe';
 import { enterpriseTraceToken } from './harbor-enterprise';
 import { modelConnectionError } from './model-connection-error';
-import { isTeamQuota, type TeamQuota, isTeamAsset, matchesTeamAsset, isTeamCommand, type TeamAsset, isEnterpriseEvaluationAgent, jiuwenNoExecutionNodeCode } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { teamCatalog } from './jiuwen-team-catalog';
+import { matchesTeamAsset, isTeamCommand, isEnterpriseEvaluationAgent, jiuwenNoExecutionNodeCode } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { createHash, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve as resolvePath } from 'node:path';
@@ -40,70 +41,6 @@ function sessionCreateFailure(frame: Frame, enterprise: boolean) {
 
 const quotaError = () => new ApplicationError({ code: 'DEVICE_JIUWEN_TEAM_LIMIT', category: 'unavailable',
   safeMessage: '九问企业版团队名额已满，请释放空闲团队后重试。', retryable: false });
-
-// Only public names and versions leave the device. Never persist gateway credentials or catalog paths.
-export async function teamCatalog(destination: Destination, signal = AbortSignal.timeout(5000)) {
-  signal.throwIfAborted();
-  return new Promise<{ assets: TeamAsset[]; teamQuota?: TeamQuota }>((resolve, reject) => {
-    const socket = new WebSocket(destination.url, { headers: destination.headers, maxPayload: 2 ** 21, handshakeTimeout: 5000 });
-    const pending = new Map([[randomUUID() as string, 'skills.list'], [randomUUID() as string, 'agent_groups.list']]);
-    const quotaId = randomUUID();
-    pending.set(quotaId, 'team.quota.get');
-    let teamQuota: TeamQuota | undefined;
-    let optionalTimeout: ReturnType<typeof setTimeout> | undefined;
-    const assets: TeamAsset[] = [];
-    let done = false;
-    const finish = (error?: unknown) => {
-      if (done) return;
-      done = true;
-      clearTimeout(optionalTimeout);
-      signal.removeEventListener('abort', abort);
-      socket.close();
-      if (error) reject(error);
-      else resolve({ teamQuota, assets: assets.filter(a => assets.filter(b => a.name === b.name && a.kind === b.kind).length === 1).slice(0, 64) });
-    };
-    const abort = () => finish(signal.reason);
-    signal.addEventListener('abort', abort, { once: true });
-    socket.on('error', () => finish(failed()));
-    socket.on('close', () => finish(failed()));
-    socket.once('open', () => {
-      for (const [id, method] of pending) socket.send(JSON.stringify({ id, method, type: 'req',
-        params: method === 'skills.list' ? { with_installed: true } : {} }));
-    });
-    socket.on('message', raw => {
-      try {
-        const frame: Frame = JSON.parse(raw.toString());
-        if (frame.type !== 'res' || !frame.id || !pending.has(frame.id)) return;
-        if (frame.id === quotaId) {
-          pending.delete(quotaId);
-          const teams = frame.payload?.teams as Record<string, unknown> | undefined;
-          const quota = { used: teams?.used, limit: teams?.limit, observedAt: Date.now() };
-          if (frame.ok && isTeamQuota(quota)) teamQuota = quota;
-          if (!pending.size) finish();
-          return;
-        }
-        const group = pending.get(frame.id) === 'agent_groups.list';
-        pending.delete(frame.id);
-        const items = group ? frame.payload?.agentGroups : frame.payload?.skills;
-        if (frame.ok && Array.isArray(items)) for (const item of items) {
-          if (!item || item.enabled === false || item.installed === false ||
-            (group ? item.installed !== true : item.skill_type !== 'swarm_skill')) continue;
-          const declarations = group ? item.members : item.roles;
-          const roles = Array.isArray(declarations) ? declarations.map(r => ({
-            id: r?.id, skills: group ? [] : r?.skills ?? [],
-          })) : [];
-          if (!group && roles.some(r => !Array.isArray(r.skills) || r.skills.some((s: unknown) =>
-            !items.some(entry => entry?.name === s && entry.installed !== false && entry.enabled !== false)))) continue;
-          const asset = { ...(roles.length && { roles }), kind: group ? 'agent_group' : 'swarm_skill', name: group ? item.id ?? item.name : item.name,
-            ...(item.version && { version: item.version }) };
-          if (isTeamAsset(asset)) assets.push(asset);
-        }
-        if (!pending.size) finish();
-        else if (pending.size === 1 && pending.has(quotaId)) optionalTimeout = setTimeout(() => finish(), 750);
-      } catch { finish(failed()); }
-    });
-  });
-}
 
 type JiuwenRun = NativeEvaluationTrace & { teamTrace?: ReturnType<typeof encodeTeamHistory> };
 
@@ -442,8 +379,11 @@ export function createNativeJiuwenEvaluationRuntime(harborScript: string | undef
           if (!enterprise || !isTeamCommand(input.collaboration)) throw failed();
           deadline = AbortSignal.timeout(input.timeoutMs);
           const active = signal ? AbortSignal.any([deadline, signal]) : deadline;
-          const { assets, teamQuota } = await teamCatalog(destination, AbortSignal.any([active, AbortSignal.timeout(8000)]));
-          if (!matchesTeamAsset(assets, input.collaboration.assetRef)) throw failed();
+          const { assetRef } = input.collaboration;
+          const { teamAssets, teamQuota } = await teamCatalog(destination, AbortSignal.any([active, AbortSignal.timeout(15_000)]),
+            { required: assetRef.kind });
+          active.throwIfAborted();
+          if (!matchesTeamAsset(teamAssets, assetRef)) throw failed();
           if (teamQuota && teamQuota.used >= teamQuota.limit) throw quotaError();
           const { teamTrace, ...nativeTrace } = await runChat(destination, input, enterpriseId, active);
           return { nativeTrace, ...(teamTrace && { teamTrace }) };
