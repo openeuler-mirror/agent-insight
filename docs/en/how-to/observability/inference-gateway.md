@@ -22,6 +22,19 @@ Windows PowerShell 5.1 or 7:
 
 Record the configuration and backup paths printed by the command. The gateway listens on loopback and forwards to the original provider. Use the matching `--config-dir` for a custom Qoder directory. After a reboot, enable forwarding before starting Qoder.
 
+## Diagnose "0 model addresses"
+
+The enable command prints each skipped configuration, field path, and reason to stderr; the same information is in the stdout JSON `unsupported[]`. `0 model addresses` does not necessarily mean a wrong configuration directory:
+
+- `missing_file`: the supplied configuration file does not exist. Check the configuration directory and file name.
+- `unsupported_provider`: the protocol cannot be inferred from `npm` (or `package` in the native `providers` group, optionally prefixed with `aisdk:`). Recognized OpenAI chat/completions packages are `@ai-sdk/openai`, `@ai-sdk/openai-compatible`, `@ai-sdk/deepseek`, `@ai-sdk/xai`, `@ai-sdk/groq`, `@openrouter/ai-sdk-provider`, `@opencode/ai/providers/openai-compatible`, and `@opencode/ai/providers/openai`; recognized Anthropic packages are `@ai-sdk/anthropic` and `@opencode/ai/providers/anthropic`. Other packages are skipped rather than guessed.
+- `missing_explicit_endpoint`: the provider has no explicit `baseURL` (OpenCode) or `baseUrl` (Qoder).
+- `missing_environment_variable`: the environment variable referenced by `{env:VAR}` is empty or unset.
+- `invalid_upstream`: the address is not http(s), or contains a user name, password, query, or fragment.
+- `unknown_managed_endpoint`: the address points at the gateway's own `/managed/...` path; this avoids recursive forwarding.
+
+To take over an unrecognized OpenAI-dialect provider, switch to `@ai-sdk/openai-compatible`; do not guess when the dialect cannot be confirmed. After fixing the configuration, rerun the enable command and confirm the stderr count is greater than 0.
+
 ## Verify and restore
 
 1. Restart the Agent, run a model request, then open inference analysis and the model span.
