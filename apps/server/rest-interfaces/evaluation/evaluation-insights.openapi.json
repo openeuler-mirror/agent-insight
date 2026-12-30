@@ -1300,7 +1300,10 @@
             "type": "string",
             "enum": [
               "running",
-              "success"
+              "success",
+              "failed",
+              "interrupted",
+              "timed_out"
             ]
           },
           "taskCompletionScore": {

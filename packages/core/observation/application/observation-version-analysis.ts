@@ -33,7 +33,7 @@ function metrics(rows: readonly VersionTrace[]): VersionMetrics {
 export function versionTrace(row: ObservedExecution): VersionTrace {
   return {
     id: row.executionId, traceId: row.traceId, query: row.input ?? null, timestamp: row.timestamp,
-    traceStatus: row.traceStatus === 'success' ? 'success' : 'running', taskCompletionScore: row.answerScore ?? null,
+    traceStatus: row.traceStatus, taskCompletionScore: row.answerScore ?? null,
     tokens: row.tokens ?? null, latencySec: row.latencyMs === undefined ? null : row.latencyMs / 1000, cost: row.cost ?? null,
     finalResult: row.output ?? null,
   };

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { Activity, BarChart3, Download, Loader2, Tag } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EmptyState } from '@/components/shared/feedback/EmptyState';
+import { StatusBadge } from '@/components/shared/feedback/StatusBadge';
 import { ObservationMetricChart } from '@/components/modules/observation/ObservationMetricChart';
 import { VersionSelect } from '@/components/modules/observation/VersionSelect';
 import { PageHeader, PageToolbar } from '@/components/shared/layout/PageContainer';
@@ -17,6 +18,7 @@ import { createVersionManagementApi } from '@/lib/api/modules/observation/versio
 import { downloadBlob } from '@/lib/shared/client/download-blob';
 import { cn } from '@/lib/shared/utils';
 import type { MetricChartPoint } from '@/lib/modules/observation/metric-chart';
+import { versionTraceStatusKind, versionTraceStatusLabel } from '@/lib/modules/observation/version-trace-status';
 import { formatMetric, InsightReadState, useInsightRead } from '../../shared/feedback/InsightReadState';
 
 const api = createEvaluationInsightsApi();
@@ -109,17 +111,13 @@ function TracePointDetails({ trace, index, linked }: {
   trace: VersionTraces['traces'][number]; index: number; linked: boolean;
 }) {
   const { t, localeTag } = useI18n();
-  const finished = trace.traceStatus === 'success';
   return <div className={chartDetailsClass}>
     <div className="flex items-start justify-between gap-3">
       <div>
         <div className="font-semibold">Trace #{(index + 1).toLocaleString(localeTag)}</div>
         <div className="mt-0.5 text-[11px] text-foreground-muted">{new Date(trace.timestamp).toLocaleString(localeTag)}</div>
       </div>
-      <span className={cn('shrink-0 rounded-sm border px-1.5 py-0.5 text-[11px] font-medium', finished
-        ? 'border-success-border bg-success-subtle text-success' : 'border-error-border bg-error-subtle text-error')}>
-        {t(finished ? 'tracePage.statusSuccess' : 'tracePage.statusRunning')}
-      </span>
+      <StatusBadge status={versionTraceStatusKind(trace.traceStatus)} label={t(versionTraceStatusLabel(trace.traceStatus))} />
     </div>
     {trace.query && <p className="mt-2 line-clamp-2 break-words text-foreground-secondary">{trace.query}</p>}
     <dl className="mt-3 grid gap-1.5">
@@ -247,7 +245,7 @@ function TraceDetails({ projectId, tagId, filters, version, options, select, met
           format={value => formatChartMetric(value, metric, localeTag, true)}
           pointPresentation={{
             plotHeight: 192,
-            markerColor: point => traces[point.at].traceStatus === 'running' ? 'error' : chartColors[metric],
+            markerColor: point => traces[point.at].traceStatus === 'success' ? chartColors[metric] : 'error',
             renderDetails: point => <TracePointDetails trace={traces[point.at]} index={point.at} linked={!!markerLink(point)} />,
             markerLink,
           }} />
@@ -275,10 +273,7 @@ function TraceDetails({ projectId, tagId, filters, version, options, select, met
               {data.traces.map(row => <tr key={row.id} className="border-t border-border hover:bg-background-secondary">
                 <td className="whitespace-nowrap px-3 py-2 text-xs">{new Date(row.timestamp).toLocaleString(localeTag)}</td>
                 <td className="whitespace-nowrap px-3 py-2 text-xs">
-                  <span className={cn('rounded-md border px-2 py-1', row.traceStatus === 'success'
-                    ? 'border-success-border bg-success-subtle text-success' : 'border-warning-border bg-warning-subtle text-warning')}>
-                    {t(row.traceStatus === 'success' ? 'evaluation.versionAnalysis.completed' : 'evaluation.versionAnalysis.inProgress')}
-                  </span>
+                  <StatusBadge status={versionTraceStatusKind(row.traceStatus)} label={t(versionTraceStatusLabel(row.traceStatus))} />
                 </td>
                 <td className="max-w-96 px-3 py-2">
                   <span className="line-clamp-2 text-foreground-secondary">{row.query || t('evaluation.versionAnalysis.noInputSummary')}</span>
