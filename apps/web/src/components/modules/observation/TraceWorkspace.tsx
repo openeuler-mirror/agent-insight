@@ -24,7 +24,7 @@ import { useI18n } from '@/i18n/provider';
 import { createExecutionEvidence, type ExecutionReliability } from '@/lib/api/modules/observation/execution-evidence';
 import { createTraceOperations, type ExecutionTag } from '@/lib/api/modules/observation/trace-operations';
 import { createVersionManagementApi, type TraceTag } from '@/lib/api/modules/observation/version-management';
-import { indexTraceSpans, spanNumber, spanText, isTeamAgent, teamAgentRows, teamTraceView, traceOwningAgent, traceChildAgent, traceDescendants, traceUsage } from '@/lib/modules/observation/trace-detail';
+import { indexTraceSpans, jiuwenTraceViews, spanNumber, spanText, isTeamAgent, teamAgentRows, teamTraceView, traceOwningAgent, traceChildAgent, traceDescendants, traceUsage } from '@/lib/modules/observation/trace-detail';
 import { isTraceInferenceAvailable } from '@/lib/modules/observation/trace-inference';
 import { formatDurationMs } from '@/lib/shared/trace-duration';
 import type { TraceRecoveryScope } from '@/lib/modules/observation/trace-reliability';
@@ -317,7 +317,9 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
     return () => active.abort();
   }, [projectId]);
   const cost = spanNumber(fields['gen_ai.usage.cost'], fields.cost);
-  const traceLatency = team || childAgent ? undefined : detail?.latencyMs;
+  const jiuwenViews = useMemo(() => !team && !childAgent && !recoveryScopes.length ? jiuwenTraceViews(index, detail) : undefined,
+    [index, detail, team, childAgent, recoveryScopes.length]);
+  const traceLatency = team || childAgent ? undefined : jiuwenViews?.durationMs ?? detail?.latencyMs;
   const duration = formatDurationMs(traceLatency === undefined ? Number(paneIndex.duration) / 1_000_000 : traceLatency ?? undefined, localeTag);
   const status = detail?.status;
   const anomaly = reliability?.anomalyStatus === 'detected' ? 'abnormal' : reliability?.anomalyStatus;
@@ -464,10 +466,12 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
             <strong>{fault.faultType}</strong>{fault.summary && ' · ' + fault.summary}
           </li>)}</ul>
         </details> : null}
-        <h2 className="mb-2 shrink-0 text-sm font-semibold text-foreground">{translate('tracePage.executionTrace')}</h2>
+        <h2 className="mb-2 shrink-0 text-sm font-semibold text-foreground">
+          {translate(jiuwenViews ? 'traceTree.jiuwenTrace' : 'tracePage.executionTrace')}
+        </h2>
         {detail && detail.spans.length > 0 ? <SmartViewerConfigProvider jsonCollapsed={framework?.trim().toLowerCase() === 'langfuse-langgraph' ? false : 2}>
           <TraceTimeline key={viewKey} viewKey={viewKey} teamLinks={links} views={agentViews} index={paneIndex} fullIndex={index} projectId={projectId} initialSpanId={initialSpanId} traceLatencyMs={traceLatency}
-          summaryTokens={team || childAgent ? undefined : detail.summaryTokens}
+          jiuwenViews={jiuwenViews} summaryTokens={team || childAgent ? undefined : detail.summaryTokens}
           recoveryScopes={recoveryScopes} recoveryArchiveComplete={archiveComplete} onAgentFocus={setFocusedAgentId}
           spanHref={spanHref} revision={detail.revision} loadSpanPage={detail.nextSpanCursor ? loadMoreSpans : undefined}
           spanPageLoading={spanPageLoading} spanPageError={spanPageError === undefined ? undefined : errorMessage(spanPageError)}

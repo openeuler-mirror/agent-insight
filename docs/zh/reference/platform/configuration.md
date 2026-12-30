@@ -31,6 +31,10 @@
 
 默认使用内置可执行文件。运行时读取任务所属账号在「模型注册」激活的模型、协议、地址及已配置的鉴权信息，自动生成仅本次执行可读的临时配置，结束后清理。无需在环境文件中填写模型密钥。备份和多实例部署须保留相同的 `PLATFORM_SETTINGS_ENCRYPTION_KEY`。
 
+默认校验 TLS 证书链和主机名。模型网关使用企业 CA 时，在启动 API 前设置 `NODE_EXTRA_CA_CERTS`，指向 PEM 格式的 CA 证书文件。源码部署可在启动环境中设置，容器部署需将文件只读挂载到每个 API 容器并使用容器内可读的绝对路径，如 `/etc/agent-insight/enterprise-ca.pem`。更新证书或配置后重启所有 API 实例。
+
+API 将非空的 `NODE_EXTRA_CA_CERTS` 传给 OpenCode 子进程，相对路径以 API 工作目录为基准转成绝对路径。未设置或仅含空白时使用默认信任库。子进程不继承 `NODE_TLS_REJECT_UNAUTHORIZED`。CA 文件不可用、证书不受信任或主机名不匹配时，平台不会关闭校验重试。
+
 API 启动时读取 `AGENT_RUNTIME_MAX_CONCURRENCY`，默认值为 `2`。如设置该变量，必须填写正整数，留空、零、负数或小数会导致 API 启动失败。每个 API 进程单独计数，所有账号的普通执行、工具会话和 Skill 工作区执行共享名额。内置和手动指定的 OpenCode 均受此限制。子 Agent 不单独计数，该配置不限制 CPU 或内存。
 
 名额用满时，调用按到达该进程的顺序等待。等待期间可以取消，不创建 OpenCode 进程或临时工作区。获得名额后才开始计算 OpenCode 执行超时，业务任务自身的截止时间和租约仍然有效。调用结束并完成清理后，下一项才能使用该名额。
@@ -83,7 +87,7 @@ API 与数据库迁移进程优先使用完整的 `MARIADB_URL`，保留原有�
 | `EVALUATION_HARBOR_GRADING_CONCURRENCY` | 每个 API 进程的并行评分上限，默认 4，范围 1～64 |
 | `EVALUATION_HARBOR_TRACE_WAIT_MS` | 设备回执需要 Trace 证据时等待索引的最长时间，默认 120000 毫秒，范围 0～3600000。Benchmark 追加评分单独等待最多 120 秒 |
 | `CLICKHOUSE_IMAGE` | 配套镜像默认 `clickhouse/clickhouse-server:26.8` |
-| `PLATFORM_LOG_DIRECTORY`、`LOG_LEVEL` | 源码默认 `./logs`，容器写标准输出。级别默认 `warn`，可用 `debug`、`info`、`warn`、`error` |
+| `PLATFORM_LOG_DIRECTORY`、`LOG_LEVEL` | 源码默认 `./logs`，容器写标准输出。级别默认 `warn`，可用 `debug`、`info`、`warn`、`error`。日志级别不区分大小写，忽略首尾空白。 |
 | `LOG_MAX_FILE_BYTES`、`LOG_MAX_TOTAL_BYTES`、`LOG_RETENTION_DAYS` | 文件日志默认单文件 8 MiB、合计 128 MiB、保留 7 天 |
 
 ## 后台任务和请求限制

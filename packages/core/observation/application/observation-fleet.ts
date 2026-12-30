@@ -45,6 +45,11 @@ function windowBins(rows: readonly ObservedExecution[], now: number, step: numbe
 function currentRows(rows: readonly ObservedExecution[], now: number, window: FleetWindow) {
   return startsWithin(rows, now - windowTime[window], now + 1);
 }
+function fleetBins(current: readonly ObservedExecution[], now: number, window: FleetWindow) {
+  const step = window === '1d' ? hour : day;
+  // The inclusive rolling window spans both the first and last calendar buckets.
+  return windowBins(current, now, step, windowTime[window] / step + 1);
+}
 const models = (rows: readonly ObservedExecution[]) => groups(rows, row => row.model);
 const agents = (rows: readonly ObservedExecution[]) => groups(rows, row => row.agentName);
 
@@ -177,20 +182,23 @@ function concurrency(intervals: readonly { start: number; end: number }[], from:
 export function buildTrends(rows: readonly ObservedExecution[], now: number, window: FleetWindow): FleetTrends {
   const duration = windowTime[window];
   const step = window === '1d' ? hour : day;
+  const current = currentRows(rows, now, window);
   const display = (rows: readonly ObservedExecution[]) => {
     const values = metrics(rows);
     return { ...values, p95Latency: values.p95Latency / 1000 };
   };
   const intervals = rows.flatMap(row => {
     if (row.isSubagent || row.latencyMs === undefined || row.latencyMs <= 0 || !Number.isFinite(row.latencyMs)) return [];
-    const start = Date.parse(row.timestamp);
-    return Number.isFinite(start) ? [{ start, end: start + row.latencyMs }] : [];
+    const timestamp = Date.parse(row.timestamp);
+    const start = Math.max(timestamp, now - duration);
+    const end = Math.min(timestamp + row.latencyMs, now + 1);
+    return end > start ? [{ start, end }] : [];
   });
   const secondsAt = (values: readonly number[], p: number) => values.length ? percentile(values, p) / 1000 : null;
   return {
     window, granularity: window === '1d' ? 'hour' : 'day', currency: 'USD', pricingMissingModels: [], errorThreshold: 5,
-    kpi: { current: display(currentRows(rows, now, window)), previous: display(startsWithin(rows, now - 2 * duration, now - duration)) },
-    buckets: windowBins(rows, now, step, duration / step).map(({ ts, label, rows }) => {
+    kpi: { current: display(current), previous: display(startsWithin(rows, now - 2 * duration, now - duration)) },
+    buckets: fleetBins(current, now, window).map(({ ts, label, rows }) => {
       const observed = metrics(rows);
       const latencies = latencyValues(rows);
       const modelTimes = rows.flatMap(row => row.modelTimeMs === undefined ? [] : [row.modelTimeMs]);
@@ -241,7 +249,7 @@ export function buildBreakdowns(
   collab: FleetBreakdowns['orchestration']['collab'] = aggregateFleetCollaboration([], false),
 ): FleetBreakdowns {
   const rows = currentRows(allRows, now, window);
-  const buckets = windowBins(rows, now, window === '1d' ? hour : day, window === '1d' ? 24 : windowTime[window] / day);
+  const buckets = fleetBins(rows, now, window);
   const modelRows = modelGroups(rows);
   const agentRows = agents(rows);
   const latencies = latencyValues(rows);
@@ -315,7 +323,7 @@ export function buildReliability(allRows: readonly ObservedExecution[], now: num
   const recovered = faults.filter(row => row.faultRecovered === true);
   const faultModes = groups(faults, row => row.faultType);
   const failureGroups = agents(rows.filter(failed));
-  const buckets = windowBins(rows, now, window === '1d' ? hour : day, window === '1d' ? 24 : windowTime[window] / day);
+  const buckets = fleetBins(rows, now, window);
   return {
     filters: { platforms: unique(windowRows.flatMap(row => row.platform ? [row.platform] : [])),
       agents: unique(windowRows.flatMap(row => row.agentName ? [row.agentName] : [])) },
@@ -355,7 +363,7 @@ export function buildReliability(allRows: readonly ObservedExecution[], now: num
 export function buildFleetAgent(allRows: readonly ObservedExecution[], now: number, window: FleetWindow, name: string): FleetAgent {
   const rows = currentRows(allRows, now, window).filter(row => row.agentName === name);
   const { traces, successRate, totalTokens, p95Latency, toolCalls, toolErrorRate, llmCalls, totalCost: cost } = metrics(rows);
-  const buckets = windowBins(rows, now, window === '1d' ? hour : day, window === '1d' ? 24 : windowTime[window] / day);
+  const buckets = fleetBins(rows, now, window);
   return {
     name, found: rows.length > 0, currency: 'USD', stats: { traces, successRate, totalTokens, p95Latency: p95Latency / 1000, cost, toolCalls, toolErrorRate, llmCalls },
     trend: buckets.map(({ label, rows }) => ({ label, calls: rows.length, tokens: sum(rows, 'tokens'), latencyP95: percentile(latencyValues(rows), .95) / 1000,

@@ -81,7 +81,9 @@ test('bound model generation survives a default switch and rejects changes to bo
  const {createStoredModelConfiguration}=await import('../../../packages/core/foundation/model-config/adapters/model-configuration-storage.ts');
  const {runner}=await setup(t,[{descriptor:desc('fixture'),async analyze(){throw new Error('unused');}}]);
  const requests=[],usage=[];
- const models=createStoredModelConfiguration(runner,{canWritePrices:()=>false,encryptionKey:Buffer.alloc(32,7).toString('base64'),
+ const models=createStoredModelConfiguration(runner,{canWritePrices:caller=>caller.principalId===context.principalId,
+  canReachPrivateTargets:caller=>caller.principalId===context.principalId,encryptionKey:Buffer.alloc(32,7).toString('base64'),
+  resolveModelHost:async()=>['93.184.216.34'],
   recordUsage(_context,entry){usage.push(entry);},
   async modelTransport(_url,init){requests.push({body:JSON.parse(init.body),headers:new Headers(init.headers)});return Response.json({choices:[{finish_reason:'stop',message:{content:'bound'}}]});}});
  const config={provider:'custom',model:'first-model',protocol:'openai-compatible',baseUrl:'https://model.test/v1',testTimeoutMs:10000,name:'First',apiKey:'first-test-secret',headers:{'x-test':'one'}};
@@ -138,6 +140,17 @@ test('bound model generation survives a default switch and rejects changes to bo
    e=>e.definition?.code==='MODEL_CONFIGURATION_NOT_FOUND');
  assert.equal(requests.length,4);
  await assert.rejects(models.completeBoundText({...context,principalId:'other'},binding,'test'));
+ const member = { ...context, principalId: 'member' };
+ const memberSettings = await models.updateSettings(member, { action:'saveModel', config:{...config, name:'Member'} });
+ assert.deepEqual(memberSettings.configs.map(item=>item.name), ['Member']);
+ assert.deepEqual((await models.readSettings(context)).configs.map(item=>item.name), ['First','Second']);
+ const memberBinding = await models.bindModel(member);
+ assert.equal(await models.completeBoundText(member, memberBinding, 'test'), 'bound');
+ await assert.rejects(models.updateSettings(member, { action:'saveModel', config:{...config, name:'Internal', baseUrl:'http://10.0.0.5/v1'} }),
+   e=>e.definition?.code==='MODEL_CONFIGURATION_TARGET_FORBIDDEN');
+ await assert.rejects(models.replacePricing(member, []), /permission/i);
+ assert.equal((await models.updateSettings(context, { action:'saveModel', config:{...config, name:'Internal', baseUrl:'http://10.0.0.5/v1'} })).configs.length, 3);
+ assert.equal(requests.length, 5);
 });
 test('unpublished final artifacts stay private while progress artifacts remain available',async t=>{
  let entered,release;const ready=new Promise(r=>entered=r),resume=new Promise(r=>release=r);
