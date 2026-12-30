@@ -83,7 +83,7 @@ Start with an empty database and support for 3072-byte InnoDB index keys. Grant 
 | `EVALUATION_HARBOR_GRADING_CONCURRENCY` | Concurrent grading limit per API process, 1–64, default 4 |
 | `EVALUATION_HARBOR_TRACE_WAIT_MS` | Maximum wait for indexing when a device result requires trace evidence, 0–3600000 ms, default 120000. Additional Benchmark scoring has a separate 120-second limit |
 | `CLICKHOUSE_IMAGE` | Bundled image defaults to `clickhouse/clickhouse-server:26.8` |
-| `PLATFORM_LOG_DIRECTORY`, `LOG_LEVEL` | Source uses `./logs`. Containers log to stdout. Level defaults to `warn`. Options are `debug`, `info`, `warn` and `error` |
+| `PLATFORM_LOG_DIRECTORY`, `LOG_LEVEL` | Source uses `./logs`. Containers log to stdout. Level defaults to `warn`. Options are `debug`, `info`, `warn` and `error`. Log levels are case-insensitive and ignore surrounding whitespace. |
 | `LOG_MAX_FILE_BYTES`, `LOG_MAX_TOTAL_BYTES`, `LOG_RETENTION_DAYS` | File logging defaults to 8 MiB per file, 128 MiB total, 7 days of retention |
 
 ## Background work and request limits

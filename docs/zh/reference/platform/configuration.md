@@ -83,7 +83,7 @@ API 与数据库迁移进程优先使用完整的 `MARIADB_URL`，保留原有�
 | `EVALUATION_HARBOR_GRADING_CONCURRENCY` | 每个 API 进程的并行评分上限，默认 4，范围 1～64 |
 | `EVALUATION_HARBOR_TRACE_WAIT_MS` | 设备回执需要 Trace 证据时等待索引的最长时间，默认 120000 毫秒，范围 0～3600000。Benchmark 追加评分单独等待最多 120 秒 |
 | `CLICKHOUSE_IMAGE` | 配套镜像默认 `clickhouse/clickhouse-server:26.8` |
-| `PLATFORM_LOG_DIRECTORY`、`LOG_LEVEL` | 源码默认 `./logs`，容器写标准输出。级别默认 `warn`，可用 `debug`、`info`、`warn`、`error` |
+| `PLATFORM_LOG_DIRECTORY`、`LOG_LEVEL` | 源码默认 `./logs`，容器写标准输出。级别默认 `warn`，可用 `debug`、`info`、`warn`、`error`。日志级别不区分大小写，忽略首尾空白。 |
 | `LOG_MAX_FILE_BYTES`、`LOG_MAX_TOTAL_BYTES`、`LOG_RETENTION_DAYS` | 文件日志默认单文件 8 MiB、合计 128 MiB、保留 7 天 |
 
 ## 后台任务和请求限制
