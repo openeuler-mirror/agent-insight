@@ -31,6 +31,10 @@ For DNS names, HTTPS or a reverse proxy, set `PLATFORM_PUBLIC_URL` to the exact 
 
 By default the bundled binary reads a private temporary configuration generated from the task owner's active model, protocol, endpoint and configured authentication in Model Registry. The platform removes the file after execution. Keep model secrets out of the deployment environment file. Preserve `PLATFORM_SETTINGS_ENCRYPTION_KEY` across replicas and restores.
 
+TLS certificate chain and hostname verification are enabled by default. For a model gateway signed by a private CA, set `NODE_EXTRA_CA_CERTS` to a PEM file before starting the API. For a source deployment, set it in the launch environment. For containers, mount the file read-only in each API container and use a readable absolute path such as `/etc/agent-insight/enterprise-ca.pem`. Restart all API instances after changing the file or configuration.
+
+The API passes a nonblank `NODE_EXTRA_CA_CERTS` path to OpenCode child processes, resolving relative paths against the API working directory. A missing or blank setting leaves the default trust store in effect. Child processes do not inherit `NODE_TLS_REJECT_UNAUTHORIZED`. The platform never disables verification on retry if the CA file is unusable, the certificate is untrusted, or the hostname does not match.
+
 The API reads `AGENT_RUNTIME_MAX_CONCURRENCY` on startup. It defaults to `2` when omitted. If set, it must be a positive integer. Empty, zero, negative or fractional values prevent startup. Each API process shares its slots across accounts, regular runs, tool sessions and Skill workspaces. The limit applies to both bundled and explicitly configured OpenCode. Subagents do not count separately. This setting does not cap CPU or memory.
 
 Calls wait in arrival order within the process. They can be cancelled while waiting and create no OpenCode processes or temporary workspaces until admitted. The OpenCode execution timeout starts after admission. Existing job deadlines and leases still apply. The next call gets a slot only after the previous call finishes cleanup.
