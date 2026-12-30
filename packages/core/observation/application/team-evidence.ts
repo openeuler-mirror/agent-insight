@@ -3,7 +3,7 @@ import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { createHash } from 'node:crypto';
 import type { TeamEvidenceSource } from '../interfaces/internal/native-collaboration';
-import { confirmedTeamDispatch } from '../interfaces/observation-relationships-service';
+import { confirmedTeamDispatch, inTeamSession, teamSessionId as session } from '../interfaces/observation-relationships-service';
 import type { TeamTraceProjection, TeamEvidenceService, TeamExecutionRef, TeamHandoffRef } from '../interfaces/observation-relationships-service';
 import type { ObservationSpan, ObservationTraceDetail, ObservationValue, TeamTraceView } from '../interfaces/trace-service';
 import { observationError, observationQueryInvalid } from '../validation/observation-errors';
@@ -15,7 +15,6 @@ const field = (s: ObservationSpan | undefined, key: string) => {
 const subject = (s?: ObservationSpan) => field(s, 'openjiuwen.execution.subject.id');
 const team = (s?: ObservationSpan) => field(s, 'agentteam.team.id');
 const task = (s?: ObservationSpan) => field(s, 'agentteam.task.id');
-const session = (s?: ObservationSpan) => field(s, 'gen_ai.conversation.id') ?? field(s, 'agentteam.session.id') ?? field(s, 'task.id');
 const root = (detail: ObservationTraceDetail) => detail.spans.find(s => s.spanId === detail.rootSpanId);
 const failed = (s: ObservationSpan) => field(s, 'tool.status') === 'failed' || field(s, 'otel.status_code') === 'ERROR';
 const request = 'openjiuwen.request.id';
@@ -33,6 +32,7 @@ function collect(detail: ObservationTraceDetail, executions: TeamExecutionRef[],
   const rejected = new Set<string>();
   const refs = new Map<string, TeamExecutionRef>();
   const anchor = root(detail);
+  const sessionId = session(anchor);
   let conflicts = 0;
   for (const s of spans) {
     const existing = byId.get(s.spanId);
@@ -45,8 +45,9 @@ function collect(detail: ObservationTraceDetail, executions: TeamExecutionRef[],
     const chain = new Set<string>();
     let cursor: ObservationSpan | undefined = s;
     while (cursor && !valid.has(cursor.spanId)) {
-      if (chain.has(cursor.spanId) || rejected.has(cursor.spanId) ||
+      if (chain.has(cursor.spanId) || rejected.has(cursor.spanId) || !inTeamSession(sessionId, cursor) ||
           scopeKeys.some(k => field(cursor, k) && field(anchor, k) && field(cursor, k) !== field(anchor, k))) {
+        rejected.add(cursor.spanId);
         cursor = undefined;
         break;
       }
@@ -245,6 +246,7 @@ function matchHistory(history: ObservationTraceDetail, native: ObservationTraceD
   }
   if (!calls.size) return;
   const byId = new Map(native.spans.map(s => [s.spanId, s]));
+  const sessionId = session(anchor);
   const used = new Set(history.spans.map(s => s.spanId));
   const matched = new Map<string, ObservationSpan>();
   const models: ObservationSpan[] = [];
@@ -262,7 +264,7 @@ function matchHistory(history: ObservationTraceDetail, native: ObservationTraceD
     const path = new Set<string>();
     while (operation(parent) !== 'invoke_agent') {
       const next = byId.get(parent.parentSpanId ?? '');
-      if (!next || path.has(next.spanId)) return;
+      if (!next || path.has(next.spanId) || !inTeamSession(sessionId, next)) return;
       path.add(next.spanId);
       parent = next;
     }
@@ -323,7 +325,7 @@ function teamDisplaySpans(history: ObservationTraceDetail, native: ObservationTr
   for (const span of native.spans) {
     if (span.traceId !== native.traceId ||
         scopeKeys.some(k => field(span, k) && field(span, k) !== field(anchor, k)) ||
-        (field(span, 'gen_ai.conversation.id') && session(span) !== session(anchor))) return;
+        !inTeamSession(session(anchor), span)) return;
     // Jiuwen's synthetic team leader is a sibling of the original session envelope.
     const chain = new Set<string>();
     let cursor: ObservationSpan | undefined = span;

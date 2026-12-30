@@ -22,40 +22,77 @@ export function teamCallOutcome(span: ObservationSpan): 'success' | 'failure' | 
   return 'unknown';
 }
 
-export function confirmedTeamDispatch(anchor: ObservationSpan, child: ObservationSpan, spans: readonly ObservationSpan[]) {
+/** Projection and scoring share the same session identity. A missing ID can be
+ * inherited on the dispatch path (undefined), but contradictory IDs cannot (null). */
+export function teamSessionId(span?: ObservationSpan): string | undefined | null {
+  const field = (key: string) => {
+    const value = span?.attributes[key];
+    if (value == null || typeof value === 'string' && !value.trim()) return undefined;
+    return typeof value === 'string' && value.length <= 256 ? value : null;
+  };
+  const conversation = field('gen_ai.conversation.id');
+  const session = field('agentteam.session.id');
+  if (conversation === null || session === null || conversation && session && conversation !== session) return null;
+  // Only legacy traces use task.id for the session. agentteam.task.id identifies the assignment.
+  return conversation ?? session ?? field('task.id');
+}
+
+/** Only a descendant within a trace may inherit a missing session. */
+export function inTeamSession(session: ReturnType<typeof teamSessionId>, span: ObservationSpan) {
+  const current = teamSessionId(span);
+  return session !== null && (current === undefined || current === session);
+}
+
+/** Only a unique, verified leader dispatch can select one of several executions.
+ * Keep invalid and duplicate assignments distinct from tasks with no dispatch. */
+export function teamDispatches(anchor: ObservationSpan, spans: readonly ObservationSpan[]): ReadonlyMap<string, string | null> {
   const subject = 'openjiuwen.execution.subject.id';
-  const task = 'agentteam.task.id';
   const owner = anchor.attributes[subject];
-  const target = child.attributes[subject];
-  const taskId = child.attributes[task];
-  if (!owner || !target || !taskId || child.attributes['openjiuwen.execution.subject.parent_id'] !== owner ||
-      anchor.attributes['openjiuwen.execution.subject.kind'] !== 'team_leader') return false;
+  const session = teamSessionId(anchor);
+  const assignments = new Map<string, string | null>();
+  if (session === null || !owner || anchor.attributes['openjiuwen.execution.subject.kind'] !== 'team_leader') return assignments;
   const index = new Map<string, ObservationSpan>();
   for (const entry of spans) {
     if (entry.traceId !== anchor.traceId) continue;
-    if (index.has(entry.spanId)) return false;
+    if (index.has(entry.spanId)) return assignments;
     index.set(entry.spanId, entry);
   }
-  let found = false;
-  for (const span of index.values()) {
-    const a = span.attributes;
-    if (a['agentteam.task.action'] !== 'dispatch' || a[task] !== taskId || a[subject] !== owner ||
-        a['agent_insight.skill.owner_unresolved'] || teamCallOutcome(span) !== 'success') continue;
+  const verified = new Set<string>();
+  function reachesLeader(span: ObservationSpan) {
     const seen = new Set<string>();
     let cursor: ObservationSpan | undefined = span;
-    while (cursor && cursor !== anchor) {
+    while (cursor && cursor !== anchor && !verified.has(cursor.spanId)) {
       const row = cursor.attributes;
       if (seen.has(cursor.spanId) || row['gen_ai.operation.name'] === 'invoke_agent' ||
+          !inTeamSession(session, cursor) ||
           row[subject] && row[subject] !== owner ||
-          ['device.id', 'evaluation.run_id', 'evaluation.case_id', 'agentteam.team.id', 'gen_ai.conversation.id', 'openjiuwen.request.id']
+          ['device.id', 'evaluation.run_id', 'evaluation.case_id', 'agentteam.team.id', 'openjiuwen.request.id']
             .some(key => row[key] && anchor.attributes[key] && row[key] !== anchor.attributes[key])) return false;
       seen.add(cursor.spanId);
       cursor = cursor.parentSpanId ? index.get(cursor.parentSpanId) : undefined;
     }
-    if (!cursor || found || a['agentteam.task.assignee'] !== target) return false;
-    found = true;
+    if (!cursor) return false;
+    for (const id of seen) verified.add(id);
+    return true;
   }
-  return found;
+  for (const span of index.values()) {
+    const a = span.attributes;
+    const task = a['agentteam.task.id'];
+    const target = a['agentteam.task.assignee'];
+    if (a['agentteam.task.action'] !== 'dispatch' || typeof task !== 'string' || !task.trim() ||
+        a[subject] !== owner || a['agent_insight.skill.owner_unresolved'] || teamCallOutcome(span) !== 'success') continue;
+    assignments.set(task, !assignments.has(task) && typeof target === 'string' && target.trim() && reachesLeader(span)
+      ? target : null);
+  }
+  return assignments;
+}
+
+export function confirmedTeamDispatch(anchor: ObservationSpan, child: ObservationSpan, spans: readonly ObservationSpan[]) {
+  const task = child.attributes['agentteam.task.id'];
+  const target = child.attributes['openjiuwen.execution.subject.id'];
+  return typeof task === 'string' && typeof target === 'string' && teamSessionId(child) === teamSessionId(anchor) &&
+    child.attributes['openjiuwen.execution.subject.parent_id'] === anchor.attributes['openjiuwen.execution.subject.id'] &&
+    teamDispatches(anchor, spans).get(task) === target;
 }
 
 export interface TeamTraceProjection {

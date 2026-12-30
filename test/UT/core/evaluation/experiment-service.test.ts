@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import { createExperimentManagementReader, managedExperimentResultId } from '../../../../packages/core/evaluation/application/experiment-management';
 import { pinnedCustomEvaluator } from '../../../../packages/core/evaluation/application/experiment-custom-evaluators';
 import { createEvaluatorTraceRecorder } from '../../../../packages/core/evaluation/adapters/evaluator-trace';
+import { createExperimentEvidence } from '../../../../packages/core/evaluation/adapters/trace-outputs';
 import type { ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
 import { createExperimentRetries } from '../../../../packages/core/evaluation/application/experiment-retries';
 import { createExperimentFeedbackPostgresql } from '../../../../packages/core/evaluation/adapters/experiment-feedback-postgresql';
@@ -136,19 +137,94 @@ test('invalid team delivery references fail before dispatch, missing evidence pr
     e.definition?.code === 'EXPERIMENT_TEAM_CHECKS_INVALID' && /case-1.*2.*1/.test(e.message));
   const answer = '长'.repeat(18000);
   const saved = { actualOutput: answer, traceUnavailable: true };
+  let calls = 0;
+  const resultOnly: Evaluator = {
+    ...evaluators[0], required: ['output'], async evaluate(_, input) {
+      calls++;
+      assert.equal(input.output, answer);
+      return { caseId: 'case', evaluator: evaluators[0], status: 'scored', score: 100, minimum: 0, maximum: 100 };
+    },
+  };
   for (const resume of [true, false]) {
-    const results = await evaluateExperimentCase(context, 'run', { id: 'case', input: 'send' }, [{
-      ...evaluators[0], required: ['output'], async evaluate(_, input) {
-        assert.equal(input.output, answer);
-        return { caseId: 'case', evaluator: evaluators[0], status: 'scored', score: 100, minimum: 0, maximum: 100 };
-      },
-    }, member], { key: 'device', version: '6', async executeCase() {
-      assert.equal(resume, false);
-      return { text: answer, traceUnavailable: true, artifacts: [] };
-    } }, undefined, undefined, undefined, undefined, { collaboration }, undefined, resume ? saved : undefined);
+    const results = await evaluateExperimentCase(context, 'run', { id: 'case', input: 'send', reference: answer }, [resultOnly, member],
+      { key: 'device', version: '6', async executeCase() {
+        assert.equal(resume, false);
+        return { text: answer, traceUnavailable: true, artifacts: [] };
+      } }, undefined, undefined, undefined, undefined, { collaboration }, undefined, resume ? saved : undefined);
     assert.equal(results.find(r => r.evaluator.key === member.key)?.status, 'unscored');
     assert.equal(results.find(r => r.evaluator.key === evaluators[0].key)?.score, 100);
   }
+  // The device has delivered a valid answer and indexed the trace. Subsequent reads can still fail.
+  const unavailable = (code: string) => new ApplicationError({ code, category: 'unavailable', retryable: true, safeMessage: 'outage' });
+  const traceId = selection.traceId;
+  const item = { id: 'case', input: 'send', reference: answer };
+  const runtime: ExperimentExecutor = { key: 'device', version: '6',
+    async executeCase() { return { text: answer, traceId, artifacts: [] }; } };
+  const snapshot = { traceId, revision: selection.revision, artifact: { ...dataset, projectId: context.projectId, sizeBytes: 1 } };
+  const ioError = (code: string) => Object.assign(new Error('read failed'), { code, syscall: 'read' });
+  for (const stage of ['detail', 'freeze', 'artifact', 'file-timeout', 'indexing'] as const) {
+    const evidence = createExperimentEvidence({
+      async getTraceDetail() {
+        if (stage === 'detail') throw unavailable('TRACE_STORAGE_UNAVAILABLE');
+        return { revision: snapshot.revision, spans: [{}], indexing: stage === 'indexing' };
+      },
+      async freeze() {
+        if (stage === 'freeze') throw unavailable('TRACE_ARTIFACT_UNAVAILABLE');
+        return snapshot;
+      },
+    } as unknown as Parameters<typeof createExperimentEvidence>[0], {
+      async read() {
+        if (stage === 'file-timeout') throw ioError('ETIMEDOUT');
+        throw unavailable('TRACE_ARTIFACT_UNAVAILABLE');
+      },
+    } as unknown as Parameters<typeof createExperimentEvidence>[1]);
+    for (const resume of [true, false]) {
+      const scorers = resume || stage === 'artifact' || stage === 'file-timeout' ? [member, resultOnly] : [resultOnly];
+      calls = 0;
+      let missing = false;
+      const results = await evaluateExperimentCase(context, 'run', item, scorers, runtime, undefined,
+        evidence.readTrajectory, undefined, undefined, { collaboration }, async progress => {
+          missing ||= !!progress.traceUnavailable;
+        }, resume ? { actualOutput: answer, traceId } : undefined);
+      assert.equal(calls, 1, stage);
+      assert.equal(missing, true, stage);
+      assert.equal(results[0].actualOutput, answer);
+      assert.equal(results.at(-1)?.score, 100);
+      assert.equal(results[0].teamSnapshot, undefined);
+      if (scorers.length > 1) {
+        assert.equal(results[0].status, 'unscored');
+        assert.equal(results[0].reason, 'EXPERIMENT_TEAM_EVIDENCE_UNAVAILABLE');
+      }
+    }
+  }
+  const fail = (error: Error) => async () => { throw error; };
+  for (const error of [
+    new ApplicationError({ code: 'DENIED', category: 'forbidden', retryable: false, safeMessage: 'denied' }),
+    new ApplicationError({ code: 'DAMAGED', category: 'unavailable', retryable: false, safeMessage: 'damaged' }),
+    new ApplicationError({ code: 'TRACE_REVISION_CHANGED', category: 'conflict', retryable: true, safeMessage: 'changed' }),
+    new ApplicationError(unavailable('EXPERIMENT_EVIDENCE_UNAVAILABLE').definition, { cause: new SyntaxError('invalid bundle') }),
+    new ApplicationError(unavailable('EXPERIMENT_EVIDENCE_UNAVAILABLE').definition, { cause: ioError('EACCES') }),
+    new Error('unexpected'),
+  ]) {
+    await assert.rejects(evaluateExperimentCase(context, 'run', item, [resultOnly], runtime, undefined,
+      fail(error), undefined, undefined, { collaboration }), e => e === error);
+  }
+  const failure = unavailable('TRACE_ANALYTICAL_UNAVAILABLE');
+  const abort = new AbortController();
+  await assert.rejects(evaluateExperimentCase({ ...context, signal: abort.signal }, 'run', item, [resultOnly], runtime,
+    undefined, async () => { abort.abort(); throw failure; }, undefined, undefined, { collaboration }), { name: 'AbortError' });
+  for (const execution of [undefined, { collaboration, teamReplay: {} as NonNullable<FrozenExperimentPlan['teamReplay']> }]) {
+    await assert.rejects(evaluateExperimentCase(context, 'run', item, [resultOnly, member], runtime,
+      undefined, fail(failure), undefined, undefined, execution), e => e === failure);
+  }
+  let attempts = 0;
+  const recovered = await evaluateExperimentCase(context, 'run', item, [resultOnly], runtime, undefined,
+    async () => {
+      if (++attempts === 1) throw failure;
+      return { snapshot, trajectory: snapshot, reader: { async read() { return { items: [] }; } } };
+    }, undefined, undefined, { collaboration });
+  assert.equal(attempts, 2);
+  assert.equal(recovered[0].teamSnapshot, snapshot);
 });
 
 test('preserves a selected device and model in a validated experiment plan', () => {

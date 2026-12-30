@@ -580,6 +580,40 @@ test('team evidence checks attempt, principal, delegation, direction, conflicts 
   const assign = { ...msg, spanId: 'assign', endTimeUnixNano: '110', attributes: {
     'agentteam.task.id': 't', 'agentteam.task.action': 'dispatch', 'agentteam.task.assignee': 'auditor',
     'openjiuwen.execution.subject.id': 'lead', 'tool.status': 'completed' } };
+  // The independent auditor has no request ID. Every link of its dispatch must agree with the leader.
+  const sessions: [Record<string, string>, boolean][] = [
+    [{ 'gen_ai.conversation.id': 'session', 'agentteam.session.id': 'session', 'task.id': 'not-a-session' }, true],
+    [{ 'agentteam.session.id': 'session' }, true], [{ 'task.id': 'session' }, true],
+    [{ 'gen_ai.conversation.id': 'other' }, false], [{ 'agentteam.session.id': 'other' }, false],
+    [{ 'gen_ai.conversation.id': 'session', 'agentteam.session.id': 'other' }, false],
+    [{ 'task.id': 'other' }, false],
+  ];
+  for (const [fields, accepted] of sessions) {
+    // A linked execution cannot bring in a foreign message, directly or via a wrapper.
+    const [agent, message] = original.spans;
+    for (const onParent of [false, true]) {
+      const wrapper = { ...message, spanId: 'wrapper', attributes: onParent ? fields : {} };
+      details.set('b', testTrace([agent, wrapper, { ...message, parentSpanId: wrapper.spanId,
+        attributes: { ...message.attributes, ...(!onParent && fields) } }]));
+      const frozen = await freeze(8192);
+      assert.equal(frozen.incomplete, !accepted);
+      assert.equal(frozen.members.length, accepted ? 1 : 0);
+      const view = await service.read(ctx, 'a', {});
+      assert.equal(view.handoffs.some(row => row.traceId === 'b'), accepted);
+      assert.equal(!!view.handoffs[0].peer, accepted);
+    }
+    details.set('b', original);
+    for (const onParent of [false, true]) {
+      const parent = { ...msg, spanId: 'parent', attributes: onParent ? fields : {} };
+      const dispatch = { ...assign, parentSpanId: parent.spanId,
+        attributes: { ...assign.attributes, ...(!onParent && fields) } };
+      const detail = testTrace([...first.spans, parent, dispatch]);
+      details.set('a', detail);
+      const projection = await freezeTeamProjection(source, ctx, 'a', detail.revision, 8192);
+      assert.deepEqual(projection.members.map(m => m.traceId), accepted ? ['b', 'g'] : ['b'], JSON.stringify({ fields, onParent }));
+    }
+    details.set('a', first);
+  }
   for (const invalid of [[{ ...assign, endTimeUnixNano: undefined }],
     [{ ...assign, attributes: { ...assign.attributes, 'tool.status': 'failed' } }],
     [{ ...assign, attributes: { ...assign.attributes, 'gen_ai.tool.call.result': { success: false } } }],
@@ -661,6 +695,12 @@ test('team history joins a unique owner-scoped native run and rejects retries, a
     assert.ok(display.spans.every(s => s.traceId === 'h' && s.attributes['agent_insight.native.trace_id'] === 'n'));
     assert.equal(h.spans[1].attributes['gen_ai.tool.call.result'], undefined);
     assert.equal(nested.spans.at(-1)?.parentSpanId, 'team-leader');
+    for (const key of ['agentteam.session.id', 'task.id']) {
+      const foreign = { ...nested, spans: nested.spans.map(s => s.spanId === reaction.spanId
+        ? { ...s, attributes: { ...s.attributes, [key]: 'other' } } : s) };
+      assert.equal((await view([foreign])).state, 'conflict');
+      assert.equal((await run([foreign])).projection.incomplete, true);
+    }
     const revised = await view([{ ...nested, revision: 'later' }]);
     assert.equal(revised.state, 'native');
     assert.notEqual(revised.revision, display.revision);

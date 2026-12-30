@@ -15,7 +15,7 @@ import type {
 } from '../interfaces/experiment-service';
 import { experimentAgentName, experimentHarness, type ExperimentTraceAgent } from '../interfaces/experiment-agent-identity';
 import type { ClaimedExperiment } from '../interfaces/internal/experiment-records';
-import { experimentError, experimentName, invalidExperimentPlan, isOrdinaryExperimentId, maxExperimentCases, parseExperimentDraft, validateExperimentTarget } from '../validation/experiment-input';
+import { experimentError, experimentName, invalidExperimentPlan, isOrdinaryExperimentId, isTemporaryTraceError, maxExperimentCases, parseExperimentDraft, validateExperimentTarget } from '../validation/experiment-input';
 import { isEvaluatorExecutionFailure, sameExperimentEvaluator, trackOrdinaryCase, runCasePool } from './experiment-case-progress';
 import { readExperimentCaseContext, readExperimentCaseInputs } from './experiment-case-context';
 import { findModelComparison } from './experiment-model-comparison';
@@ -92,10 +92,33 @@ export async function evaluateExperimentCase(context: WorkspaceContext, runId: s
   execution?.onAnswered?.();
   const results: CaseResult[] = [...(saved?.partialResults ?? [])];
   const pending = scorers.filter(evaluator => !results.some(result => sameExperimentEvaluator(result.evaluator, evaluator)));
-  const needsTrajectory = !!execution?.collaboration || pending.some(evaluator => evaluator.readsOptionalTrajectory || evaluator.required.includes('trajectory'));
-  const frozen = !traceUnavailable && pending.length && traceId && readTrajectory && (item.artifact || needsTrajectory) ? await readTrajectory(
-    scoringContext, traceId, runtime ? undefined : item.artifact, 'experiment-result:' + hash(JSON.stringify([runId, item.id, traceId])), !!execution?.collaboration,
-  ) : undefined;
+  const readsTrace = pending.some(evaluator => evaluator.readsOptionalTrajectory || evaluator.required.includes('trajectory'));
+  const team = execution?.collaboration;
+  const hasTeamAnswer = team && !execution.teamReplay && !('trial' in team) && !sourceTrial &&
+    typeof output === 'string' && !!output.trim();
+  let frozen: Awaited<ReturnType<ExperimentTrajectoryReader>>;
+  if (!traceUnavailable && pending.length && traceId && readTrajectory && (item.artifact || team || readsTrace)) {
+    const key = 'experiment-result:' + hash(JSON.stringify([runId, item.id, traceId]));
+    // Retry only evidence acquisition, with the same snapshot key. Never repeat execution or a scorer.
+    for (let attempt = 0; ; attempt++) {
+      context.signal?.throwIfAborted();
+      try {
+        const evidence = await readTrajectory(scoringContext, traceId, runtime ? undefined : item.artifact, key, !!team);
+        // The snapshot reader lazily loads and caches both the trace and team projection in one bundle.
+        if (hasTeamAnswer && evidence && readsTrace) await evidence.reader.read(scoringContext, evidence.trajectory);
+        frozen = evidence;
+        break;
+      } catch (error) {
+        context.signal?.throwIfAborted();
+        if (!hasTeamAnswer || !isTemporaryTraceError(error)) throw error;
+        if (attempt > 0) break;
+      }
+    }
+    if (hasTeamAnswer && !frozen) {
+      traceUnavailable = true;
+      await update?.({ traceUnavailable });
+    }
+  }
   const jobs: CaseItem[] = [];
   for (const evaluator of pending) {
     context.signal?.throwIfAborted();

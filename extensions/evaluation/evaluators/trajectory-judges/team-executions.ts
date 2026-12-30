@@ -1,4 +1,4 @@
-import { confirmedTeamDispatch, teamCallOutcome } from '../../../../packages/core/observation/interfaces/observation-relationships-service';
+import { inTeamSession, teamDispatches, teamSessionId } from '../../../../packages/core/observation/interfaces/observation-relationships-service';
 import type { TeamCheck } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
 import type { ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
 import { firstText, isModelSpan, isToolSpan, toolIdentity, traceOperation } from '../trace-evidence';
@@ -7,7 +7,7 @@ const subject = 'openjiuwen.execution.subject.id';
 const role = 'openjiuwen.execution.subject.kind';
 const parent = 'openjiuwen.execution.subject.parent_id';
 const task = 'agentteam.task.id';
-const scope = ['device.id', 'evaluation.run_id', 'evaluation.case_id', 'agentteam.team.id', 'gen_ai.conversation.id'];
+const scope = ['device.id', 'evaluation.run_id', 'evaluation.case_id', 'agentteam.team.id'];
 const key = (span: ObservationSpan, id = span.spanId) => JSON.stringify([span.traceId, id]);
 const isCall = (s: ObservationSpan) => isToolSpan(s) || s.attributes.kind === 'skill' ||
   !!s.attributes['skill.name'] || traceOperation(s) === 'execute_skill';
@@ -24,6 +24,7 @@ export function indexTeamExecutions(spans: readonly ObservationSpan[], rootTrace
   const byKey = new Map(spans.map(s => [key(s), s]));
   const executions = new Map<string, Execution>();
   const aliases = new Map<string, Set<string>>();
+  const messageAliases = new Map<string, Set<string>>();
   const bySubject = new Map<string, Execution[]>();
   const leaders: Execution[] = [];
   const boundaries = new Set<string>();
@@ -41,13 +42,20 @@ export function indexTeamExecutions(spans: readonly ObservationSpan[], rootTrace
     const group = bySubject.get(id) ?? [];
     group.push(exec);
     bySubject.set(id, group);
-    for (const name of [id, firstText(a['openjiuwen.execution.subject.display_name'], a['gen_ai.agent.name'], a['agent.name'])]) {
+    // Keep the rubric's preferred name stable. Messages can use any unique runtime address.
+    const names = [a['openjiuwen.execution.subject.display_name'], a['gen_ai.agent.name'], a['agent.name']];
+    for (const name of [id, firstText(...names)]) {
       if (name) aliases.set(name, (aliases.get(name) ?? new Set<string>()).add(id));
+    }
+    for (const value of [id, ...names]) {
+      const name = firstText(value)?.trim();
+      if (name) messageAliases.set(name, (messageAliases.get(name) ?? new Set<string>()).add(id));
     }
   }
   const leader = leaders.length === 1 && leaders[0].span.traceId === rootTrace && !leaders[0].span.parentSpanId
     ? leaders[0] : undefined;
-  const inScope = (s: ObservationSpan) => leader && !scope.some(k =>
+  const session = teamSessionId(leader?.span);
+  const inScope = (s: ObservationSpan) => leader && inTeamSession(session, s) && !scope.some(k =>
     leader.span.attributes[k] && s.attributes[k] && s.attributes[k] !== leader.span.attributes[k]);
   const nearest = new Map<string, Execution | undefined>();
   function ancestor(span: ObservationSpan) {
@@ -64,20 +72,13 @@ export function indexTeamExecutions(spans: readonly ObservationSpan[], rootTrace
     return result;
   }
 
-  const assignments = new Map<string, Set<string>>();
+  const assignments = leader && teamDispatches(leader.span, spans);
   for (const span of spans) {
     const a = span.attributes;
-    const dispatch = a['agentteam.task.action'] === 'dispatch';
-    if ((!dispatch && !isCall(span)) || a['agent_insight.skill.owner_unresolved'] || !inScope(span)) continue;
+    if (!isCall(span) || !span.endTimeUnixNano || a['agent_insight.skill.owner_unresolved'] || !inScope(span)) continue;
     const owner = ancestor(span);
     if (!owner || a[subject] && a[subject] !== owner.id) continue;
-    const taskId = firstText(a[task]);
-    const assignee = firstText(a['agentteam.task.assignee']);
-    if (dispatch && taskId && assignee && owner === leader && a[subject] === owner.id && span.endTimeUnixNano &&
-        teamCallOutcome(span) === 'success') {
-      assignments.set(taskId, (assignments.get(taskId) ?? new Set<string>()).add(assignee));
-    }
-    if (isCall(span) && span.endTimeUnixNano) owner.calls.push({ span, identity: toolIdentity(span) });
+    owner.calls.push({ span, identity: toolIdentity(span) });
   }
 
   function linked(exec: Execution): boolean {
@@ -92,8 +93,11 @@ export function indexTeamExecutions(spans: readonly ObservationSpan[], rootTrace
       if (!current.span.parentSpanId && current.span.traceId !== rootTrace) {
         const request = 'openjiuwen.request.id';
         const childRequest = firstText(current.span.attributes[request]);
-        if (childRequest ? childRequest !== leader.span.attributes[request]
-          : !confirmedTeamDispatch(leader.span, current.span, spans)) return false;
+        // Older snapshots can lack both session IDs but still carry the same verified request.
+        if (session === null || teamSessionId(current.span) !== session) return false;
+        if (childRequest) {
+          if (childRequest !== leader.span.attributes[request]) return false;
+        } else if (!session || declared !== leader.id || !current.taskId || assignments?.get(current.taskId) !== current.id) return false;
       }
       if (!upper || !inScope(upper.span) || declared && declared !== upper.id) return false;
       current = upper;
@@ -111,24 +115,21 @@ export function indexTeamExecutions(spans: readonly ObservationSpan[], rootTrace
     if (!leader) return result('unresolved_leader');
     if (!all.length) return result('missing_execution');
     if (ids?.size !== 1) return result('ambiguous_execution');
-    const assigned = (entry: Execution) => entry.taskId && assignments.get(entry.taskId);
-    const delegated = all.filter(entry => {
-      const owners = assigned(entry);
-      return owners && owners.has(entry.id);
-    });
+    const assigned = (entry: Execution) => entry.taskId && assignments?.get(entry.taskId);
+    const delegated = all.filter(entry => assigned(entry) === entry.id);
     const candidates = check.taskId ? all.filter(e => e.taskId === check.taskId) : delegated.length ? delegated : all;
     if (!candidates.length) return result('task_not_found');
     if (candidates.length !== 1) return result('ambiguous_execution');
     const selected = candidates[0];
-    const owners = assigned(selected);
-    if (!linked(selected) || owners && (owners.size !== 1 || !owners.has(selected.id) ||
+    const owner = assigned(selected);
+    if (!linked(selected) || owner !== undefined && (owner !== selected.id ||
         (selected.span.parentSpanId && ancestor(selected.span) !== leader))) return result('conflicting_execution');
     return result(check.taskId ? 'task' : delegated.length ? 'dispatch' : 'unique', selected);
   }
   function messageSubject(value: unknown) {
     if (typeof value !== 'string' || !value.trim()) return;
     const name = value.trim();
-    const ids = aliases.get(name);
+    const ids = messageAliases.get(name);
     if (name === 'leader' || name === 'team-leader') {
       if (!ids || ids.size === 1 && leader && ids.has(leader.id)) return leader?.id;
       return;

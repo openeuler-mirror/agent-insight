@@ -19,6 +19,20 @@ export function experimentError(code: string, category: ErrorCategory, safeMessa
   return new ApplicationError({ code, category, safeMessage, retryable }, { cause });
 }
 
+/** Snapshot reads also wrap malformed bundles. Only a confirmed transient storage failure is recoverable. */
+export function isTemporaryTraceError(error: unknown) {
+  if (!(error instanceof ApplicationError) || !error.definition.retryable) return false;
+  const cause = error.definition.code === 'EXPERIMENT_EVIDENCE_UNAVAILABLE' ? error.cause : error;
+  if (!(cause instanceof ApplicationError)) {
+    // The filesystem artifact store can surface a native error during open or streaming.
+    return cause instanceof Error && 'code' in cause && typeof cause.code === 'string' &&
+      ['EAGAIN', 'EBUSY', 'EMFILE', 'ENFILE', 'ESTALE', 'ETIMEDOUT'].includes(cause.code);
+  }
+  return cause.definition.retryable &&
+    (cause.definition.category === 'unavailable' ||
+      cause.definition.category === 'conflict' && cause.definition.code === 'TRACE_INDEXING');
+}
+
 export const invalidExperimentPlan = () => experimentError('EXPERIMENT_INVALID_PLAN', 'invalid-input', '请检查实验名称、数据版本、评估器和用例映射。');
 
 // Both a new experiment and a frozen replay must be runnable on the selected device.

@@ -1985,7 +1985,7 @@ test('experiment execution and scores are reproducible across two platform insta
     }
   });
 
-  await t.test('isolates repeated team executions in frozen same-trace and linked-trace scores', async () => {
+  await t.test('isolates repeated team executions and verifies dispatch sessions and handoff senders across instances', async () => {
     const subject = 'openjiuwen.execution.subject.id';
     const spans = [], cases = [], evidence = [];
     const lead = '11'.repeat(8), worker = '22'.repeat(8), receiptId = '33'.repeat(8);
@@ -1995,7 +1995,7 @@ test('experiment execution and scores are reproducible across two platform insta
         endTimeUnixNano: String(start + BigInt(offset + duration) * 1000000n),
         attributes: Object.entries(fields).map(([key, stringValue]) => ({ key, value: { stringValue } })) });
     }
-    for (const id of ['same', 'linked', 'scoped']) {
+    for (const id of ['same', 'linked', 'scoped', 'local-dispatch-ok', 'local-dispatch-conflict', 'local-dispatch-fallback']) {
       const root = randomUUID().replaceAll('-', ''), session = randomUUID();
       const scope = { 'device.id': 'test', 'evaluation.run_id': randomUUID(), 'evaluation.case_id': id,
         'gen_ai.conversation.id': session, 'task.id': session, 'agentteam.team.id': randomUUID(), 'openjiuwen.request.id': randomUUID() };
@@ -2003,7 +2003,7 @@ test('experiment execution and scores are reproducible across two platform insta
         'openjiuwen.execution.subject.kind': 'team_leader', [subject]: 'leader', input: id, output: 'ok' });
       for (const i of [0, 1]) {
         // Both child traces reuse the execution and call Span IDs, but return opposite results.
-        const child = id === 'same' ? root : randomUUID().replaceAll('-', '');
+        const child = id === 'same' || id.startsWith('local-') ? root : randomUUID().replaceAll('-', '');
         const execution = child === root && i ? '44'.repeat(8) : worker;
         const call = child === root && i ? '55'.repeat(8) : receiptId;
         add(child, execution, child === root ? lead : undefined, 'collector', 10 + i * 200, 150, { ...scope,
@@ -2013,16 +2013,77 @@ test('experiment execution and scores are reproducible across two platform insta
         add(child, call, execution, 'receipt', 20 + i * 200, 10, { [subject]: 'worker',
           'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'receipt', 'tool.status': i ? 'completed' : 'failed' });
       }
+      if (id.startsWith('local-')) {
+        add(root, '66'.repeat(8), lead, 'dispatch', 5, 3, {
+          [subject]: 'leader', 'agentteam.task.id': 't1', 'agentteam.task.action': 'dispatch',
+          'agentteam.task.assignee': 'worker', 'tool.status': 'completed',
+          ...(id === 'local-dispatch-fallback' ? { 'task.id': 'other' } :
+            { 'gen_ai.conversation.id': session, 'agentteam.session.id': id === 'local-dispatch-ok' ? session : 'other' }),
+        });
+      }
       const check = { member: 'collector', label: 'receipt', tool: 'receipt', ...(id === 'scoped' && { taskId: 't0' }) };
       cases.push({ id, input: id, expectedOutput: 'ok', trajectory: JSON.stringify({ teamChecks: [check] }) });
       evidence.push({ caseId: id, traceId: root, spanId: lead });
     }
+    const handoffs = new Map();
+    function handoff(id, accepted, { dispatch, display, from = 'auditor', memberFields, messageFields }) {
+      const root = randomUUID().replaceAll('-', ''), session = randomUUID();
+      const child = dispatch ? randomUUID().replaceAll('-', '') : root;
+      const member = 'team-member:' + session + ':teamA:auditor';
+      const scope = { 'device.id': 'test', 'evaluation.run_id': randomUUID(), 'evaluation.case_id': id,
+        'gen_ai.conversation.id': session, 'task.id': session, 'agentteam.team.id': 'teamA' };
+      const output = '{"validIds":["42"]}';
+      add(root, lead, undefined, 'leader', 0, 500, { ...scope, 'openjiuwen.request.id': randomUUID(),
+        'gen_ai.operation.name': 'invoke_agent', 'openjiuwen.execution.subject.kind': 'team_leader',
+        [subject]: 'leader', input: id, output });
+      if (dispatch) add(root, '44'.repeat(8), lead, 'dispatch', 5, 3, {
+        [subject]: 'leader', 'agentteam.task.id': 't', 'agentteam.task.action': 'dispatch',
+        'agentteam.task.assignee': member, 'tool.status': 'completed', 'gen_ai.tool.call.result': '{"success":true}',
+        ...dispatch(session),
+      });
+      add(child, worker, dispatch ? undefined : lead, 'auditor', 10, 150, { ...scope,
+        'gen_ai.operation.name': 'invoke_agent', 'openjiuwen.execution.subject.kind': 'team_member',
+        [subject]: member, 'gen_ai.agent.name': 'auditor', 'openjiuwen.execution.subject.parent_id': 'leader',
+        'agentteam.task.id': 't', ...(display && { 'openjiuwen.execution.subject.display_name': display }), ...memberFields });
+      add(child, receiptId, worker, 'send_message', 20, 10, { [subject]: member, 'gen_ai.operation.name': 'execute_tool',
+        ...messageFields?.(session),
+        'gen_ai.tool.name': 'send_message', 'tool.status': 'completed', 'agentteam.message.recipient': 'team-leader',
+        'gen_ai.tool.call.arguments': JSON.stringify({ to: 'team-leader', content: output }),
+        'gen_ai.tool.call.result': JSON.stringify({ success: true, data: { type: 'message', from: from === 'id' ? member : from, to: 'team-leader' } }) });
+      const teamChecks = [
+        { member, label: 'handoff', tool: 'send_message', validIds: { expected: ['42'] } },
+        { member: 'leader', label: 'merge', tool: 'delivery', validIds: { mergeFrom: [1], exclude: [] } },
+      ];
+      cases.push({ id, input: id, expectedOutput: output, trajectory: JSON.stringify({ teamChecks }) });
+      evidence.push({ caseId: id, traceId: root, spanId: lead });
+      handoffs.set(id, { member, linked: !memberFields && (!dispatch || !!messageFields || accepted), accepted,
+        incomplete: !accepted && !!(dispatch || memberFields || messageFields) });
+    }
+    handoff('session-ok', true, { dispatch: s => ({ 'gen_ai.conversation.id': s }) });
+    handoff('session-wrong', false, { dispatch: () => ({ 'gen_ai.conversation.id': 'other' }) });
+    handoff('session-conflict', false, { dispatch: s => ({ 'gen_ai.conversation.id': s, 'agentteam.session.id': 'other' }) });
+    handoff('session-fallback', false, { dispatch: () => ({ 'task.id': 'other' }) });
+    handoff('member-conflict', false, { memberFields: { 'agentteam.session.id': 'other' } });
+    handoff('message-fallback', false, { messageFields: () => ({ 'task.id': 'other' }) });
+    handoff('remote-message-conflict', false, { dispatch: s => ({ 'agentteam.session.id': s }),
+      messageFields: s => ({ 'gen_ai.conversation.id': s, 'agentteam.session.id': 'other' }) });
+    handoff('remote-message-ok', true, { dispatch: s => ({ 'task.id': s }),
+      messageFields: s => ({ 'agentteam.session.id': s, 'task.id': 'legacy' }) });
+    const display = 'Quality Reviewer';
+    handoff('sender-simple', true, {});
+    handoff('sender-runtime', true, { display });
+    handoff('sender-subject', true, { display, from: 'id' });
+    handoff('sender-display', true, { display, from: display });
+    handoff('sender-other', false, { display, from: 'other-member' });
     const batch = await ok(a, base + '/observation/traces', 202, { method: 'POST',
       body: { resourceSpans: [{ scopeSpans: [{ spans }] }] } });
     await indexed(b, batch.receiptId);
     for (const row of evidence) {
       const team = await ok(b, base + '/observation/team-runs/' + row.traceId, 200);
-      assert.equal(team.executions.filter(e => e.subject === 'worker').length, 2);
+      const expected = handoffs.get(row.caseId);
+      assert.equal(team.incomplete, expected?.incomplete ?? ['local-dispatch-conflict', 'local-dispatch-fallback'].includes(row.caseId), row.caseId);
+      assert.equal(team.executions.filter(e => e.subject === (expected?.member ?? 'worker')).length,
+        expected ? Number(expected.linked) : 2, row.caseId);
       row.revision = team.traceRevision;
     }
     const { id, revision, digest } = await ok(b, datasetPath, 201, { method: 'POST', key: 'execution-set',
@@ -2032,11 +2093,22 @@ test('experiment execution and scores are reproducible across two platform insta
         dataset: { id, revision, digest }, evidence } } });
     await ok(b, path + '/' + saved.id + '/runs', 202, { method: 'POST', timeout: 45_000, key: 'execution-start' });
     const { results } = await complete(saved.id, 900);
-    assert.equal(results.length, 3);
+    assert.deepEqual(results.map(r => r.caseId).sort(), cases.map(c => c.id).sort());
     for (const result of results) {
       const point = result.evidence.points[0], proof = point.evidence.json;
+      const expected = handoffs.get(result.caseId);
+      if (expected) {
+        assert.deepEqual(result.evidence.points.map(p => p.score), expected.accepted ? [100, 100] : [null, null], result.caseId);
+        if (expected.incomplete) assert.equal(proof.resolution, 'incomplete_evidence', result.caseId);
+        else if (!expected.accepted) assert.equal(proof.handoffIssue, 'conflicting_receipt');
+        continue;
+      }
       assert.equal(proof.matchedExecutions, 2);
-      if (result.caseId === 'scoped') {
+      if (result.caseId === 'local-dispatch-ok') {
+        assert.equal(result.score, 100);
+        assert.equal(proof.executionSpanId, '44'.repeat(8));
+        assert.equal(proof.resolution, 'dispatch');
+      } else if (result.caseId === 'scoped') {
         assert.equal(result.score, 0);
         assert.equal(proof.executionSpanId, worker);
         assert.equal(proof.taskId, 't0');
@@ -2044,7 +2116,7 @@ test('experiment execution and scores are reproducible across two platform insta
         assert.equal(result.status, 'unscored');
         assert.equal(point.status, 'unknown');
         assert.equal(point.score, null);
-        assert.equal(proof.resolution, 'ambiguous_execution');
+        assert.equal(proof.resolution, result.caseId.startsWith('local-') ? 'incomplete_evidence' : 'ambiguous_execution');
         assert.equal(proof.spanId, undefined);
       }
     }

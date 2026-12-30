@@ -332,9 +332,10 @@ test('team checks resolve executions before looking at calls, including reused S
   const subject = 'openjiuwen.execution.subject.id';
   const role = 'openjiuwen.execution.subject.kind';
   const task = 'agentteam.task.id';
-  const leader = span('leader', 1, { 'gen_ai.operation.name': 'invoke_agent', [subject]: 'lead', [role]: 'team_leader', 'openjiuwen.request.id': 'req' });
+  const leader = span('leader', 1, { 'gen_ai.operation.name': 'invoke_agent', [subject]: 'lead', [role]: 'team_leader',
+    'openjiuwen.request.id': 'req', 'gen_ai.conversation.id': 'session' });
   const member = (id: string, taskId: string, who = 'worker') => span(id, 2, {
-    'gen_ai.operation.name': 'invoke_agent', [subject]: who, [role]: 'team_member',
+    'gen_ai.operation.name': 'invoke_agent', [subject]: who, [role]: 'team_member', 'gen_ai.conversation.id': 'session',
     'openjiuwen.execution.subject.display_name': 'collector', 'openjiuwen.execution.subject.parent_id': 'lead', [task]: taskId,
   }, 'leader');
   const first = member('first', 'one'), second = member('second', 'two');
@@ -420,8 +421,33 @@ test('team checks resolve executions before looking at calls, including reused S
   assert.equal((await run(local, 'two', [unlinked])).score, undefined);
   const proof = dispatch('two');
   assert.equal((await run([...local, proof], 'two', [unlinked])).score, 100);
-  for (const failed of [{ 'tool.status': 'failed' }, { 'otel.status_code': 'ERROR' },
-    { 'gen_ai.tool.call.result': '{"success":false}' }, { 'tool.status': 'running' }]) {
+  // Revalidate old snapshots even if an earlier projection already included the child.
+  const conflicts: Record<string, string>[] = [
+    { 'gen_ai.conversation.id': 'session', 'agentteam.session.id': 'other' }, { 'task.id': 'other' },
+    { 'agentteam.session.id': 'other' }, { 'gen_ai.conversation.id': 'other' },
+  ];
+  for (const fields of conflicts) {
+    const invalid = { ...proof, attributes: { ...proof.attributes, ...fields } };
+    assert.equal((await run([...local, invalid], 'two', [unlinked])).score, undefined);
+    const ancestor = span('parent', 1, fields, leader.spanId);
+    assert.equal((await run([...local, ancestor, { ...proof, parentSpanId: ancestor.spanId }], 'two', [unlinked])).score, undefined);
+    // The same dispatch must not select the successful execution locally or via a matching request.
+    assert.equal((await run([...both, invalid])).score, undefined);
+    assert.equal((await run([...local, invalid], undefined, [child])).score, undefined);
+    assert.equal((await run([...both, ancestor, { ...proof, parentSpanId: ancestor.spanId }])).score, undefined);
+    const foreignMember = { ...second, attributes: { ...second.attributes, 'gen_ai.conversation.id': '', ...fields } };
+    assert.equal((await run([foreignMember, passed], 'two')).score, undefined);
+    assert.equal((await run([second, { ...passed, attributes: { ...passed.attributes, ...fields } }])).score, undefined);
+    assert.equal((await run([second, { ...ancestor, parentSpanId: second.spanId },
+      { ...passed, parentSpanId: ancestor.spanId }])).score, undefined);
+  }
+  assert.equal((await run([...both, proof, { ...proof, spanId: 'duplicate' }])).score, undefined);
+  assert.equal((await run([...both, { ...proof, attributes: { ...proof.attributes,
+    'agentteam.session.id': 'session', 'task.id': 'legacy' } }])).score, 100);
+  assert.equal((await run([second, { ...passed, attributes: { ...passed.attributes, 'task.id': 'session' } }])).score, 100);
+  const failures: Record<string, string>[] = [{ 'tool.status': 'failed' }, { 'otel.status_code': 'ERROR' },
+    { 'gen_ai.tool.call.result': '{"success":false}' }, { 'tool.status': 'running' }];
+  for (const failed of failures) {
     const invalid = { ...proof, attributes: { ...proof.attributes, ...failed } };
     assert.equal((await run([...local, invalid], 'two', [unlinked])).score, undefined);
   }
@@ -459,6 +485,29 @@ test('team handoffs grade contributors independently of the delivered union', as
   }
   assert.equal((await score(['2'], ['2'], true)).status, 'unscored');
   const receipt = message('b', ['2']);
+  const scopedLeader = { ...agent('leader'), attributes: { ...agent('leader').attributes,
+    'agentteam.session.id': 'session', 'openjiuwen.request.id': 'req' } };
+  for (const remote of [false, true]) {
+    for (const [fields, valid] of [
+      [{ 'gen_ai.conversation.id': 'session', 'agentteam.session.id': 'other' }, false],
+      [{ 'task.id': 'other' }, false], [{ 'agentteam.session.id': 'other' }, false],
+      [{ 'gen_ai.conversation.id': 'session', 'task.id': 'legacy' }, true],
+    ] as const) {
+      const b = { ...agent('b'), attributes: { ...agent('b').attributes, 'openjiuwen.request.id': 'req',
+        'gen_ai.conversation.id': 'session' } };
+      const call = { ...receipt, attributes: { ...receipt.attributes, ...fields } };
+      const result = await check.evaluate(context, { ...evaluation, output: '{"validIds":["2"]}',
+        referenceTrajectory: JSON.stringify({ teamChecks: rubric }) }, {
+        ...readerFor(scopedLeader, agent('a'), message('a', ['1']), ...(remote ? [] : [b, call])),
+        async readTeam() { return { revision: 'team', traceRevision: 'root', incomplete: false,
+          members: remote ? [{ traceId: 'child', revision: 'child-r', spans: [
+            { ...b, traceId: 'child', parentSpanId: undefined }, { ...call, traceId: 'child' },
+          ] }] : [] }; },
+      });
+      assert.ok(Array.isArray(result.evidence?.points));
+      assert.deepEqual(result.evidence.points.map(p => p.score), valid ? [100, 100, 100] : [100, null, null]);
+    }
+  }
   const withExtra = (attrs: Record<string, string>) => check.evaluate(context, {
     ...evaluation, output: '{"validIds":["2"]}', referenceTrajectory: JSON.stringify({ teamChecks: rubric }),
   }, readerFor(agent('leader'), agent('a'), agent('b'), message('a', ['1']), receipt,
@@ -490,6 +539,31 @@ test('team handoffs grade contributors independently of the delivered union', as
   assert.equal((await single(addresses({}))).score, 100);
   assert.equal((await withExtra(addresses({ target: 'a' }, 'a', 'b', 'a'))).score, 100);
   assert.equal((await withExtra(addresses({ recipient: 'peer' }, 'peer', 'b', 'peer'))).score, 100);
+  const id = 'team-member:s:teamA:auditor';
+  const display = 'openjiuwen.execution.subject.display_name';
+  const named = (subject: string, names: Record<string, string>) => {
+    const row = agent(subject);
+    return { ...row, attributes: { ...row.attributes, ...names } };
+  };
+  for (const [showName, from, duplicateName, accepted] of [
+    [false, 'auditor', false, true], [true, 'auditor', false, true], [true, id, false, true],
+    [true, 'Quality Reviewer', false, true], [true, 'runtime-alias', false, true],
+    [true, 'other-member', false, false], [true, 'auditor', true, false], [true, id, true, true],
+  ] as const) {
+    const worker = named(id, { 'gen_ai.agent.name': 'auditor', 'agent.name': 'runtime-alias',
+      ...(showName && { [display]: 'Quality Reviewer' }) });
+    const handoff = message(id, ['2']);
+    const result = await check.evaluate(context, { ...evaluation, output: '{"validIds":["2"]}',
+      referenceTrajectory: JSON.stringify({ teamChecks: [{ ...rubric[1], member: id },
+        { ...rubric[2], validIds: { mergeFrom: [1], exclude: [] } }] }),
+    }, readerFor(named('leader', { [display]: 'Coordinator', 'gen_ai.agent.name': 'chief' }), worker,
+      ...(duplicateName ? [named('other-member', { [display]: 'Auditor Two', 'gen_ai.agent.name': 'auditor' })] : []),
+      { ...handoff, attributes: { ...handoff.attributes,
+        ...addresses({ to: from === 'runtime-alias' ? 'chief' : 'team-leader' }, 'team-leader', from) } }));
+    assert.ok(Array.isArray(result.evidence?.points));
+    assert.deepEqual(result.evidence.points.map(p => p.score), accepted ? [100, 100] : [null, null], from);
+    assert.equal(result.evidence.points[0].evidence.json.handoffIssue, accepted ? undefined : 'conflicting_receipt');
+  }
   for (const fields of [
     addresses({ to: 'leader' }, 'a'), addresses({ to: 'leader' }, 'leader', 'a'),
     addresses({ to: 'leader' }, 'leader', 'b', 'a'), addresses({ to: 'leader', recipient: 'a' }),

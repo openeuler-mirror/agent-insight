@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { createDeviceEvaluation, matchesJiuwenExecution } from '../../../../packages/core/evaluation/adapters/device-execution';
+import { evaluateExperimentCase } from '../../../../packages/core/evaluation/application/experiments';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import type { Delivery } from '../../../../packages/core/foundation/device-commands/device-command-service';
 import { deviceEvaluationKind, jiuwenNoExecutionNodeCode, type TeamExecution, type DeviceSourceTrial, type DeviceSkillExecution, type NativeEvaluationAgent, type NativeEvaluationTrace } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
@@ -51,6 +52,7 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
   let unavailable = false;
   let cancelled = false;
   let raw: Uint8Array | undefined;
+  let beforeRead: ((method: 'getReceipt' | 'getRaw') => void) | undefined;
   const create = async (body: AsyncIterable<Uint8Array>) => {
     const chunks: Uint8Array[] = [];
     for await (const chunk of body) chunks.push(chunk);
@@ -127,12 +129,14 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
       async getReceipt(owner, id) {
         assert.equal(owner.principalId, 'experiment-owner');
         assert.equal(id, receipt.receiptId);
+        beforeRead?.('getReceipt');
         const sha256 = raw ? createHash('sha256').update(raw).digest('hex') : receipt.sha256;
         return { ...receipt, sha256, state: indexed ? receipt.state : 'accepted' as const };
       },
       async getRaw(owner, id) {
         assert.equal(owner.principalId, 'experiment-owner');
         assert.equal(id, receipt.receiptId);
+        beforeRead?.('getRaw');
         assert.ok(raw);
         return raw;
       },
@@ -166,6 +170,8 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
   });
 
   return {
+    executor: subject.executor,
+    onTraceRead: (callback: typeof beforeRead) => { beforeRead = callback; },
     saved: (progress: string) => subject.gateway.answerSaved(device, deviceId, messageId, attempt, progress),
     deferIndex: () => { indexed = false; },
     cancel: () => { cancelled = true; },
@@ -224,6 +230,8 @@ test('restores a v2 Jiuwen enterprise run and scores the answer only when its ow
   assert.equal(matchesJiuwenExecution(leader, ref, true), false);
   assert.equal(matchesJiuwenExecution(invocation, ref, true, undefined, true), false);
   assert.equal(matchesJiuwenExecution(leader, ref, true, undefined, true), true);
+  assert.equal(matchesJiuwenExecution({ ...leader, attributes: { ...leader.attributes,
+    'agentteam.session.id': ref.sessionId, 'gen_ai.conversation.id': 'other' } }, ref, true, undefined, true), false);
   assert.equal(matchesJiuwenExecution(leader, { ...ref, requestId: 'unrelated' }, true, undefined, true), false);
   assert.equal(matchesJiuwenExecution({ ...leader, attributes: { ...leader.attributes,
     'openjiuwen.execution.subject.kind': 'team_member' } }, ref, true, undefined, true), false);
@@ -315,6 +323,63 @@ test('indexes deferred leader and member history through the device and returns 
   const executed = await target.execute();
   assert.equal(executed.text, 'leader output');
   assert.equal(executed.traceId, traceId);
+  const conflict = structuredClone(result.trace) as typeof teamTrace;
+  conflict.resourceSpans[0].scopeSpans[0].spans[0].attributes.push(...attributes({ 'agentteam.session.id': 'other' }));
+  await assert.rejects(fixture(runtime, true, undefined, '6', undefined, collaboration).complete(conflict), /设备提交的 Trace/);
+  const outage = (method: 'getReceipt' | 'getRaw') => new ApplicationError({
+    code: method === 'getReceipt' ? 'TRACE_STORAGE_UNAVAILABLE' : 'TRACE_ARTIFACT_UNAVAILABLE',
+    category: 'unavailable', safeMessage: 'temporary outage', retryable: true,
+  });
+  for (const method of ['native', 'getReceipt', 'getRaw'] as const) {
+    const recorded = fixture(runtime, true, undefined, '6', undefined, collaboration);
+    const ack: Delivery = method === 'native'
+      ? await recorded.completeNative({ sessionId: 'web_session', requestId: 'request-identifier', text: 'leader output' })
+      : await recorded.complete(result.trace);
+    assert.equal(ack.state, 'processed');
+    if (method === 'native') recorded.failIndex();
+    else recorded.onTraceRead(read => { if (read === method) throw outage(read); });
+    let calls = 0;
+    const evaluator = { key: 'answer', version: '1.0.0' };
+    const item = { id: input.caseId, input: input.prompt, reference: 'leader output' };
+    const [answer, team] = await evaluateExperimentCase(context, input.runId, item, [{
+      ...evaluator, required: ['output'], async evaluate(_, row) {
+        calls++;
+        assert.equal(row.output, 'leader output');
+        return { caseId: row.caseId, evaluator, status: 'scored', score: 100, minimum: 0, maximum: 100 };
+      },
+    }, {
+      key: 'preset-team-checks', version: '1.0.0', required: ['trajectory'],
+      async evaluate() { return assert.fail('Missing evidence cannot grade a handoff'); },
+    }], recorded.executor, { ...selection, ...runtime }, async () => assert.fail('Unavailable history must not be frozen'),
+    undefined, undefined, { collaboration, agentTimeoutSeconds: 1 });
+    assert.equal(calls, 1, method);
+    assert.equal(answer.score, 100);
+    assert.equal(answer.actualOutput, 'leader output');
+    assert.equal(team.status, 'unscored');
+    assert.equal(team.reason, 'EXPERIMENT_TEAM_EVIDENCE_UNAVAILABLE');
+  }
+  const retry = fixture(runtime, true, undefined, '6', undefined, collaboration, false, 120_000);
+  await retry.complete(result.trace);
+  const reads: string[] = [];
+  retry.onTraceRead(method => {
+    if (!reads.includes(method)) { reads.push(method); throw outage(method); }
+  });
+  assert.equal((await retry.execute()).traceUnavailable, undefined);
+  assert.deepEqual(reads, ['getReceipt', 'getRaw']);
+  assert.equal(retry.archived.length, 1);
+  for (const error of [
+    new ApplicationError({ code: 'TRACE_ACCESS_DENIED', category: 'forbidden', safeMessage: 'denied', retryable: false }),
+    new ApplicationError({ code: 'TRACE_ARTIFACT_DAMAGED', category: 'internal', safeMessage: 'damaged', retryable: false }),
+    new ApplicationError({ code: 'TRACE_INVALID', category: 'unavailable', safeMessage: 'fatal', retryable: false }),
+  ]) {
+    target.onTraceRead(() => { throw error; });
+    await assert.rejects(target.execute(), e => e === error);
+  }
+  const abort = new AbortController();
+  target.onTraceRead(method => { abort.abort(); throw outage(method); });
+  await assert.rejects(target.executor.executeCase({ ...context, signal: abort.signal }, {
+    ...input, deviceSelection: { ...selection, ...runtime }, collaboration,
+  }), { name: 'AbortError' });
   assert.equal(teamTrace.resourceSpans[0].scopeSpans[0].spans.length, 3);
   // A complete receipt can still be queued after 10s. Only the configured deadline may stop polling.
   const delayed = fixture(runtime, true, undefined, '6', undefined, collaboration, false, 120_000);
@@ -363,6 +428,8 @@ test('indexes deferred leader and member history through the device and returns 
   assert.ok('trace' in answer);
   await gateway.complete(answer.trace);
   assert.equal((await gateway.execute()).text, 'verified');
+  gateway.onTraceRead(method => { throw outage(method); });
+  await assert.rejects(gateway.execute(), (error: ApplicationError) => error.definition.code === 'TRACE_STORAGE_UNAVAILABLE');
 });
 
 test('preserves the Jiuwen capacity failure for an enterprise ordinary experiment', async () => {
