@@ -42,7 +42,7 @@ const source: DeviceSourceTrial = {
   } },
 };
 
-function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillExecution?: DeviceSkillExecution, storedVersion = '5', onAnswered?: () => void, collaboration?: TeamExecution, dispatchFailed = false) {
+function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillExecution?: DeviceSkillExecution, storedVersion = '5', onAnswered?: () => void, collaboration?: TeamExecution, dispatchFailed = false, traceWaitMs?: number) {
   const harbor = storedVersion === '5';
   const stored = new Map<string, Buffer>();
   const archived: unknown[] = [];
@@ -62,7 +62,7 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
   const commandInput = { ...(onAnswered && { reportAnswerSaved: true }), ...(harbor && { executionMode: 'harbor' }), runId: input.runId, caseId: input.caseId, prompt: input.prompt, timeoutMs: input.timeoutMs,
     traceId, spanId: rootId, model: selection.model, ...(runtime && { runtime }), ...(collaboration && { collaboration }), ...(skillExecution && { skillExecution }) };
   const subject = createDeviceEvaluation({
-    traceWaitMs: harbor ? 0 : undefined,
+    traceWaitMs: traceWaitMs ?? (harbor || collaboration ? 0 : undefined),
     resumeDispatched: !harbor && !collaboration,
     async isRunCancelled(ctx, runId) {
       assert.equal(ctx.principalId, device.principalId);
@@ -245,12 +245,22 @@ test('dispatches both types of team assets as v6 and refuses missing or substitu
     await assert.rejects(subject.complete({ resourceSpans: [scope(root)] }));
     assert.equal((await subject.completeNative(ref)).state, 'processed');
     assert.equal((await subject.execute()).text, ref.text);
+    for (const issue of ['deferIndex', 'failIndex'] as const) {
+      const delayed = fixture(runtime, true, undefined, '6', undefined, collaboration);
+      delayed[issue]();
+      const text = '交付'.repeat(20_000);
+      await delayed.completeNative({ ...ref, text, teamEvidence: 'unavailable' });
+      const preserved = await delayed.execute();
+      assert.equal(preserved.text, text);
+      assert.equal(preserved.traceUnavailable, true);
+      assert.equal(preserved.traceId, undefined);
+    }
     await assert.rejects(fixture({ ...runtime, agent: 'jiuwenswarm' }, true, undefined, '6', undefined, collaboration).execute());
     await assert.rejects(fixture(runtime, false, undefined, '6', undefined, collaboration).execute());
   }
 });
 
-test('indexes deferred leader and member history through the device and returns the leader output', async () => {
+test('indexes deferred leader and member history through the device and returns the leader output', async t => {
   const runtime = { platform: 'openjiuwen' as const, agent: 'jiuwen-ee-' + 'b'.repeat(32) };
   const collaboration = { mode: 'team' as const, assetRef: { kind: 'swarm_skill' as const, name: 'mail' } };
   const target = fixture(runtime, true, undefined, '6', undefined, collaboration);
@@ -274,6 +284,27 @@ test('indexes deferred leader and member history through the device and returns 
   assert.equal(executed.text, 'leader output');
   assert.equal(executed.traceId, traceId);
   assert.equal(teamTrace.resourceSpans[0].scopeSpans[0].spans.length, 3);
+  // A complete receipt can still be queued after 10s. Only the configured deadline may stop polling.
+  const delayed = fixture(runtime, true, undefined, '6', undefined, collaboration, false, 120_000);
+  delayed.deferIndex();
+  await delayed.complete(result.trace);
+  const receivedAt = Date.now();
+  const time = t.mock.method(Date, 'now', () => receivedAt + 11_000);
+  const timer = setTimeout(delayed.restoreIndex, 50);
+  try {
+    const ready = await delayed.execute();
+    assert.equal(ready.traceUnavailable, undefined);
+    assert.equal(ready.text, 'leader output');
+    assert.equal(ready.traceId, traceId);
+    delayed.deferIndex();
+    time.mock.mockImplementation(() => receivedAt + 121_000);
+    const expired = await delayed.execute();
+    assert.equal(expired.traceUnavailable, true);
+    assert.equal(expired.text, 'leader output');
+  } finally {
+    time.mock.restore();
+    clearTimeout(timer);
+  }
   const trial = { member: 'collector', skill: { name: 'read', version: 1, files: { 'SKILL.md': 'candidate' } } };
   const trialRun = { ...run, trial: { ...trial, directory: '/session' } };
   const call = { ...member, timestamp: 1, event_type: 'chat.tool_call', tool_call: {

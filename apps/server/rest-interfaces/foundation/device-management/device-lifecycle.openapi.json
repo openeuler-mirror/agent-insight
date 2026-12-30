@@ -475,7 +475,7 @@
       }
     },
     "schemas": {
-      "TeamDirectoryStatus": {"oneOf": [{"type": "object", "additionalProperties": false, "required": ["state"], "properties": {"state": {"type": "string", "enum": ["failed"]}}}, {"type": "object", "additionalProperties": false, "required": ["state", "observedAt"], "properties": {"state": {"type": "string", "enum": ["ready", "cached"]}, "observedAt": {"type": "integer", "minimum": 0, "description": "Unix milliseconds of last successful read"}}}]},
+      "TeamDirectoryStatus": {"oneOf": [{"type": "object", "additionalProperties": false, "required": ["state"], "properties": {"state": {"type": "string", "enum": ["failed"]}}}, {"type": "object", "additionalProperties": false, "required": ["state", "observedAt"], "properties": {"state": {"type": "string", "enum": ["ready", "cached"]}, "observedAt": {"type": "integer", "minimum": 0, "description": "Unix milliseconds of last successful read"}, "total": {"type": "integer", "minimum": 1, "description": "Total eligible assets of this kind when the inventory is truncated"}}}]},
       "HostInfo": {
         "type": "object",
         "properties": {

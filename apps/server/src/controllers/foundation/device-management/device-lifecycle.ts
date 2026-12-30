@@ -50,6 +50,11 @@ export function parseDevicePlatforms(value: unknown): DevicePlatformReport {
       if (teamAssets !== undefined && (id !== 'openjiuwen' || !isEnterpriseEvaluationAgent(runtime.agent) ||
         !Array.isArray(teamAssets) || teamAssets.length > 64 || !teamAssets.every(isTeamAsset))) invalid();
       if (teamSync !== undefined && (!teamAssets || !isTeamCatalogSync(teamSync))) invalid();
+      if (teamSync && teamAssets) for (const kind of ['swarm_skill', 'agent_group'] as const) {
+        const status = teamSync[kind];
+        if (status.state !== 'failed' && status.total !== undefined &&
+            status.total <= teamAssets.filter(asset => asset.kind === kind).length) invalid();
+      }
       if (teamQuota !== undefined && (!teamAssets || !isTeamQuota(teamQuota))) invalid();
       return { id: runtime.agent, label: text(label), ...(teamSync && { teamSync }), ...(teamQuota && { teamQuota }), ...(teamAssets && { teamAssets }), models: models.map(model => text(model)),
         ...(traceAgentName !== undefined && { traceAgentName: text(traceAgentName, 128) }) };

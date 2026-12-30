@@ -289,6 +289,11 @@ test('enterprise directory retains independent successful replies and only cache
     requests.push(method);
     const reply = (payload: unknown) => socket.send(JSON.stringify({ type: 'res', id, ok: true, payload }));
     if (method === 'team.quota.get') return reply({ teams: { used: 1, limit: 5 } });
+    if (method === 'skills.list' && state.startsWith('many')) {
+      const skills = Array.from({ length: 64 }, (_, i) => ({ name: 'skill-' + i, skill_type: 'swarm_skill' }));
+      const send = () => reply({ skills });
+      return state === 'many-late' ? setTimeout(send, 20) : send();
+    }
     if (method === 'skills.list') return reply({ skills: [{ name: 'dispatch', skill_type: 'swarm_skill' }] });
     if (state === 'timeout') return;
     if (state === 'forbidden') return socket.send(JSON.stringify({ type: 'res', id, ok: false, error: { code: 'FORBIDDEN' } }));
@@ -328,6 +333,18 @@ test('enterprise directory retains independent successful replies and only cache
   const checked = await teamCatalog(destination, AbortSignal.timeout(1000), { required: 'swarm_skill' });
   assert.deepEqual(checked.teamAssets, partial.teamAssets);
   assert.deepEqual(requests, ['skills.list', 'team.quota.get']);
+
+  state = 'many';
+  const limited = await probe();
+  assert.equal(limited.teamAssets.length, 64);
+  assert.equal(limited.teamAssets.at(-1)?.name, 'quality');
+  const status = limited.teamSync.swarm_skill;
+  assert.ok(status.state === 'ready');
+  assert.equal(status.total, 64);
+  state = 'many-late';
+  assert.deepEqual((await probe()).teamAssets, limited.teamAssets);
+  assert.equal((await teamCatalog(destination, AbortSignal.timeout(1000), { required: 'swarm_skill' })).teamAssets.length, 64);
+  state = 'error';
 
   // The next discovery is a different authorized bot. Its failed group query must not import this bot's cached group.
   const dir = await mkdtemp(join(tmpdir(), 'team-discovery-test-'));
@@ -402,6 +419,14 @@ test('enterprise teams isolate cases, bind only one source and wait for the lead
       return reply({ path, upload_id: id, final: true, size: 16 });
     }
     if (method === 'team.history.get') {
+      const answer = deferred.get(params.session_id)?.answer;
+      if (answer === 'audit-disconnect-void') return socket.close();
+      if (answer === 'audit-large-void') return reply({ session_id: params.session_id, records: ['x'.repeat(1_100_000)] });
+      if (answer === 'audit-unavailable-void') return socket.send(JSON.stringify({ type: 'res', id, ok: false }));
+      if (answer === 'audit-loop-void' || (answer === 'audit-pages-void' && !params.cursor)) {
+        return reply({ session_id: params.session_id, has_more: true, next_cursor: 'second', records: [] });
+      }
+      if (answer === 'audit-pages-void') assert.equal(params.cursor, 'second');
       const count = historyReads.get(params.session_id) ?? 0;
       historyReads.set(params.session_id, count + 1);
       if (count === 0) return reply({ session_id: params.session_id, records: [] });
@@ -518,6 +543,28 @@ test('enterprise teams isolate cases, bind only one source and wait for the lead
   const retry = await runtime.execute({ ...attempt, prompt: 'audit-retry' });
   assert.notEqual(retry.nativeTrace.sessionId, stopped);
   assert.equal(retry.nativeTrace.text, 'audit-retry');
+  for (const prompt of ['audit-disconnect-void', 'audit-large-void', 'audit-unavailable-void', 'audit-loop-void']) {
+    const { nativeTrace, teamTrace } = await runtime.execute({ ...attempt, prompt });
+    assert.equal(nativeTrace.text, prompt);
+    assert.equal(nativeTrace.teamEvidence, 'unavailable');
+    assert.equal(teamTrace, undefined);
+  }
+  const paged = await runtime.execute({ ...attempt, prompt: 'audit-pages-void' });
+  assert.ok(paged.teamTrace);
+  const long = 'audit-' + '中'.repeat(18_000);
+  for (const prompt of [long.slice(0, 15999), long.slice(0, 16000), long.slice(0, 16001), long, long + '-void']) {
+    const result = await runtime.execute({ ...attempt, prompt });
+    assert.equal(result.nativeTrace.text, prompt);
+    assert.equal(!!result.teamTrace, prompt.endsWith('void'));
+  }
+  const execute = createEvaluationHandler({ execute: async () => ({
+    nativeTrace: { ...retry.nativeTrace, text: '中'.repeat(180_000) },
+  }) }, { clientId: 'test-client' });
+  const oversized = await execute({ messageId: 'command-1', attempt: 1, correlationId: input.runId,
+    type: 'evaluation.execute', version: '6', payload: { id: 'artifact', projectId: 'default', revision: '1', digest: 'test', sizeBytes: 0 },
+    input: attempt });
+  assert.equal(oversized.outcome, 'failed');
+  assert.equal(oversized.error.code, 'DEVICE_JIUWEN_OUTPUT_TOO_LARGE');
 });
 
 test('team skill history exports only the verified file-set digest when both representations agree', () => {

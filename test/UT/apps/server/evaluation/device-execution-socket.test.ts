@@ -177,6 +177,14 @@ test('reports advertised capabilities through the persistence hook', { timeout: 
     const receipt = { ...processed, nativeTrace: { ...ref, skillEvidence } };
     assert.deepEqual(parseDeviceEvaluationResult(receipt), receipt);
   }
+  const long = { ...ref, text: '长'.repeat(40_000) };
+  assert.throws(() => parseDeviceEvaluationResult({ ...processed, nativeTrace: long }));
+  for (const teamEvidence of ['native', 'unavailable']) {
+    const receipt = { ...processed, nativeTrace: { ...long, teamEvidence } };
+    assert.deepEqual(parseDeviceEvaluationResult(receipt), receipt);
+    assert.throws(() => parseDeviceEvaluationResult({ ...processed, nativeTrace: { ...long, teamEvidence, requestId: undefined } }));
+    assert.throws(() => parseDeviceEvaluationResult({ ...processed, nativeTrace: { ...long, teamEvidence, text: '中'.repeat(180_000) } }));
+  }
   assert.throws(() => parseDeviceEvaluationResult({ ...processed, nativeTrace: {
     ...ref, skillEvidence: { ...evidence, contentSha256: 'wrong' } } }));
   const reported: { clientId: string; capabilities: readonly { type: string; version: string }[] }[] = [];

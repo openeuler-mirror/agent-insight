@@ -1,3 +1,4 @@
+import { teamCallOutcome } from '../../../../packages/core/observation/interfaces/observation-relationships-service';
 import { teamCheckList } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
 import type { Evaluator } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
 import { asEvaluatorResult } from '../judge';
@@ -6,11 +7,18 @@ import { indexTeamExecutions } from './team-executions';
 import { statusOf, toScore } from '../result-metric';
 
 const ref = { key: 'preset-team-checks', version: '1.0.0' };
+// A final union can include up to 100 checks of 100 IDs each. The device caps the entire answer separately.
+const maximumDeliveryIds = 100 * 100;
 // The reference is an explicit rubric. Missing instrumentation is not a failed business check.
-function validIds(value: unknown): string[] | undefined {
+function validIds(value: unknown, limit = 100): string[] | undefined {
   const ids = asRecord(structuredValue(value)).validIds;
-  if (Array.isArray(ids) && ids.length <= 100 && ids.every(id =>
+  if (Array.isArray(ids) && ids.length <= limit && ids.every(id =>
     typeof id === 'string' && id.length <= 160 && id.trim() && id === id.trim())) return ids;
+}
+
+function sameIds(expected: string[], actual: string[]) {
+  const seen = new Set(actual);
+  return seen.size === actual.length && expected.every(id => seen.has(id));
 }
 
 export const teamChecks: Evaluator = {
@@ -57,25 +65,38 @@ export const teamChecks: Evaluator = {
       if (check.validIds) {
         const spec = check.validIds;
         const delivery = 'mergeFrom' in spec;
-        const call = matched.length === 1 && !taskConflict ? matched[0] : undefined;
+        // Only leader-bound messages can compete for the handoff. Never pick one of two successful receipts.
+        let conflict = false;
+        const handoffsToLeader = delivery ? [] : matched.filter(({ span }) => {
+          const fields = span.attributes;
+          const args = asRecord(structuredValue(fields['gen_ai.tool.call.arguments']));
+          if (typeof args.to !== 'string' || !['team-leader', 'leader', leader?.id].includes(args.to)) return false;
+          const messageTask = fields['agentteam.task.id'];
+          if (execution?.taskId && messageTask && execution.taskId !== messageTask) return false;
+          const outcome = teamCallOutcome(span);
+          if (outcome === 'failure') return false;
+          const receipt = asRecord(structuredValue(fields['gen_ai.tool.call.result']));
+          if (outcome !== 'success' || receipt.success !== true) conflict = true;
+          return true;
+        });
+        const call = !conflict && handoffsToLeader.length === 1 ? handoffsToLeader[0] : undefined;
         const span = delivery ? execution === leader ? leader?.span : undefined : call?.span;
         const a = span?.attributes ?? {};
         const args = asRecord(structuredValue(a['gen_ai.tool.call.arguments']));
-        const result = asRecord(structuredValue(a['gen_ai.tool.call.result']));
-        const toLeader = args.to === 'team-leader' || args.to === 'leader' || args.to === leader?.id && !!args.to;
         const expected = delivery ? spec.mergeFrom.every(i => handoffs.has(i))
           ? [...new Set(spec.mergeFrom.flatMap(i => handoffs.get(i)!))].filter(id => !spec.exclude.includes(id))
           : undefined : spec.expected;
         const actual = span?.endTimeUnixNano && execution && !a['error.type'] && a['otel.status_code'] !== 'ERROR'
-          ? delivery ? validIds(input.output) : toLeader && execution !== leader && result.success === true
+          ? delivery ? validIds(input.output, maximumDeliveryIds) : execution !== leader
             ? validIds(args.content) : undefined : undefined;
         if (actual && !delivery) handoffs.set(outcomes.length + 1, actual);
         const score = !expected || !actual ? null : expected.length === actual.length &&
-          new Set(actual).size === actual.length && expected.every(id => actual.includes(id)) ? 100 : 0;
+          sameIds(expected, actual) ? 100 : 0;
         outcomes.push(score);
         if (score === 100) earned += check.weight ?? 1;
         return { label, score, status: score === null ? 'unknown' : statusOf(score),
-          evidence: { json: { ...proof, actual, expected, spanId: span?.spanId } } };
+          evidence: { json: { ...proof, actual, expected, spanId: span?.spanId,
+            ...(conflict ? { handoffIssue: 'conflicting_receipt' } : handoffsToLeader.length > 1 ? { handoffIssue: 'multiple_receipts' } : {}) } } };
       }
       const call = !taskConflict ? matched.at(-1) : undefined;
       const fields = call?.span.attributes ?? {};

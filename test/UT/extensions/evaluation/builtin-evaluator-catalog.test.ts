@@ -274,7 +274,7 @@ test('team rubric ties each check to the owning member and leaves missing eviden
   ];
   const item = { ...evaluation, referenceTrajectory: JSON.stringify({ teamChecks }) };
   const member = (name: string, leader = false) => span(name, 1, {
-    'openjiuwen.execution.subject.id': name,
+    'openjiuwen.execution.subject.id': name, 'openjiuwen.request.id': 'same-request',
     'openjiuwen.execution.subject.kind': leader ? 'team_leader' : 'team_member',
   }, leader ? undefined : 'root');
   const leader = member('root', true);
@@ -332,7 +332,7 @@ test('team checks resolve executions before looking at calls, including reused S
   const subject = 'openjiuwen.execution.subject.id';
   const role = 'openjiuwen.execution.subject.kind';
   const task = 'agentteam.task.id';
-  const leader = span('leader', 1, { 'gen_ai.operation.name': 'invoke_agent', [subject]: 'lead', [role]: 'team_leader' });
+  const leader = span('leader', 1, { 'gen_ai.operation.name': 'invoke_agent', [subject]: 'lead', [role]: 'team_leader', 'openjiuwen.request.id': 'req' });
   const member = (id: string, taskId: string, who = 'worker') => span(id, 2, {
     'gen_ai.operation.name': 'invoke_agent', [subject]: who, [role]: 'team_member',
     'openjiuwen.execution.subject.display_name': 'collector', 'openjiuwen.execution.subject.parent_id': 'lead', [task]: taskId,
@@ -342,7 +342,7 @@ test('team checks resolve executions before looking at calls, including reused S
     'gen_ai.tool.name': 'receipt', [subject]: 'worker', output: { success },
   }, parent);
   const dispatch = (id: string, owner = 'lead') => span('dispatch-' + id, 1, {
-    [subject]: owner, 'agentteam.task.action': 'dispatch', 'agentteam.task.assignee': 'worker', [task]: id,
+    [subject]: owner, 'tool.status': 'completed', 'agentteam.task.action': 'dispatch', 'agentteam.task.assignee': 'worker', [task]: id,
   }, 'leader');
   const check = { member: 'collector', tool: 'receipt', label: 'handoff' };
   const run = async (rows: EvaluationValue[], taskId?: string, members: TeamTraceProjection['members'] = [], incomplete = false) => {
@@ -404,7 +404,8 @@ test('team checks resolve executions before looking at calls, including reused S
   assert.equal(delegated.spanId, failed.spanId);
   assert.equal(delegated.matchedCalls, 1);
   const child = { traceId: 'child', revision: 'child-r', spans: [
-    { ...second, traceId: 'child', spanId: first.spanId, parentSpanId: undefined },
+    { ...second, traceId: 'child', spanId: first.spanId, parentSpanId: undefined,
+      attributes: { ...second.attributes, 'openjiuwen.request.id': 'req' } },
     { ...passed, traceId: 'child', parentSpanId: first.spanId, spanId: failed.spanId },
   ] };
   const local = [first, failed];
@@ -415,6 +416,15 @@ test('team checks resolve executions before looking at calls, including reused S
   assert.equal(selected.traceId, 'child');
   assert.equal(selected.executionSpanId, first.spanId);
   assert.equal(selected.traceRevision, 'child-r');
+  const unlinked = { ...child, spans: [{ ...child.spans[0], attributes: second.attributes }, child.spans[1]] };
+  assert.equal((await run(local, 'two', [unlinked])).score, undefined);
+  const proof = dispatch('two');
+  assert.equal((await run([...local, proof], 'two', [unlinked])).score, 100);
+  for (const failed of [{ 'tool.status': 'failed' }, { 'otel.status_code': 'ERROR' },
+    { 'gen_ai.tool.call.result': '{"success":false}' }, { 'tool.status': 'running' }]) {
+    const invalid = { ...proof, attributes: { ...proof.attributes, ...failed } };
+    assert.equal((await run([...local, invalid], 'two', [unlinked])).score, undefined);
+  }
   assert.equal((await run([second, passed], undefined, [], true)).score, undefined);
 });
 
@@ -448,6 +458,26 @@ test('team handoffs grade contributors independently of the delivered union', as
     assert.deepEqual(result.evidence.points.map(p => p.score), points);
   }
   assert.equal((await score(['2'], ['2'], true)).status, 'unscored');
+  const receipt = message('b', ['2']);
+  const withExtra = (attrs: Record<string, string>) => check.evaluate(context, {
+    ...evaluation, output: '{"validIds":["2"]}', referenceTrajectory: JSON.stringify({ teamChecks: rubric }),
+  }, readerFor(agent('leader'), agent('a'), agent('b'), message('a', ['1']), receipt,
+    { ...receipt, spanId: 'other', attributes: { ...receipt.attributes, ...attrs } }));
+  assert.equal((await withExtra({ 'gen_ai.tool.call.arguments': '{"to":"a","content":"notice"}' })).score, 100);
+  assert.equal((await withExtra({ 'gen_ai.tool.call.result': '{"success":false}' })).score, 100);
+  assert.equal((await withExtra({ 'tool.status': 'failed' })).status, 'unscored');
+  for (const length of [100, 102, 120]) {
+    const ids = Array.from({ length }, (_, n) => String(n));
+    const large = [ids.slice(0, length / 2), ids.slice(length / 2)];
+    const largeChecks = large.map((expected, i) => ({ ...rubric[i], validIds: { expected } }));
+    const union = (validIds: string[]) => check.evaluate(context, {
+      ...evaluation, output: JSON.stringify({ validIds }), referenceTrajectory: JSON.stringify({
+        teamChecks: [...largeChecks, { ...rubric[2], validIds: { mergeFrom: [1, 2], exclude: [] } }],
+      }),
+    }, readerFor(agent('leader'), agent('a'), agent('b'), message('a', large[0]), message('b', large[1])));
+    assert.equal((await union(ids)).score, 100);
+    assert.equal((await union([...ids.slice(1), ids[1]])).score, 66.7);
+  }
   const repeated = await check.evaluate(context,
     { ...evaluation, output: '{"validIds":["2"]}', referenceTrajectory: JSON.stringify({ teamChecks: rubric }) },
     readerFor(agent('leader'), agent('a'), agent('b'), { ...agent('b'), spanId: 'second-b' },

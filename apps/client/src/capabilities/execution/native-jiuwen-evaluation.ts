@@ -137,12 +137,15 @@ function runChat(destination: Destination, input: DeviceEvaluationInput, enterpr
     let historyText = '';
     let teamHistoryId: string | undefined;
     let evidenceReads = 0;
-    let observed: JiuwenRun['teamTrace'];
-    const readHistory = () => {
+    let historyComplete = false;
+    const pages = new Set<string>();
+    let records: unknown[] = [];
+    let recordBytes = 0;
+    const readHistory = (cursor?: string) => {
       if (done || signal.aborted) return;
       teamHistoryId = randomUUID();
-      evidenceReads++;
-      send(teamHistoryId, 'team.history.get', { session_id: sessionId, limit: 1000 });
+      if (!cursor) { evidenceReads++; pages.clear(); records = []; recordBytes = 0; }
+      send(teamHistoryId, 'team.history.get', { session_id: sessionId, limit: 256, ...(cursor && { cursor }) });
     };
     let evidenceTimer: ReturnType<typeof setTimeout> | undefined;
     const send = (id: string, method: string, params: Record<string, unknown>) => {
@@ -190,6 +193,12 @@ function runChat(destination: Destination, input: DeviceEvaluationInput, enterpr
       else if (reference) resolve(reference);
       else reject(error ?? failed());
     };
+    // The leader has finished. A failed supplementary read must not discard the answer.
+    const evidenceUnavailable = () => {
+      if (historyComplete && !signal.aborted && !trial) {
+        finish(undefined, { sessionId, requestId, text: historyText, teamEvidence: 'unavailable' });
+      } else finish(signal.reason ?? (historyComplete && trial ? skillNotVerified() : failed()));
+    };
     // Enterprise may acknowledge submission and run the team on a separate stream.
     // Its internal leader request IDs differ from the originating chat.send ID.
     const quotaReached = (content: unknown) => typeof content === 'string' && /一个用户最多有\s*\d+\s*个团队|QUOTA_EXCEEDED/.test(content);
@@ -219,22 +228,38 @@ function runChat(destination: Destination, input: DeviceEvaluationInput, enterpr
         return true;
       }
       if (teamHistoryId && frame.id === teamHistoryId && frame.type === 'res' && asset) {
-        const teamTrace = frame.ok && p?.session_id === sessionId && !p.has_more && Array.isArray(p.records) ?
-          encodeTeamHistory(p.records, { session: sessionId, request: requestId, team: teamName,
+        if (!frame.ok || p?.session_id !== sessionId || !Array.isArray(p.records)) {
+          evidenceUnavailable();
+          return true;
+        }
+        recordBytes += Buffer.byteLength(JSON.stringify(p.records));
+        if (recordBytes > 1024 * 1024 || records.length + p.records.length > 1000) {
+          evidenceUnavailable();
+          return true;
+        }
+        records.push(...p.records);
+        if (p.has_more) {
+          const cursor = p.next_cursor;
+          if (typeof cursor !== 'string' || !cursor || cursor.length > 512 || pages.has(cursor) || pages.size >= 7) {
+            evidenceUnavailable();
+          } else {
+            pages.add(cursor);
+            readHistory(cursor);
+          }
+          return true;
+        }
+        const teamTrace = encodeTeamHistory(records, { session: sessionId, request: requestId, team: teamName,
             traceId: input.traceId, rootId: input.spanId, prompt: input.prompt, asset: asset.name, source: asset.kind,
-            roles: asset.roles, ...(trial && directory && { trial: { ...trial, directory } }), leaderTime: latest }) : undefined;
+            roles: asset.roles, ...(trial && directory && { trial: { ...trial, directory } }), leaderTime: latest });
         teamHistoryId = undefined;
         // Allow events committed just after the leader reply to settle. Re-read only this
         // session, never replay a turn or combine unrelated snapshots.
         const spans = teamTrace?.resourceSpans[0].scopeSpans[0].spans;
-        const previous = observed?.resourceSpans[0].scopeSpans[0].spans;
-        if (spans && (!previous || previous.every(s => spans.some(next => next.spanId === s.spanId)))) observed = teamTrace;
-        // Never use an earlier successful read if the final history contradicts it.
-        if (trial) observed = teamTrace;
         const missing = !spans || asset.roles?.some(role => !spans.some(s => s.name === 'invoke_agent ' + role.id));
-        if (frame.ok && p?.session_id === sessionId && !p.has_more && (evidenceReads === 1 || missing && evidenceReads < 3)) {
+        if (evidenceReads === 1 || missing && evidenceReads < 3) {
           poll = setTimeout(readHistory, evidenceReads * 400);
-        } else finish(undefined, { sessionId, requestId, text: historyText, teamTrace: observed });
+        } else if (!teamTrace) evidenceUnavailable();
+        else finish(undefined, { sessionId, requestId, text: historyText, teamTrace });
         return true;
       }
       if (!historyId) return false;
@@ -247,21 +272,26 @@ function runChat(destination: Destination, input: DeviceEvaluationInput, enterpr
         !message.parent_team_id && typeof message.timestamp === 'number' && message.timestamp > latest &&
         typeof message.content === 'string' && message.content.trim()) {
         latest = message.timestamp;
-        historyText = message.content.slice(0, 16000);
+        historyText = message.content;
       }
       if (p.status === 'done') {
         if (!historyText) finish(failed());
         else {
           historyId = undefined;
+          historyComplete = true;
           readHistory();
           // Older gateways may only provide native OTLP.
-          evidenceTimer = setTimeout(() => finish(undefined, { sessionId, requestId, text: historyText, teamTrace: observed }), 4000);
+          evidenceTimer = setTimeout(evidenceUnavailable, 4000);
         }
       }
       return true;
     };
     let cancelId: string | undefined;
     const abort = () => {
+      if (historyComplete && !trial && signal.reason?.name === 'TimeoutError') {
+        finish(undefined, { sessionId, requestId, text: historyText, teamEvidence: 'unavailable' });
+        return;
+      }
       if (sessionId && socket.readyState === WebSocket.OPEN) {
         if (asset) {
           clearTimeout(poll);
@@ -280,8 +310,8 @@ function runChat(destination: Destination, input: DeviceEvaluationInput, enterpr
       finish(signal.reason);
     };
     signal.addEventListener('abort', abort, { once: true });
-    socket.on('error', () => finish(failed()));
-    socket.on('close', () => finish(failed()));
+    socket.on('error', evidenceUnavailable);
+    socket.on('close', evidenceUnavailable);
     socket.once('open', () => send(createId, 'session.create', {
       mode, persist_session: false, title: 'Agent Insight evaluation', create_token: randomUUID(),
     }));
@@ -331,10 +361,10 @@ function runChat(destination: Destination, input: DeviceEvaluationInput, enterpr
             }
             if (poll) return;
             if (data.event === 'chat.final' && (event === 'chat.final' || event === 'message') &&
-                typeof content === 'string' && content.trim()) finalText = content.slice(0, 16000);
+                typeof content === 'string' && content.trim()) finalText = content;
             if (event === 'chat.processing_status' && payload.is_processing === false) {
               if (trial) checkStatus();
-              else if (finalText) finish(undefined, { sessionId, requestId, text: finalText });
+              else if (finalText) finish(undefined, { sessionId, requestId, text: finalText, teamEvidence: 'native' });
               else finish(failed());
             }
             return;
@@ -347,7 +377,10 @@ function runChat(destination: Destination, input: DeviceEvaluationInput, enterpr
             finish(undefined, { sessionId, ...(enterprise && { requestId: id }), text, ...(skill && { skillEvidence: skill.evidence() }) });
           }
         }
-      } catch (error) { finish(error instanceof ApplicationError ? error : failed()); }
+      } catch (error) {
+        if (historyComplete && !trial) evidenceUnavailable();
+        else finish(error instanceof ApplicationError ? error : failed());
+      }
     });
   });
 }

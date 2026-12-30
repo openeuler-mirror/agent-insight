@@ -577,9 +577,19 @@ test('team evidence checks attempt, principal, delegation, direction, conflicts 
   assert.deepEqual(second.executions.map(e => e.subject), ['collector']);
   assert.deepEqual(second.handoffs, []);
   const msg = first.spans[1];
-  details.set('a', testTrace([...first.spans, { ...msg, spanId: 'assign', attributes: {
+  const assign = { ...msg, spanId: 'assign', endTimeUnixNano: '110', attributes: {
     'agentteam.task.id': 't', 'agentteam.task.action': 'dispatch', 'agentteam.task.assignee': 'auditor',
-    'openjiuwen.execution.subject.id': 'lead' } }, { ...msg, spanId: 'loop', parentSpanId: 'loop' }]));
+    'openjiuwen.execution.subject.id': 'lead', 'tool.status': 'completed' } };
+  for (const invalid of [[{ ...assign, endTimeUnixNano: undefined }],
+    [{ ...assign, attributes: { ...assign.attributes, 'tool.status': 'failed' } }],
+    [{ ...assign, attributes: { ...assign.attributes, 'gen_ai.tool.call.result': { success: false } } }],
+    [assign, { ...assign, spanId: 'duplicate' }]]) {
+    const detail = testTrace([...first.spans, ...invalid]);
+    details.set('a', detail);
+    const projection = await freezeTeamProjection(source, ctx, 'a', detail.revision, 8192);
+    assert.deepEqual(projection.members.map(m => m.traceId), ['b']);
+  }
+  details.set('a', testTrace([...first.spans, assign, { ...msg, spanId: 'loop', parentSpanId: 'loop' }]));
   await assert.rejects(service.read(ctx, 'a', { revision: initial.revision }), { definition: { code: 'TRACE_SNAPSHOT_CONFLICT', category: 'conflict', retryable: false, safeMessage: '团队证据已更新，请重新加载。' } });
   const revised = await service.read(ctx, 'a', {});
   assert.equal(revised.executionsTotal, 3);

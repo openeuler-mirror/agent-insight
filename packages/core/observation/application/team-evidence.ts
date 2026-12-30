@@ -3,6 +3,7 @@ import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { createHash } from 'node:crypto';
 import type { TeamEvidenceSource } from '../interfaces/internal/native-collaboration';
+import { confirmedTeamDispatch } from '../interfaces/observation-relationships-service';
 import type { TeamTraceProjection, TeamEvidenceService, TeamExecutionRef, TeamHandoffRef } from '../interfaces/observation-relationships-service';
 import type { ObservationSpan, ObservationTraceDetail, ObservationValue, TeamTraceView } from '../interfaces/trace-service';
 import { observationError, observationQueryInvalid } from '../validation/observation-errors';
@@ -23,10 +24,7 @@ const scopeKeys = ['device.id', 'evaluation.run_id', 'evaluation.case_id', 'agen
 function linked(anchor: ObservationSpan, child: ObservationSpan, source: ObservationTraceDetail) {
   if (session(child) !== session(anchor) || scopeKeys.some(k => !field(anchor, k) || field(anchor, k) !== field(child, k))) return false;
   if (field(child, request)) return field(child, request) === field(anchor, request);
-  const parent = field(child, 'openjiuwen.execution.subject.parent_id');
-  return !!parent && !!task(child) && !!subject(child) && source.spans.some(s =>
-    task(s) === task(child) && subject(s) === parent && field(s, 'agentteam.task.assignee') === subject(child) &&
-    (!team(s) || team(s) === team(anchor)) && field(s, 'agentteam.task.action') === 'dispatch');
+  return !!task(child) && !!subject(child) && confirmedTeamDispatch(anchor, child, source.spans);
 }
 
 function collect(detail: ObservationTraceDetail, executions: TeamExecutionRef[], handoffs: TeamHandoffRef[]) {

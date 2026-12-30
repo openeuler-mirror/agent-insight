@@ -1,5 +1,5 @@
 'use client';
-import { experimentTeamCapacity, teamCheckList, teamAssetHint } from '@/lib/modules/evaluation/experiment-score';
+import { experimentTeamCapacity, validateTeamChecks, teamAssetHint } from '@/lib/modules/evaluation/experiment-score';
 
 import { ChoiceSelect } from '@/components/shared/ui/choice-select';
 
@@ -404,9 +404,18 @@ export function ExperimentForm({ projectId, initialDataset, initialSkill, source
   // With some slots left, allow returning to the case picker to reduce the selection.
   const teamBlocked = teamMode && (!selectedTeam || (step === 4 && teamSync?.state === 'cached') || (step === 1 ? seats === 0 : shortage > 0));
   const checkTeamMembers = teamActive && selectedRefs.some(ref => ref.key === 'preset-team-checks');
-  const missingChecks = useMemo(() => checkTeamMembers && !!dataset?.cases.some(row =>
-    selectedExecutionCaseIds.has(row.id) && !teamCheckList(row.trajectory)),
-    [checkTeamMembers, dataset, selectedExecutionCaseIds]);
+  const checkIssue = useMemo(() => {
+    if (!checkTeamMembers) return;
+    for (const row of dataset?.cases ?? []) {
+      if (!selectedExecutionCaseIds.has(row.id)) continue;
+      const validation = validateTeamChecks(row.trajectory);
+      if (!validation.checks) return { id: row.id, ...validation };
+    }
+  }, [checkTeamMembers, dataset, selectedExecutionCaseIds]);
+  const missingChecks = !!checkIssue;
+  const checksMessage = checkIssue?.reference ? t('team.invalidReference', {
+    id: checkIssue.id, check: checkIssue.check!, reference: checkIssue.reference,
+  }) : t('team.missingChecks');
   const teamSummary = <div className="space-y-1 text-xs">
     <p role="status">{required === undefined ? t('team.pendingCases') : t('team.required', { count: required })} · {seats === undefined
       ? t('team.unknownQuota') : t('team.seats', { available: seats, limit: teamDevice?.teamQuota?.limit })}</p>
@@ -807,7 +816,7 @@ export function ExperimentForm({ projectId, initialDataset, initialSkill, source
       return;
     }
     if (teamBlocked) return;
-    if (step === 3 && missingChecks) { setError(t('team.missingChecks')); return; }
+    if (step === 3 && missingChecks) { setError(checksMessage); return; }
     if (step === 2 && skillError) { setError(skillError); return; }
     if (step === 2 && designIssue) {
       setError(t(designIssue));
@@ -854,7 +863,7 @@ export function ExperimentForm({ projectId, initialDataset, initialSkill, source
       }
       return;
     }
-    if (missingChecks) { setError(t('team.missingChecks')); return; }
+    if (missingChecks) { setError(checksMessage); return; }
     if (teamBlocked) return;
     if (skillError) { setError(skillError); return; }
     if (!skill.trigger && !selectedRefs.length) {
@@ -1234,6 +1243,11 @@ export function ExperimentForm({ projectId, initialDataset, initialSkill, source
                     </span>)}
                   </div>}
                   <p className="text-xs text-foreground-secondary" role="status">{t(teamHint)}</p>
+                  {teamSync && teamSync.state !== 'failed' && teamSync.total !== undefined && (
+                    <p className="text-xs text-foreground-secondary" role="status">
+                      {t('team.partialCatalog', { count: teamOptions.length, total: teamSync.total })}
+                    </p>
+                  )}
                 </div>}
                 {!isBenchmark && !teamMode && configureSkill}
             </section>}
@@ -1375,7 +1389,7 @@ export function ExperimentForm({ projectId, initialDataset, initialSkill, source
               ? <p role="status" className="text-foreground-secondary">{t(teamHint)}</p>
               : !selectedTeam && <p role="alert" className="text-error">{t('team.reselect')}</p>)}
             {teamActive && selectedTeam && (step === 2 || (step > 2 && shortage > 0)) && teamSummary}
-            {step === 4 && missingChecks && <p role="alert" className="text-xs text-error">{t('team.missingChecks')}</p>}
+            {step === 4 && missingChecks && <p role="alert" className="text-xs text-error">{checksMessage}</p>}
             {localizedError && <p role="alert" className="text-error">{localizedError}</p>}
             {step === 2 && isBenchmark && (!localizedError || checkingExecution) && benchmarkExperiment.preparationStatus}
             {savedId && localizedError && <Link className="text-primary hover:underline" href={'/experiments/' + encodeURIComponent(savedId)}>{t('evaluation.experimentList.openDraft')}</Link>}

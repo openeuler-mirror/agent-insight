@@ -180,6 +180,8 @@ const serviceErrorLabels: Record<string, string> = {
   OPTIMIZATION_TEAM_RETEST_REQUIRED: 'team.installFirst',
   DEVICE_JIUWEN_TEAM_LIMIT: 'team.quota',
   DEVICE_SKILL_NOT_VERIFIED: 'evaluation.ordinaryCaseProgress.failure.skillNotVerified',
+  EXPERIMENT_TEAM_CHECKS_INVALID: 'team.missingChecks',
+  DEVICE_JIUWEN_OUTPUT_TOO_LARGE: 'evaluation.ordinaryCaseProgress.failure.jiuwenOutputTooLarge',
   DEVICE_JIUWEN_FAILED: 'evaluation.ordinaryCaseProgress.failure.jiuwenFailed',
   DEVICE_OPENCODE_AGENT_UNAVAILABLE: 'evaluation.ordinaryCaseProgress.failure.opencodeAgent',
   DEVICE_OPENCODE_FAILED: 'evaluation.ordinaryCaseProgress.failure.opencodeFailed',

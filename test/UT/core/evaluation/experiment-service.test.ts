@@ -116,6 +116,41 @@ test('passes the frozen Tool and Skill catalog and matching settings on each eva
   assert.equal(results[0].evidence?.attempts, 2);
 });
 
+test('invalid team delivery references fail before dispatch, missing evidence preserves output grading', async () => {
+  const context = { projectId: 'project', workspaceId: 'project', principalId: 'member', requestId: 'request' };
+  const collaboration = { mode: 'team' as const, assetRef: { kind: 'swarm_skill' as const, name: 'dispatch' } };
+  const member = { key: 'preset-team-checks', version: '1.0.0', required: ['trajectory'] as const,
+    async evaluate() { return assert.fail('Missing evidence cannot grade a handoff'); } };
+  const trajectory = JSON.stringify({ teamChecks: [
+    { member: 'worker', skill: 'collect', label: 'load' },
+    { member: 'leader', tool: 'delivery', label: 'merge', validIds: { mergeFrom: [1], exclude: [] } },
+  ] });
+  const service = createExperimentService({
+    records: { async findCreate() {} }, evaluators: { get: () => member }, evidence: { readTrajectory: assert.fail },
+    datasets: { get: async () => ({ ...dataset, cases: [{ id: 'case-1', input: 'send', trajectory }] }) },
+  } as unknown as ExperimentServiceDependencies);
+  await assert.rejects(service.create(context, { name: 'Team', plan: { mode: 'device_execute_then_score', dataset,
+    evaluators: [{ key: member.key, version: member.version }], executionTarget: 'registered-device',
+    deviceSelection: { clientId: 'device-123', platform: 'openjiuwen', agent: 'jiuwen-ee-' + 'a'.repeat(32) },
+    collaboration } }, 'reference-validation'), (e: any) =>
+    e.definition?.code === 'EXPERIMENT_TEAM_CHECKS_INVALID' && /case-1.*2.*1/.test(e.message));
+  const answer = '长'.repeat(18000);
+  const saved = { actualOutput: answer, traceUnavailable: true };
+  for (const resume of [true, false]) {
+    const results = await evaluateExperimentCase(context, 'run', { id: 'case', input: 'send' }, [{
+      ...evaluators[0], required: ['output'], async evaluate(_, input) {
+        assert.equal(input.output, answer);
+        return { caseId: 'case', evaluator: evaluators[0], status: 'scored', score: 100, minimum: 0, maximum: 100 };
+      },
+    }, member], { key: 'device', version: '6', async executeCase() {
+      assert.equal(resume, false);
+      return { text: answer, traceUnavailable: true, artifacts: [] };
+    } }, undefined, undefined, undefined, undefined, { collaboration }, undefined, resume ? saved : undefined);
+    assert.equal(results.find(r => r.evaluator.key === member.key)?.status, 'unscored');
+    assert.equal(results.find(r => r.evaluator.key === evaluators[0].key)?.score, 100);
+  }
+});
+
 test('preserves a selected device and model in a validated experiment plan', () => {
   const deviceSelection = { clientId: 'device-123', platform: 'opencode', agent: 'opencode', model: 'company/model-2' };
   const draft = { name: 'Device experiment', plan: { mode: 'device_execute_then_score', dataset, evaluators,

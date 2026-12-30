@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import {
   teamDeviceEvaluationVersion, isTeamCommand, isEnterpriseEvaluationAgent,
-  harborDeviceEvaluationVersion, type EvaluationCapabilities, supportsDeviceSkill, isExecutionConversation, deviceEvaluationKind, isDeviceSkillExecution, isNativeEvaluationAgent, maximumDeviceEvaluationResultBytes, maximumDeviceEvaluationTraceSpans,
+  harborDeviceEvaluationVersion, type EvaluationCapabilities, supportsDeviceSkill, isExecutionConversation, deviceEvaluationKind, isDeviceSkillExecution, isNativeEvaluationAgent, maximumTeamAnswerBytes, maximumDeviceEvaluationResultBytes, maximumDeviceEvaluationTraceSpans,
   type DeviceSourceTrial, type DeviceEvaluationCommand, type DeviceEvaluationInput, type DeviceEvaluationResult, type NativeEvaluationTrace,
 } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import type { encodeOpenCodeRun } from '../../../../extensions/observation/agent-runtimes/opencode/otlp';
@@ -83,16 +83,30 @@ export function createEvaluationHandler(runtime: EvaluationRuntime, identity: { 
       if (input.collaboration ? execution.sourceTrial || !('nativeTrace' in execution) :
         !execution.sourceTrial || ('nativeTrace' in execution && execution.teamTrace)) throw new Error('Invalid evaluation result');
       const archive = execution.sourceTrial ? { sourceTrial: execution.sourceTrial } : {};
-      if ('nativeTrace' in execution && !execution.teamTrace) return { messageId, attempt, outcome: 'processed', nativeTrace: execution.nativeTrace, ...archive };
+      if (input.collaboration && 'nativeTrace' in execution && Buffer.byteLength(JSON.stringify(execution.nativeTrace.text)) > maximumTeamAnswerBytes) {
+        throw new ApplicationError({ code: 'DEVICE_JIUWEN_OUTPUT_TOO_LARGE', category: 'payload-too-large',
+          safeMessage: '集群交付超过 512 KiB，无法完整回传。请缩小单个用例的输出。', retryable: false });
+      }
+      if ('nativeTrace' in execution && !execution.teamTrace) {
+        const result = { messageId, attempt, outcome: 'processed' as const, nativeTrace: execution.nativeTrace, ...archive };
+        if (Buffer.byteLength(JSON.stringify(result)) > maximumDeviceEvaluationResultBytes) throw traceTooLarge();
+        return result;
+      }
       const { text, trace } = 'nativeTrace' in execution ?
         { text: execution.nativeTrace.text, trace: execution.teamTrace! } : execution;
       if (!text.trim() || Buffer.byteLength(JSON.stringify(text)) > maximumJsonOutputBytes) {
         throw new ApplicationError({ code: 'DEVICE_EVALUATION_OUTPUT_INVALID', category: 'invalid-content',
           safeMessage: '设备执行结果为空或超出大小限制。', retryable: false });
       }
-      const result = { messageId, attempt, outcome: 'processed' as const, ...archive, trace: deviceTrace(trace, input, identity.clientId, text) };
-      if (Buffer.byteLength(JSON.stringify(result)) > maximumDeviceEvaluationResultBytes) throw traceTooLarge();
-      return result;
+      try {
+        const result = { messageId, attempt, outcome: 'processed' as const, ...archive, trace: deviceTrace(trace, input, identity.clientId, text) };
+        if (Buffer.byteLength(JSON.stringify(result)) > maximumDeviceEvaluationResultBytes) throw traceTooLarge();
+        return result;
+      } catch (error) {
+        if (!input.collaboration || input.collaboration.trial || !('nativeTrace' in execution) ||
+            !(error instanceof ApplicationError) || error.definition.code !== 'DEVICE_EVALUATION_TRACE_TOO_LARGE') throw error;
+        return { messageId, attempt, outcome: 'processed', nativeTrace: { ...execution.nativeTrace, teamEvidence: 'unavailable' } };
+      }
     } catch (error) {
       signal?.throwIfAborted();
       const definition = error instanceof ApplicationError ? error.definition : undefined;

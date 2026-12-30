@@ -3,7 +3,7 @@ import type { WorkspaceContext } from '../../../../../../packages/core/foundatio
 import type { ErrorCategory } from '../../../../../../packages/core/foundation/common/errors/error-code';
 import { ApplicationError } from '../../../../../../packages/core/foundation/common/errors/runtime';
 import type { ApiError } from '../../../../../../packages/core/foundation/common/errors/safe-error';
-import type { DeviceEvaluationResult, DeviceSourceTrial } from '../../../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { maximumTeamAnswerBytes, type DeviceEvaluationResult, type DeviceSourceTrial } from '../../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 
 interface DeviceCredentials {
   readonly clientId: string;
@@ -62,7 +62,9 @@ export function parseDeviceEvaluationResult(body: unknown): DeviceEvaluationResu
     typeof source.answerSha256 !== 'string' || Buffer.byteLength(JSON.stringify(source)) > 64 * 1024)) throw invalidMessage();
   const archive = source && { sourceTrial: source as unknown as DeviceSourceTrial };
   if (outcome === 'processed' && !body.trace && record(body.nativeTrace)) {
-    const { sessionId, requestId, text, skillEvidence } = body.nativeTrace;
+    const { sessionId, requestId, text, skillEvidence, teamEvidence } = body.nativeTrace;
+    if (teamEvidence !== undefined && (source !== undefined || !requestId ||
+        (teamEvidence !== 'native' && teamEvidence !== 'unavailable'))) throw invalidMessage();
     let verified;
     if (skillEvidence != null) {
       if (!record(skillEvidence)) throw invalidMessage();
@@ -74,8 +76,8 @@ export function parseDeviceEvaluationResult(body: unknown): DeviceEvaluationResu
     }
     if (typeof sessionId !== 'string' || !identifier.test(sessionId) ||
         (requestId !== undefined && (typeof requestId !== 'string' || !identifier.test(requestId))) ||
-        typeof text !== 'string' || Buffer.byteLength(JSON.stringify(text)) > 96 * 1024) throw invalidMessage();
-    return { messageId, attempt, outcome, ...archive, nativeTrace: { sessionId, ...(requestId && { requestId }), text,
+        typeof text !== 'string' || Buffer.byteLength(JSON.stringify(text)) > (teamEvidence ? maximumTeamAnswerBytes : 96 * 1024)) throw invalidMessage();
+    return { messageId, attempt, outcome, ...archive, nativeTrace: { sessionId, ...(requestId && { requestId }), text, ...(teamEvidence && { teamEvidence }),
       ...(skillEvidence !== undefined && { skillEvidence: verified ?? null }) } };
   }
   if (outcome === 'processed' && record(body.trace)) return { messageId, attempt, outcome, ...archive, trace: body.trace };

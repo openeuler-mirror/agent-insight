@@ -1,5 +1,5 @@
 import { teamPointLink } from './evaluation-scoring-evidence';
-export { teamCheckList } from '../../../../../../packages/core/evaluation/interfaces/evaluation-service';
+export { teamCheckList, validateTeamChecks } from '../../../../../../packages/core/evaluation/interfaces/evaluation-service';
 import { availableTeams, isEnterpriseEvaluationAgent, matchesTeamAsset, type TeamAsset, type TeamCatalogSync, type TeamQuota } from '../../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import type { EvaluatorDescriptor, EvaluatorRef, Experiment, ExperimentResult, ExperimentReport, ExperimentDraft } from '../../api/modules/evaluation/evaluation';
 
@@ -20,6 +20,7 @@ export function teamAssetHint(agent: string, device: { agent: string } | undefin
   if (!isEnterpriseEvaluationAgent(device?.agent ?? agent)) return 'team.enterpriseRequired';
   if (!device) return 'team.deviceRequired';
   if (sync?.state === 'failed') return 'team.syncFailed';
+  if (sync?.total && !count) return 'team.syncFailed';
   if (sync?.state === 'cached') return count ? 'team.cached' : 'team.syncFailed';
   if (sync?.state === 'ready' && !count) return 'team.catalogEmpty';
   return count ? 'team.hint' : 'team.unavailable';

@@ -1,6 +1,7 @@
+import { confirmedTeamDispatch, teamCallOutcome } from '../../../../packages/core/observation/interfaces/observation-relationships-service';
 import type { TeamCheck } from '../../../../packages/core/evaluation/interfaces/evaluation-service';
 import type { ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
-import { asRecord, firstText, isModelSpan, isToolSpan, structuredValue, toolIdentity, toolStatus, traceOperation } from '../trace-evidence';
+import { firstText, isModelSpan, isToolSpan, toolIdentity, traceOperation } from '../trace-evidence';
 
 const subject = 'openjiuwen.execution.subject.id';
 const role = 'openjiuwen.execution.subject.kind';
@@ -73,8 +74,7 @@ export function indexTeamExecutions(spans: readonly ObservationSpan[], rootTrace
     const taskId = firstText(a[task]);
     const assignee = firstText(a['agentteam.task.assignee']);
     if (dispatch && taskId && assignee && owner === leader && a[subject] === owner.id && span.endTimeUnixNano &&
-        !a['error.type'] && !['error', 'failed', 'interrupted', 'timeout', 'timed_out'].includes(toolStatus(span)?.toLowerCase() ?? '') &&
-        asRecord(structuredValue(a['gen_ai.tool.call.result'])).success !== false) {
+        teamCallOutcome(span) === 'success') {
       assignments.set(taskId, (assignments.get(taskId) ?? new Set<string>()).add(assignee));
     }
     if (isCall(span) && span.endTimeUnixNano) owner.calls.push({ span, identity: toolIdentity(span) });
@@ -89,6 +89,12 @@ export function indexTeamExecutions(spans: readonly ObservationSpan[], rootTrace
       seen.add(current);
       const upper = current.span.parentSpanId ? ancestor(current.span) : current.span.traceId !== rootTrace ? leader : undefined;
       const declared = firstText(current.span.attributes[parent]);
+      if (!current.span.parentSpanId && current.span.traceId !== rootTrace) {
+        const request = 'openjiuwen.request.id';
+        const childRequest = firstText(current.span.attributes[request]);
+        if (childRequest ? childRequest !== leader.span.attributes[request]
+          : !confirmedTeamDispatch(leader.span, current.span, spans)) return false;
+      }
       if (!upper || !inScope(upper.span) || declared && declared !== upper.id) return false;
       current = upper;
     }

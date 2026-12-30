@@ -25,7 +25,7 @@ const baseline = { name: 'inspect', version: 1, digest: filesDigest(files) };
 const asset = { id: 'skill', revision: '1', digest: baseline.digest };
 const deviceSelection = { clientId: 'original-client', platform: 'openjiuwen', agent: 'jiuwen-ee-' + 'b'.repeat(32), model: 'original-model' };
 const evaluator = { key: teamChecks.key, version: teamChecks.version };
-const unexpected = () => assert.fail('Single-agent fallback is forbidden');
+const unexpected = () => assert.fail('Unexpected execution');
 
 function evidence(traceId, member, validIds) {
   const snapshot = { traceId, revision: 'r', artifact: { id: traceId, revision: '1', digest: baseline.digest } };
@@ -133,9 +133,10 @@ for (const kind of ['agent_group', 'swarm_skill']) for (const passes of [true, f
       }),
     };
     const readProof = async () => proof;
+    let independentSource;
     const workflow = createSourceVerification({
       ...createDiagnosisPointReader({ catalog, runs, evidence: diagnosisOptimizationEvidence }),
-      catalog, records, runtime: { team, start: unexpected, result: unexpected, source: unexpected, cancel: unexpected },
+      catalog, records, runtime: { team, diagnosisSource: async () => independentSource, start: unexpected, result: unexpected, source: unexpected, cancel: unexpected },
       generate: async (_, input) => {
         assert.equal(input.constraints, 'Only update receipt');
         return { summary: 'Fix receipt', files: { 'SKILL.md': 'Send both A and B' } };
@@ -147,20 +148,50 @@ for (const kind of ['agent_group', 'swarm_skill']) for (const passes of [true, f
     assert.equal(points[0].team.executionSpanId, 'worker');
     assert.equal(points[0].team.traceId, traceId);
     const { valid, plan, total } = verificationSelection(points, [], [], new Map());
-    assert.equal(valid, true);
-    assert.equal(total, 2);
+    assert.equal(valid, false);
+    assert.equal(total, 0);
+    assert.deepEqual(plan.sources, []);
     const refs = points.map(sourcePointRef);
-    await assert.rejects(workflow.proposeFromExperiments(ctx, asset, refs, undefined, 'manual', 'manual'));
-    const { id } = await workflow.proposeFromExperiments(ctx, asset, refs, 'Only update receipt', 'verified', 'platform');
-    const service = createSkillCandidates({ records, catalog, queue: { read: readProof }, assertSingleAgentSource: unexpected });
+    await assert.rejects(workflow.proposeFromExperiments(ctx, asset, refs, 'Only update receipt', 'invalid', 'platform'));
+    const { id: manual } = await workflow.proposeFromExperiments(ctx, asset, refs, 'Only update receipt', 'manual', 'manual');
+    const service = createSkillCandidates({ records, catalog, queue: { read: readProof }, inspect: () => ({ highIssueCount: 0 }),
+      assertSingleAgentSource: unexpected });
+    const candidate = candidates.get(manual);
+    assert.equal(candidate.requiresTeamRetest, undefined);
+    assert.equal(candidate.hasRetestableSource, false);
+    await assert.rejects(service.publishCandidate(ctx, baseline.name, manual));
+    const settings = { sources: [sourceId], maxRounds: 1, scoreThreshold: 80, protect: true, goal: 100, early: true, patience: 0 };
+    await assert.rejects(workflow.verifyFromExperiments(ctx, manual, settings, 'manual'));
+    await service.confirmManualVerification(ctx, baseline.name, manual);
+    await service.publishCandidate(ctx, baseline.name, manual);
+    assert.equal(published, true);
+    published = false;
+    assert.deepEqual(dispatches, ['failure', 'control']);
+
+    // A separate, independently validated source can still enable standard single-Skill verification.
+    independentSource = { id: sourceId, name: 'single', skill: baseline.name, version: 1, caseCount: 2,
+      failedCases: new Map([['failure', traceId]]), traceSource: 'generate', digest: 'single-source' };
+    const available = await workflow.listDiagnosisPoints(ctx, 'inspect', 1);
+    assert.equal(verificationSelection(available.points, [], [], new Map()).valid, true);
+    const { id: single } = await workflow.proposeFromExperiments(ctx, asset, refs, 'Only update receipt', 'single', 'platform');
+    assert.equal(candidates.get(single).requiresTeamRetest, undefined);
+    assert.equal(candidates.get(single).hasRetestableSource, true);
+    independentSource = undefined;
+
+    // Only an already queued legacy record can reach the full-team replay adapter.
+    const archived = await team(baseline, points[0].team).diagnosisSource(ctx, sourceId);
+    const id = 'candidate-legacy', task = { id: 'source-retest-legacy', state: 'queued' };
+    candidates.set(id, { ...candidates.get(single), id, requiresTeamRetest: true, retestProofId: task.id,
+      diagnosisSourceDigests: { [sourceId]: archived.digest },
+      workflow: { points: points.map(p => ({ ...p, traceSource: 'generate' })), settings, rounds: [] } });
     await assert.rejects(service.confirmManualVerification(ctx, baseline.name, id));
     await assert.rejects(service.publishCandidate(ctx, baseline.name, id));
-    const settings = { ...plan, maxRounds: 1, scoreThreshold: 80, protect: true, goal: 100, early: true, patience: 0 };
+    await assert.rejects(workflow.verifyFromExperiments(ctx, id, settings, 'new'),
+      error => error.definition?.code === 'OPTIMIZATION_TEAM_RETEST_REQUIRED');
     const old = results[0].teamSnapshot;
     results[0].teamSnapshot = { ...old, revision: 'changed' };
-    await assert.rejects(workflow.verifyFromExperiments(ctx, id, settings, 'stale'));
+    await assert.rejects(workflow.run(ctx, id, task.id));
     results[0].teamSnapshot = old;
-    const task = await workflow.verifyFromExperiments(ctx, id, settings, 'verify');
     await assert.rejects(workflow.run(ctx, id, task.id), error => error.definition?.code === 'EXPERIMENT_TEAM_CAPACITY');
     assert.equal(plans.size, 1);
     used = 3;

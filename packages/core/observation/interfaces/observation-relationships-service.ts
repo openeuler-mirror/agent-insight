@@ -1,6 +1,63 @@
 import type { ObservationSpan } from './trace-service';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 
+/** A failed or unfinished dispatch cannot bind an independent execution to a team.
+ * Recheck at scoring time as well, since historical projections may contain unverified members. */
+export function teamCallOutcome(span: ObservationSpan): 'success' | 'failure' | 'unknown' | 'conflict' {
+  const a = span.attributes;
+  const raw = a['gen_ai.tool.call.result'] ?? a['gen_ai.tool.output'] ?? a.output;
+  let value: unknown = raw;
+  if (typeof raw === 'string') {
+    try { value = JSON.parse(raw); } catch { /* plain text output */ }
+  }
+  const result = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+  const states = [a['tool.status'], a.executionStatus, a.status, a['otel.status_code'], result.status]
+    .map(s => String(s ?? '').toLowerCase());
+  const failure = !!a['error.type'] || !!result.error || result.is_error === true ||
+    states.some(s => ['2', 'error', 'failed', 'failure', 'status_code_error', 'interrupted', 'timeout', 'timed_out', 'cancelled', 'canceled'].includes(s));
+  if (failure && result.success === true) return 'conflict';
+  if (failure || value === false || result.success === false || result.ok === false) return 'failure';
+  if (!span.endTimeUnixNano || states.some(s => ['pending', 'running', 'started'].includes(s))) return 'unknown';
+  if (result.success === true || states.some(s => ['1', 'ok', 'success', 'completed', 'succeeded'].includes(s))) return 'success';
+  return 'unknown';
+}
+
+export function confirmedTeamDispatch(anchor: ObservationSpan, child: ObservationSpan, spans: readonly ObservationSpan[]) {
+  const subject = 'openjiuwen.execution.subject.id';
+  const task = 'agentteam.task.id';
+  const owner = anchor.attributes[subject];
+  const target = child.attributes[subject];
+  const taskId = child.attributes[task];
+  if (!owner || !target || !taskId || child.attributes['openjiuwen.execution.subject.parent_id'] !== owner ||
+      anchor.attributes['openjiuwen.execution.subject.kind'] !== 'team_leader') return false;
+  const index = new Map<string, ObservationSpan>();
+  for (const entry of spans) {
+    if (entry.traceId !== anchor.traceId) continue;
+    if (index.has(entry.spanId)) return false;
+    index.set(entry.spanId, entry);
+  }
+  let found = false;
+  for (const span of index.values()) {
+    const a = span.attributes;
+    if (a['agentteam.task.action'] !== 'dispatch' || a[task] !== taskId || a[subject] !== owner ||
+        a['agent_insight.skill.owner_unresolved'] || teamCallOutcome(span) !== 'success') continue;
+    const seen = new Set<string>();
+    let cursor: ObservationSpan | undefined = span;
+    while (cursor && cursor !== anchor) {
+      const row = cursor.attributes;
+      if (seen.has(cursor.spanId) || row['gen_ai.operation.name'] === 'invoke_agent' ||
+          row[subject] && row[subject] !== owner ||
+          ['device.id', 'evaluation.run_id', 'evaluation.case_id', 'agentteam.team.id', 'gen_ai.conversation.id', 'openjiuwen.request.id']
+            .some(key => row[key] && anchor.attributes[key] && row[key] !== anchor.attributes[key])) return false;
+      seen.add(cursor.spanId);
+      cursor = cursor.parentSpanId ? index.get(cursor.parentSpanId) : undefined;
+    }
+    if (!cursor || found || a['agentteam.task.assignee'] !== target) return false;
+    found = true;
+  }
+  return found;
+}
+
 export interface TeamTraceProjection {
   readonly revision: string;
   readonly traceRevision: string;

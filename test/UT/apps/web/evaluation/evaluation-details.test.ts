@@ -1,4 +1,4 @@
-import { pairedTeamMatrix, teamAssetHint, availableTeams, experimentTeamCapacity, teamCheckList, teamComparisonIds, compareTeamReports, teamRetestDrafts, teamReviewCalls, teamReviewChecks, teamScoreSummary } from '../../../../../apps/web/src/lib/modules/evaluation/experiment-score';
+import { pairedTeamMatrix, teamAssetHint, availableTeams, experimentTeamCapacity, validateTeamChecks, teamCheckList, teamComparisonIds, compareTeamReports, teamRetestDrafts, teamReviewCalls, teamReviewChecks, teamScoreSummary } from '../../../../../apps/web/src/lib/modules/evaluation/experiment-score';
 import type { ExperimentReport } from '../../../../../apps/web/src/lib/api/modules/evaluation/evaluation';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -145,6 +145,7 @@ test('team report comparison pairs cases by ID, rejects unrelated runs and prese
   const device = { agent: enterprise };
   assert.equal(teamAssetHint(enterprise, device, 0, false, false, { state: 'failed' }), 'team.syncFailed');
   assert.equal(teamAssetHint(enterprise, device, 0, false, false, { state: 'ready', observedAt: 20 }), 'team.catalogEmpty');
+  assert.equal(teamAssetHint(enterprise, device, 0, false, false, { state: 'ready', observedAt: 20, total: 70 }), 'team.syncFailed');
   assert.equal(teamAssetHint(enterprise, device, 1, false, false, { state: 'cached', observedAt: 20 }), 'team.cached');
   assert.equal(teamAssetHint(enterprise, device, 1, false, false, { state: 'ready', observedAt: 20 }), 'team.hint');
   const quota = { used: 4, limit: 5, observedAt: 20000 };
@@ -166,6 +167,14 @@ test('team report comparison pairs cases by ID, rejects unrelated runs and prese
   assert.equal(teamCheckList('invalid'), undefined);
   const check = { member: 'auditor', skill: 'audit', label: 'Review' };
   assert.deepEqual(teamCheckList(JSON.stringify({ teamChecks: [check] })), [check]);
+  const merge = { member: 'leader', tool: 'delivery', label: 'merge', validIds: { mergeFrom: [1], exclude: [] } };
+  const receipt = { member: 'auditor', tool: 'send_message', label: 'receipt' };
+  for (const source of [check, receipt]) {
+    assert.deepEqual(validateTeamChecks({ teamChecks: [source, merge] }), { check: 2, reference: 1 });
+  }
+  const handoff = { ...receipt, validIds: { expected: [] } };
+  assert.deepEqual(teamCheckList({ teamChecks: [handoff, merge] }), [handoff, merge]);
+  assert.equal(teamCheckList({ teamChecks: [merge, handoff] }), undefined);
   const scoped = { ...check, taskId: 'dispatch-1' };
   assert.deepEqual(teamCheckList({ teamChecks: [scoped] }), [scoped]);
   for (const taskId of ['', ' ', ' padded', 'a'.repeat(161), null, 1, {}]) {

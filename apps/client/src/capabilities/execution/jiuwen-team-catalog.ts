@@ -27,7 +27,12 @@ function readAssets(kind: Kind, items: unknown[]) {
       ...(item.version ? { version: item.version } : {}) };
     if (isTeamAsset(asset)) assets.push(asset);
   }
-  return assets.filter(a => assets.filter(b => a.name === b.name).length === 1);
+  const seen = new Set<string>(), duplicates = new Set<string>();
+  for (const { name } of assets) {
+    if (seen.has(name)) duplicates.add(name);
+    seen.add(name);
+  }
+  return assets.filter(a => !duplicates.has(a.name));
 }
 
 export function unavailableTeamCatalog(): Catalog {
@@ -65,11 +70,24 @@ export async function teamCatalog(destination: Destination, signal: AbortSignal,
         const previous = options.previous?.teamSync?.[kind];
         if (!options.required && result.teamSync[kind].state === 'failed' && previous && previous.state !== 'failed' &&
             currentTeamDirectory(previous)) {
-          result.teamSync[kind] = { state: 'cached', observedAt: previous.observedAt };
+          result.teamSync[kind] = { ...previous, state: 'cached' };
           result.teamAssets.push(...(options.previous?.teamAssets ?? []).filter(a => a.kind === kind));
         }
       }
-      result.teamAssets = result.teamAssets.slice(0, 64);
+      // Reserve half the inventory for each directory, then lend unused slots to the other.
+      // A live execution lookup must also find assets outside the published inventory.
+      if (!options.required) {
+        const assets = result.teamAssets;
+        result.teamAssets = kinds.flatMap(kind => {
+          const rows = assets.filter(a => a.kind === kind).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+          const limit = Math.max(32, 64 - (assets.length - rows.length));
+          const status = result.teamSync[kind];
+          if (status.state !== 'failed' && rows.length > limit) {
+            result.teamSync[kind] = { ...status, total: status.total ?? rows.length };
+          }
+          return rows.slice(0, limit);
+        });
+      }
       resolve(result);
     }
     const abort = () => finish(signal.reason?.name === 'TimeoutError' ? 'timeout' : 'cancelled');

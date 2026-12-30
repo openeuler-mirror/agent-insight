@@ -9,6 +9,8 @@ export function evaluatorFailureMessage(t: Translate, code?: string, fallback?: 
   switch (code ?? (fallback && /^[A-Z][A-Z0-9_]+$/.test(fallback) ? fallback : undefined)) {
     case 'EXPERIMENT_SKILL_DISPATCH_FAILED': return t('evaluation.ordinaryCaseProgress.failure.dispatch');
     case 'DEVICE_SKILL_ISOLATION_UNAVAILABLE': return t('evaluation.ordinaryCaseProgress.failure.isolation');
+    case 'EXPERIMENT_TEAM_EVIDENCE_UNAVAILABLE': return t('team.evidenceUnavailable');
+    case 'DEVICE_JIUWEN_OUTPUT_TOO_LARGE': return t('evaluation.ordinaryCaseProgress.failure.jiuwenOutputTooLarge');
     case 'DEVICE_SKILL_NOT_VERIFIED': return t('evaluation.ordinaryCaseProgress.failure.skillLoad');
     case 'EXPERIMENT_DEVICE_TIMEOUT': return t('evaluation.ordinaryCaseProgress.failure.deviceTimeout');
     case 'EXPERIMENT_DEVICE_EXECUTION_FAILED': return t('evaluation.ordinaryCaseProgress.failure.deviceExecution');

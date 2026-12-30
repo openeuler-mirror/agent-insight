@@ -32,14 +32,15 @@ export interface TeamAsset {
 // A cached directory keeps the time of its last successful read, even across retries.
 export const teamCatalogLifetimeMs = 5 * 60_000;
 export type TeamCatalogSync = Record<TeamAsset['kind'],
-  { state: 'ready' | 'cached'; observedAt: number } | { state: 'failed' }>;
+  { state: 'ready' | 'cached'; observedAt: number; total?: number } | { state: 'failed' }>;
 
 export function isTeamCatalogSync(value: unknown): value is TeamCatalogSync {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 2) return false;
   const { swarm_skill, agent_group } = value as Partial<TeamCatalogSync>;
   return [swarm_skill, agent_group].every(row => row && typeof row === 'object' && !Array.isArray(row) &&
     (row.state === 'failed' ? Object.keys(row).length === 1 :
-      (row.state === 'ready' || row.state === 'cached') && Object.keys(row).length === 2 &&
+      (row.state === 'ready' || row.state === 'cached') && Object.keys(row).length === (row.total === undefined ? 2 : 3) &&
+      (row.total === undefined || Number.isSafeInteger(row.total) && row.total > 0) &&
       Number.isSafeInteger(row.observedAt) && row.observedAt >= 0));
 }
 
@@ -119,6 +120,7 @@ export const deviceExecutionFailures = {
   DEVICE_MODEL_CONNECTION_FAILED: '设备无法连接模型服务，请检查模型地址及设备网络。',
   DEVICE_JIUWEN_TEAM_LIMIT: '九问企业版团队名额已满，请释放空闲团队后重试。',
   DEVICE_SKILL_NOT_VERIFIED: '未能验证本次评测的 Skill 加载记录，请检查所选版本、工具和采集配置。',
+  DEVICE_JIUWEN_OUTPUT_TOO_LARGE: '集群交付超过 512 KiB，无法完整回传。请缩小单个用例的输出。',
   DEVICE_JIUWEN_FAILED: 'JiuwenSwarm 未能完成作答，请检查客户端的模型和网关状态。',
   DEVICE_OPENCODE_AGENT_UNAVAILABLE: '无法读取所选 OpenCode Agent，请检查设备上的 Agent 配置及 OpenCode 服务状态。',
   DEVICE_OPENCODE_FAILED: 'OpenCode 未能完成会话，请检查设备上的运行配置及工具权限。',
@@ -143,6 +145,7 @@ export function isExecutionConversation(value: unknown): value is ExecutionConve
     && new Set(turns.map(turn => turn.id)).size === turns.length;
 }
 export const maximumSkillSnapshotBytes = 64 * 1024;
+export const maximumTeamAnswerBytes = 512 * 1024;
 export const maximumDeviceEvaluationResultBytes = 2 * 1024 ** 2;
 export const maximumDeviceEvaluationTraceSpans = 1024;
 
@@ -175,6 +178,8 @@ export const harborHarness = {
 } as const;
 
 export interface NativeEvaluationTrace {
+  /** v6 only. A verified delivery may need native evidence when history is not available. */
+  readonly teamEvidence?: 'native' | 'unavailable';
   readonly sessionId: string;
   readonly skillEvidence?: { name: string; version: number; contentSha256: string } | null;
   readonly requestId?: string;

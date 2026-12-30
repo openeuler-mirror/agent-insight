@@ -6,6 +6,7 @@ import { ApplicationError } from '../../foundation/common/errors/runtime';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { isEnterpriseEvaluationAgent } from '../../foundation/device-protocol/evaluation-execution';
 import type { DatasetVersion } from '../interfaces/dataset-service';
+import { validateTeamChecks } from '../interfaces/evaluation-service';
 import type { Evaluator, EvaluatorRef, EvaluatorRegistry, EvaluationEvidenceReader, EvaluationValue } from '../interfaces/evaluation-service';
 import { legacyExecutionTimeoutSeconds, ordinaryExecutionLimits } from '../interfaces/experiment-service';
 import type {
@@ -86,7 +87,7 @@ export async function evaluateExperimentCase(context: WorkspaceContext, runId: s
     traceId = executed.traceId;
     sourceTrial = executed.sourceTrial;
     traceUnavailable = executed.traceUnavailable;
-    await update?.({ phase: 'evaluation', traceId, ...(sourceTrial && { sourceTrial, traceUnavailable }), actualOutput: executed.text });
+    await update?.({ phase: 'evaluation', traceId, ...(sourceTrial && { sourceTrial }), ...(traceUnavailable && { traceUnavailable }), actualOutput: executed.text });
   }
   execution?.onAnswered?.();
   const results: CaseResult[] = [...(saved?.partialResults ?? [])];
@@ -101,7 +102,7 @@ export async function evaluateExperimentCase(context: WorkspaceContext, runId: s
     await update?.({ evaluator, state: 'running' });
     if (evaluator.required.includes('trajectory') && !frozen) {
       const result: CaseResult = { caseId: item.id, evaluator: { key: evaluator.key, version: evaluator.version }, status: 'unscored',
-        reason: '没有可读取的 Trace 证据。', traceId };
+        reason: execution?.collaboration && traceUnavailable ? 'EXPERIMENT_TEAM_EVIDENCE_UNAVAILABLE' : '没有可读取的 Trace 证据。', traceId };
       results.push(result);
       await update?.({ evaluator, state: 'unscored', result });
       continue;
@@ -213,6 +214,13 @@ export function createExperimentService({
       const cases = selected ? dataset.cases.filter(item => selected.has(item.id)) : dataset.cases;
       if (!cases.length || cases.length > maxExperimentCases || (selected && selected.size !== cases.length) ||
           cases.some(item => !item.input.trim())) throw invalidExperimentPlan();
+      if (plan.mode === 'device_execute_then_score' && plan.collaboration && plan.evaluators.some(e => e.key === 'preset-team-checks')) {
+        for (const item of cases) {
+          const { checks, check, reference } = validateTeamChecks(item.trajectory);
+          if (!checks) throw experimentError('EXPERIMENT_TEAM_CHECKS_INVALID', 'invalid-input',
+            '用例 ' + item.id + (reference ? ' 的第 ' + check + ' 项必须引用成员编号交接检查，当前引用第 ' + reference + ' 项。' : ' 的成员检查配置无效。'));
+        }
+      }
       const multiTurn = cases.some(item => Array.isArray(item.values.turns) && item.values.turns.length > 1);
       const unsupportedConversation = () => experimentError('MULTI_TURN_UNSUPPORTED', 'invalid-input', '所选执行目标未声明支持多轮会话。');
       if (multiTurn && plan.mode !== 'device_execute_then_score') throw unsupportedConversation();

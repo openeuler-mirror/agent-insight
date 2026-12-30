@@ -51,11 +51,27 @@ function isCheck(raw: unknown, index: number): raw is TeamCheck {
       (check.equals === null || ['boolean', 'number', 'string'].includes(typeof check.equals)));
 }
 
-export function teamCheckList(trajectory: unknown): TeamCheck[] | undefined {
+export function validateTeamChecks(trajectory: unknown): { checks?: TeamCheck[]; check?: number; reference?: number } {
   try {
     const checks = (typeof trajectory === 'string' ? JSON.parse(trajectory) : trajectory)?.teamChecks;
-    if (Array.isArray(checks) && checks.length && checks.length <= 100 && checks.every(isCheck)) return checks;
+    if (Array.isArray(checks) && checks.length && checks.length <= 100) {
+      for (const [index, item] of checks.entries()) {
+        if (!isCheck(item, index)) return { check: index + 1 };
+        if (item.validIds && 'mergeFrom' in item.validIds) {
+          for (const reference of item.validIds.mergeFrom) {
+            const source = checks[reference - 1];
+            if (source.tool !== 'send_message' || !source.validIds?.expected) return { check: index + 1, reference };
+          }
+        }
+      }
+      return { checks };
+    }
   } catch { /* Other reference formats remain valid for other evaluators. */ }
+  return {};
+}
+
+export function teamCheckList(trajectory: unknown): TeamCheck[] | undefined {
+  return validateTeamChecks(trajectory).checks;
 }
 
 export interface EvaluationAsset {
