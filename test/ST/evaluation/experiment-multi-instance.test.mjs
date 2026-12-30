@@ -1365,7 +1365,7 @@ test('experiment execution and scores are reproducible across two platform insta
     const list = await ok(b, path, 200);
     const listRow = list.items.find(item => item.id === saved.id);
     assert.equal(listRow?.state, 'completed');
-    assert.deepEqual(listRow.listSummary, { caseCount: 1, overallScore: 100, partial: false, watchMode: false });
+    assert.deepEqual(listRow.listSummary, { caseCount: 1, overallScore: 100, partial: false, watchMode: false, belowMaxCaseCount: 0 });
     const store = new pg.Client({ connectionString: (env.POSTGRESQL_URL || env.OPENGAUSS_URL) });
     await store.connect();
     const seedIds = Array.from({ length: 101 }, () => randomUUID());
@@ -2064,6 +2064,8 @@ test('experiment execution and scores are reproducible across two platform insta
     const connection = openDeviceSocket(t, b, base + '/clients/' + clientId + '/commands', deviceCredential);
     assert.equal(await connection.status, 101);
     const { socket } = connection;
+    const peer = openDeviceSocket(t, a, base + '/clients/' + clientId + '/commands', deviceCredential);
+    assert.equal(await peer.status, 101);
     const capabilities = [{ type: 'evaluation.execute', version: '5' }, { type: 'evaluation.execute', version: '6' }];
     const ready = once(socket, 'message', { signal: AbortSignal.timeout(8000) });
     socket.send(JSON.stringify({ type: 'REQUEST', requestId: randomUUID(), operation: deviceCommandReadyOperation,
@@ -2135,7 +2137,22 @@ test('experiment execution and scores are reproducible across two platform insta
         } }, { clientId }, '6');
         const result = await handler.execute(command);
         assert.equal(result.outcome, 'processed', JSON.stringify(result.error));
-        assert.equal((await receipt(socket, 'RESULT', command, { result })).state, 'processed');
+        const submit = (channel, value = result) => receipt(channel, 'RESULT', command, { result: value });
+        if (row.id === 'M375') {
+          const replies = await Promise.all([submit(socket), submit(peer.socket)]);
+          assert.deepEqual(replies.map(frame => frame.state), ['processed', 'processed'], JSON.stringify(replies));
+        } else {
+          assert.equal((await submit(socket)).state, 'processed');
+        }
+        if (row.id === 'M374') {
+          // Simulate a lost receipt and a reconnect to another API after the archive time changed.
+          await delay(30);
+          assert.equal((await submit(peer.socket)).state, 'processed');
+          const changed = structuredClone(result);
+          changed.trace.resourceSpans[0].scopeSpans[0].spans[1].name = 'changed member';
+          assert.deepEqual((await submit(peer.socket, changed)).error, { status: 409, code: 'DEVICE_COMMAND_RESULT_CONFLICT' });
+          assert.equal((await submit(peer.socket)).state, 'processed');
+        }
       }
       const report = await complete(saved.id, 900);
       assert.equal(report.results.length, 6);

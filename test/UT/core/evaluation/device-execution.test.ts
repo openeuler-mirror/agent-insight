@@ -107,6 +107,10 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
         assert.equal(commandId, messageId);
         assert.equal(result.attempt, attempt);
         assert.equal(result.outcome, 'processed');
+        if (delivery.state === 'processed' && delivery.result?.digest !== result.result?.digest) {
+          throw new ApplicationError({ code: 'DEVICE_COMMAND_RESULT_CONFLICT', category: 'conflict',
+            safeMessage: 'A different result is already stored.', retryable: false });
+        }
         delivery = { messageId, state: 'processed', result: result.result };
         return delivery;
       },
@@ -123,7 +127,8 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
       async getReceipt(owner, id) {
         assert.equal(owner.principalId, 'experiment-owner');
         assert.equal(id, receipt.receiptId);
-        return indexed ? receipt : { ...receipt, state: 'accepted' as const };
+        const sha256 = raw ? createHash('sha256').update(raw).digest('hex') : receipt.sha256;
+        return { ...receipt, sha256, state: indexed ? receipt.state : 'accepted' as const };
       },
       async getRaw(owner, id) {
         assert.equal(owner.principalId, 'experiment-owner');
@@ -235,6 +240,8 @@ test('restores a v2 Jiuwen enterprise run and scores the answer only when its ow
   assert.deepEqual(subject.archived, []);
 });
 
+const resultConflict = (error: ApplicationError) => error.definition.code === 'DEVICE_COMMAND_RESULT_CONFLICT';
+
 test('dispatches both types of team assets as v6 and refuses missing or substituted leader output', async () => {
   const runtime = { platform: 'openjiuwen' as const, agent: 'jiuwen-ee-' + 'a'.repeat(32) };
   for (const kind of ['swarm_skill', 'agent_group'] as const) {
@@ -243,7 +250,14 @@ test('dispatches both types of team assets as v6 and refuses missing or substitu
     const ref = { sessionId: 'web_session', requestId: 'request-identifier', text: 'team answer' };
     await assert.rejects(subject.completeNative({ ...ref, text: ' ' }));
     await assert.rejects(subject.complete({ resourceSpans: [scope(root)] }));
-    assert.equal((await subject.completeNative(ref)).state, 'processed');
+    const original = await subject.completeNative(ref);
+    assert.equal(original.state, 'processed');
+    assert.deepEqual(await subject.completeNative({ ...ref }), original);
+    await assert.rejects(subject.completeNative({ ...ref, teamEvidence: 'unavailable' }), resultConflict);
+    const race = fixture(runtime, true, undefined, '6', undefined, collaboration);
+    const replies = await Promise.allSettled([race.completeNative(ref), race.completeNative({ ...ref, text: 'changed' })]);
+    assert.equal(replies.filter(r => r.status === 'fulfilled').length, 1);
+    assert.ok(replies.some(r => r.status === 'rejected' && resultConflict(r.reason)));
     assert.equal((await subject.execute()).text, ref.text);
     for (const issue of ['deferIndex', 'failIndex'] as const) {
       const delayed = fixture(runtime, true, undefined, '6', undefined, collaboration);
@@ -279,7 +293,25 @@ test('indexes deferred leader and member history through the device and returns 
   const result = await handler({ messageId, attempt, type: deviceEvaluationKind, version: '6', correlationId: input.runId,
     input: { ...input, model: selection.model, traceId, spanId: rootId, runtime, collaboration } });
   assert.ok('trace' in result);
-  await target.complete(result.trace);
+  let now = Date.now();
+  const clock = t.mock.method(Date, 'now', () => ++now);
+  try {
+    const race = fixture(runtime, true, undefined, '6', undefined, collaboration);
+    const [a, b] = await Promise.all([race.complete(result.trace), race.complete(structuredClone(result.trace))]);
+    assert.deepEqual(a, b);
+    const first = await target.complete(result.trace);
+    now += 60_000;
+    assert.deepEqual(await target.complete(structuredClone(result.trace)), first);
+    const changed = JSON.parse(JSON.stringify(result.trace).replace('leader output', 'different output'));
+    await assert.rejects(target.complete(changed), resultConflict);
+    const modified = JSON.parse(JSON.stringify(result.trace));
+    modified.resourceSpans[0].scopeSpans[0].spans[1].name = 'other member';
+    await assert.rejects(target.complete(modified), resultConflict);
+    await assert.rejects(target.complete(result.trace, attempt - 1),
+      (error: ApplicationError) => error.definition.code === 'DEVICE_COMMAND_ATTEMPT_STALE');
+    await assert.rejects(target.completeNative({ sessionId: run.session, requestId: run.request, text: 'leader output' }), resultConflict);
+    assert.equal(target.archived.length, 1);
+  } finally { clock.mock.restore(); }
   const executed = await target.execute();
   assert.equal(executed.text, 'leader output');
   assert.equal(executed.traceId, traceId);

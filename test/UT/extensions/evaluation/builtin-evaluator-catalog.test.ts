@@ -466,6 +466,41 @@ test('team handoffs grade contributors independently of the delivered union', as
   assert.equal((await withExtra({ 'gen_ai.tool.call.arguments': '{"to":"a","content":"notice"}' })).score, 100);
   assert.equal((await withExtra({ 'gen_ai.tool.call.result': '{"success":false}' })).score, 100);
   assert.equal((await withExtra({ 'tool.status': 'failed' })).status, 'unscored');
+  // Match recipients across versions, without treating a missing "to" as a peer notice.
+  const addresses = (args: Record<string, string>, to = 'team-leader', from = 'b', recipient = 'team-leader') => ({
+    'agentteam.message.recipient': recipient,
+    'gen_ai.tool.call.arguments': JSON.stringify({ ...args, content: '{"validIds":["2"]}' }),
+    'gen_ai.tool.call.result': JSON.stringify({ success: true, data: { type: 'message', from, to } }),
+  });
+  const single = (fields: Record<string, string>) => check.evaluate(context, {
+    ...evaluation, output: '{"validIds":["2"]}', referenceTrajectory: JSON.stringify({ teamChecks: rubric }),
+  }, readerFor(agent('leader'), agent('a'), agent('b'), message('a', ['1']),
+    { ...receipt, attributes: { ...receipt.attributes, ...fields } }));
+  for (const field of ['to', 'recipient', 'target']) {
+    const argsOnly = { 'gen_ai.tool.call.arguments': JSON.stringify({ [field]: 'leader', content: '{"validIds":["2"]}' }) };
+    assert.equal((await single(argsOnly)).score, 100, field);
+    assert.equal((await withExtra(argsOnly)).status, 'unscored', field);
+    const fields = addresses({ [field]: 'leader' });
+    assert.equal((await single(fields)).score, 100, field);
+    const duplicate = await withExtra({ ...fields,
+      'gen_ai.tool.call.arguments': JSON.stringify({ [field]: 'team-leader', content: '{"validIds":["777"]}' }) });
+    assert.ok(Array.isArray(duplicate.evidence?.points));
+    assert.deepEqual(duplicate.evidence.points.map(p => p.score), [100, null, null], field);
+  }
+  assert.equal((await single(addresses({}))).score, 100);
+  assert.equal((await withExtra(addresses({ target: 'a' }, 'a', 'b', 'a'))).score, 100);
+  assert.equal((await withExtra(addresses({ recipient: 'peer' }, 'peer', 'b', 'peer'))).score, 100);
+  for (const fields of [
+    addresses({ to: 'leader' }, 'a'), addresses({ to: 'leader' }, 'leader', 'a'),
+    addresses({ to: 'leader' }, 'leader', 'b', 'a'), addresses({ to: 'leader', recipient: 'a' }),
+    { ...addresses({ to: 'leader' }), 'agentteam.message.sender': 'a' },
+    { 'gen_ai.tool.call.arguments': '{"content":"notice"}' },
+  ]) {
+    for (const result of [await single(fields), await withExtra(fields)]) {
+      assert.ok(Array.isArray(result.evidence?.points));
+      assert.deepEqual(result.evidence.points.map(p => p.score), [100, null, null]);
+    }
+  }
   for (const length of [100, 102, 120]) {
     const ids = Array.from({ length }, (_, n) => String(n));
     const large = [ids.slice(0, length / 2), ids.slice(length / 2)];

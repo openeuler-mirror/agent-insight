@@ -34,7 +34,7 @@ export const teamChecks: Evaluator = {
     const spans = team?.members.length ? [...root, ...team.members.flatMap(m => m.spans)].sort((a, b) =>
       a.startTimeUnixNano.length - b.startTimeUnixNano.length || a.startTimeUnixNano.localeCompare(b.startTimeUnixNano) ||
       a.traceId.localeCompare(b.traceId) || a.spanId.localeCompare(b.spanId)) : root;
-    const { leader, resolve } = indexTeamExecutions(spans, input.trajectory?.traceId, !!team?.incomplete);
+    const { leader, resolve, messageSubject } = indexTeamExecutions(spans, input.trajectory?.traceId, !!team?.incomplete);
     const handoffs = new Map<number, string[]>();
     const outcomes: (number | null | 'skipped')[] = [];
     let weight = 0;
@@ -69,13 +69,24 @@ export const teamChecks: Evaluator = {
         let conflict = false;
         const handoffsToLeader = delivery ? [] : matched.filter(({ span }) => {
           const fields = span.attributes;
-          const args = asRecord(structuredValue(fields['gen_ai.tool.call.arguments']));
-          if (typeof args.to !== 'string' || !['team-leader', 'leader', leader?.id].includes(args.to)) return false;
           const messageTask = fields['agentteam.task.id'];
           if (execution?.taskId && messageTask && execution.taskId !== messageTask) return false;
           const outcome = teamCallOutcome(span);
           if (outcome === 'failure') return false;
+          const args = asRecord(structuredValue(fields['gen_ai.tool.call.arguments']));
           const receipt = asRecord(structuredValue(fields['gen_ai.tool.call.result']));
+          const data = asRecord(structuredValue(receipt.data));
+          // Older receipts can omit addresses. Every address actually supplied must agree.
+          const recipients = [args.to, args.recipient, args.target, fields['agentteam.message.recipient'], data.to]
+            .filter(value => value !== undefined).map(messageSubject);
+          const senders = [args.from, fields['agentteam.message.sender'], data.from];
+          const [recipient] = recipients;
+          if (!recipient || recipients.some(id => id !== recipient) ||
+              senders.some(value => value !== undefined && messageSubject(value) !== execution?.id)) {
+            conflict = true;
+            return false;
+          }
+          if (recipient !== leader?.id) return false;
           if (outcome !== 'success' || receipt.success !== true) conflict = true;
           return true;
         });

@@ -125,5 +125,17 @@ export function indexTeamExecutions(spans: readonly ObservationSpan[], rootTrace
         (selected.span.parentSpanId && ancestor(selected.span) !== leader))) return result('conflicting_execution');
     return result(check.taskId ? 'task' : delegated.length ? 'dispatch' : 'unique', selected);
   }
-  return { leader, resolve };
+  function messageSubject(value: unknown) {
+    if (typeof value !== 'string' || !value.trim()) return;
+    const name = value.trim();
+    const ids = aliases.get(name);
+    if (name === 'leader' || name === 'team-leader') {
+      if (!ids || ids.size === 1 && leader && ids.has(leader.id)) return leader?.id;
+      return;
+    }
+    // An explicitly addressed peer need not have an execution in this snapshot.
+    if (!ids) return name;
+    if (ids.size === 1) return ids.values().next().value;
+  }
+  return { leader, resolve, messageSubject };
 }
