@@ -90,3 +90,16 @@ test('pricing publishes the built-in catalogue and matches registered model pref
   assert.deepEqual(reader.custom, updated.custom);
   assert.deepEqual(reader.observed, []);
 });
+
+
+test('personal model registration stays available to members while project pricing stays administrator-only', async () => {
+  const service = createModelConfigurationMock(caller => caller.principalId === context.principalId);
+  const member = { ...context, principalId: 'member' };
+  const change = parseModelSettingsChange({ action: 'saveModel', config: { ...connection, name: 'Model' } });
+  const saved = await service.updateSettings(member, change);
+  assert.equal(saved.configs[0].name, 'Model');
+  assert.deepEqual((await service.readSettings(context)).configs, []);
+  assert.equal((await service.testConnection(member, { config: connection })).success, true);
+  await assert.rejects(service.replacePricing(member, parseModelPrices({ custom: {} })), /permission/i);
+  assert.equal((await service.updateSettings(context, change)).configs[0].name, 'Model');
+});

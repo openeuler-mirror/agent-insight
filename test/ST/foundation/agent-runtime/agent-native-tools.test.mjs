@@ -191,7 +191,7 @@ test('production Trace diagnosis uses native OpenCode with either a deployment c
  }
  assert.equal(f.requests.length,4);
  const { createStoredModelConfiguration } = await import('../../../../packages/core/foundation/model-config/adapters/model-configuration-storage.ts');
- const models = createStoredModelConfiguration(runner, { canWritePrices: () => false, encryptionKey: Buffer.alloc(32, 1).toString('base64') });
+ const models = createStoredModelConfiguration(runner, { canWritePrices: () => true, canReachPrivateTargets: () => true, encryptionKey: Buffer.alloc(32, 1).toString('base64') });
  const saved = await models.updateSettings(scope, { action:'saveModel', config:{
    name:'Page registered', model:'page-model', provider:'custom', protocol:'openai-compatible', testTimeoutMs:10000,
    baseUrl:f.config.providers.local.settings.baseURL, apiKey:'fixture-only',
