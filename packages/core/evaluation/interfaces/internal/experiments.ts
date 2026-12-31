@@ -1,3 +1,4 @@
+import type { TraceEvidence } from '../../../observation/interfaces/trace-service';
 import type { WorkspaceContext } from '../../../foundation/common/context/call-context';
 import type { ErrorReporter } from '../../../foundation/common/errors/app-error';
 import type { ArtifactRef } from '../../../foundation/common/shared-interfaces/artifact-ref';
@@ -12,13 +13,13 @@ import type { ScoreExperimentWatchCase } from './experiment-watch';
 import type { CustomExperimentEvaluators } from './trajectory-custom-evaluators';
 
 export interface ExperimentEvidence {
-  readOutputs(context: WorkspaceContext, trace: Pick<CaseTraceSelection, 'traceId' | 'revision' | 'executionSpanId'>, key: string):
+  readOutputs(context: WorkspaceContext, trace: Pick<CaseTraceSelection, 'traceId' | 'revision' | 'executionSpanId'> & { includeTeam?: boolean }, key: string):
     Promise<{ artifact: ArtifactRef; outputs: ReadonlyMap<string, EvaluationValue>; input?: string; inputForSpan?(spanId: string): string | undefined }>;
   readTrajectory?: ExperimentTrajectoryReader;
 }
 
 export type ExperimentTrajectoryReader = (context: WorkspaceContext, traceId: string, artifact: ArtifactRef | undefined,
-  key: string) => Promise<{ trajectory: EvaluationEvidence; reader: EvaluationEvidenceReader } | undefined>;
+  key: string, includeTeam?: boolean) => Promise<{ snapshot?: TraceEvidence; trajectory: EvaluationEvidence; reader: EvaluationEvidenceReader } | undefined>;
 
 export type CaseProgressUpdate = (change: {
   phase?: OrdinaryCaseExecution['phase'];

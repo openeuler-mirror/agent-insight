@@ -22,6 +22,14 @@ const details = (record: StoredOptimizationSession) => JSON.stringify({
 } satisfies SessionDetails);
 const byId = 'SELECT ' + columns + ', details, revision FROM optimization_sessions WHERE ' + owner + ' AND id=$4';
 const read = sql<'read', SessionKey, SessionRow>('read', 'optimization.sessions.read', byId, keyValues);
+// Only return the plan inputs, never historical chat, credentials or generated files.
+const plans = sql<'read', Scope & { diagnosisId: string }, SummaryRow & { baseline: string; items: string; constraints: string | null }>(
+  'read', 'optimization.sessions.team-plans',
+  'SELECT ' + columns + ", details::jsonb->>'base' AS baseline, details::jsonb->'plan'->>'items' AS items," +
+  " details::jsonb->'diagnosisSource'->>'constraints' AS constraints FROM optimization_sessions WHERE " + owner +
+  " AND details::jsonb->'diagnosisSource'->>'id'=$4 AND details::jsonb->>'closed' IS NULL" +
+  " AND details::jsonb->'plan'->>'items' IS NOT NULL ORDER BY updated_at DESC, id DESC LIMIT 200",
+  input => [...values(input), input.diagnosisId]);
 const lock = sql<'lock', SessionKey, SessionRow>('lock', 'optimization.sessions.lock', byId, keyValues);
 const insert = sql<'write', Scope & { record: StoredOptimizationSession }, never>('write', 'optimization.sessions.insert',
   `INSERT INTO optimization_sessions (project_id, workspace_id, owner_id, id, skill_id, skill_name, base_version, title, updated_at, details)
@@ -45,6 +53,14 @@ function fromRow(row: SessionRow | undefined): StoredOptimizationSession {
 
 export function createSkillOptimizationSessionRecords(runner: TransactionRunner<WorkspaceContext>): OptimizationSessionTransactionalRecords {
   const operations = registerTransactions(runner, 'workspace', 'optimization.skill-sessions');
+  const listTeamPlans = operations.snapshot('team-plans', async (db, context, diagnosisId: string) =>
+    (await db.query(plans, { ...context, diagnosisId })).flatMap(row => {
+      const items: NonNullable<StoredOptimizationSession['plan']>['items'] = JSON.parse(row.items);
+      const findings = items.flatMap(item => item.sourceFinding ? [item.sourceFinding.index] : []);
+      if (!findings.length || findings.length !== items.length) return [];
+      return [{ id: row.id, name: row.skill_name, version: row.base_version, updatedAt: row.updated_at,
+        skill: JSON.parse(row.baseline), selection: { findings, constraints: row.constraints ?? undefined } }];
+    }));
   const runInsert = operations.transaction('insert', async (db, context, record: StoredOptimizationSession) => {
     await db.execute(insert, { ...context, record });
   });
@@ -66,6 +82,7 @@ export function createSkillOptimizationSessionRecords(runner: TransactionRunner<
   }
   return {
     updateIn,
+    listTeamPlans: (context, id) => listTeamPlans(context, id),
     insert: (context, record) => runInsert(context, record),
     read: (context, id) => runRead(context, id),
   };

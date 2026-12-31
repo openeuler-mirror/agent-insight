@@ -18,6 +18,8 @@ export interface BuiltinEvaluatorDependencies {
 
 interface EvaluatorModule {
   default?: Evaluator;
+  teamChecks?: Evaluator;
+  validIdF1?: Evaluator;
   createEvaluators?: (judge: BuiltinEvaluatorJudge, readFaultEvents?: ReadEvaluatorFaultEvents, readSkill?: ReadEvaluatedSkill) => readonly Evaluator[];
   createResultJudgeEvaluators?: typeof import('./result-judges').createResultJudgeEvaluators;
   createTaskCompletionEvaluator?: typeof import('./task-completion').createTaskCompletionEvaluator;
@@ -40,6 +42,8 @@ export function createBuiltinEvaluatorRegistry(options: BuiltinEvaluatorDependen
       evaluators = individual ? [individual] : [];
       if (judge && extension.createEvaluators) evaluators = extension.createEvaluators(judge, options.readFaultEvents, options.readSkill);
       if (judge && extension.createResultJudgeEvaluators) evaluators = extension.createResultJudgeEvaluators(judge, options.search);
+      const additional = [extension.teamChecks, extension.validIdF1].filter((item): item is Evaluator => !!item);
+      if (additional.length) evaluators = [...evaluators, ...additional];
       groups.set(entry, evaluators);
     }
     const evaluator = evaluators.find(item => item.key === key && item.version === version);

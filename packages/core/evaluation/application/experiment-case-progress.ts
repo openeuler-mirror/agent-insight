@@ -43,7 +43,7 @@ export async function trackOrdinaryCase(refs: readonly EvaluatorRef[], agentRuns
   let progress: OrdinaryCaseExecution = {
     startedAt: saved?.startedAt ?? updatedAt, updatedAt,
     phase: agentRuns && saved?.actualOutput === undefined ? 'agent' : 'evaluation',
-    ...(saved?.sourceTrial && { sourceTrial: saved.sourceTrial, traceUnavailable: saved.traceUnavailable }),
+    ...(saved?.sourceTrial && { sourceTrial: saved.sourceTrial }), ...(saved?.traceUnavailable && { traceUnavailable: true }),
     ...(saved?.traceId && { traceId: saved.traceId }),
     ...(saved?.actualOutput !== undefined && { actualOutput: saved.actualOutput }),
     ...(partialResults.length && { partialResults }),
@@ -55,7 +55,7 @@ export async function trackOrdinaryCase(refs: readonly EvaluatorRef[], agentRuns
   await save(progress);
   const update: CaseProgressUpdate = async ({ phase, traceId, actualOutput, sourceTrial, traceUnavailable, evaluator, state, result }) => {
     progress = { ...progress, updatedAt: new Date().toISOString(), ...(phase && { phase }), ...(traceId && { traceId }),
-      ...(sourceTrial && { sourceTrial, traceUnavailable }),
+      ...(sourceTrial && { sourceTrial }), ...(traceUnavailable !== undefined && { traceUnavailable }),
       ...(actualOutput !== undefined && { actualOutput }),
       ...(result && { partialResults: [...(progress.partialResults ?? []), result] }),
       ...(evaluator && state && { evaluators: progress.evaluators.map(ref =>

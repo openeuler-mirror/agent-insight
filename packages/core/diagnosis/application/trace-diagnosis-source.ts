@@ -54,9 +54,11 @@ export function spanBundle(traceId: string, spans: readonly ObservationSpan[]) {
     return ['agent', 'execute_agent', 'invoke_agent'].includes(kind) || (hasJiuwenLoad && isAgentOperation(span)) ||
       (typeof span.attributes.executionId === 'string' && !span.attributes.role);
   }).map(s => [s.spanId, s]));
-  const fallback = ordered.find(s => !s.parentSpanId) ?? ordered[0];
+  const leader = ordered.find(s => !s.parentSpanId && agents.has(s.spanId) &&
+    s.attributes['openjiuwen.execution.subject.kind'] === 'team_leader');
+  const fallback = leader ?? ordered.find(s => !s.parentSpanId) ?? ordered[0];
   if (fallback) agents.set(fallback.spanId, fallback);
-  const owner = (span: ObservationSpan): ObservationSpan => {
+  const owner = (span: ObservationSpan): ObservationSpan | undefined => {
     let node = span;
     const seen = new Set<string>();
     while (node.parentSpanId && !seen.has(node.spanId)) {
@@ -66,12 +68,20 @@ export function spanBundle(traceId: string, spans: readonly ObservationSpan[]) {
       if (!parent) break;
       node = parent;
     }
-    return agents.get(node.spanId) ?? fallback;
+    return agents.get(node.spanId) ?? (leader ? undefined : fallback);
   };
   const groups = new Map<string, ObservationSpan[]>();
-  for (const span of ordered) { const id = owner(span).spanId; const group = groups.get(id) ?? []; group.push(span); groups.set(id, group); }
+  for (const span of ordered) {
+    const id = owner(span)?.spanId;
+    if (!id) continue;
+    const group = groups.get(id) ?? [];
+    group.push(span);
+    groups.set(id, group);
+  }
   const executions = [...agents.values()].map(agent => {
     const interactions: Record<string, unknown>[] = [];
+    const team = ['team_leader', 'team_member'].includes(text(agent.attributes['openjiuwen.execution.subject.kind']));
+    const agentName = team ? text(agent.attributes['gen_ai.agent.name']) || agent.name : agent.name;
     const group = groups.get(agent.spanId) ?? [];
     const models = group.filter(({ attributes: a }) => a.kind === 'llm' ||
       ['chat', 'generate_content', 'text_completion', 'embeddings'].includes(String(a['gen_ai.operation.name'])));
@@ -84,7 +94,8 @@ export function spanBundle(traceId: string, spans: readonly ObservationSpan[]) {
       chunks.push(text(a['gen_ai.output.messages'] ?? a.content ?? a.output));
       reasoning.set(parentSpanId, chunks);
     }
-    const hasUserEvents = group.some(span => isUser(span.attributes));
+    const hasUserEvents = group.some(span => isUser(span.attributes)) || (team && !!agent.attributes.input);
+    const prompts = new Set<string>();
     const projectedCalls = new Set(group.filter(s => ['tool','execute_tool'].includes(interactionKind(s)))
       .flatMap(s => typeof s.attributes['gen_ai.tool.call.id'] === 'string' ? [s.attributes['gen_ai.tool.call.id']] : []));
     for (const span of group) {
@@ -93,11 +104,12 @@ export function spanBundle(traceId: string, spans: readonly ObservationSpan[]) {
       const loader = isJiuwenSkillLoader(span);
       const input = pick(a, ['gen_ai.input.messages', 'llm.input_messages', 'requestMessages', 'input', 'input.value', 'query']);
       const output = pick(a, ['gen_ai.output.messages', 'output', 'output.value', 'content', 'gen_ai.tool.call.result']);
-      const rawStatus = pick(a, ['otel.status_code', 'status', 'executionStatus', 'traceStatus']);
+      const rawStatus = pick(a, ['otel.status_code', 'tool.status', 'status', 'executionStatus', 'traceStatus']);
       const error = text(pick(a, ['exception.message', 'errorMessage', 'error', 'otel.status_message']));
-      const failed = (loader && isFailedJiuwenSkillLoad(span)) || rawStatus === 2 || /^(ERROR|error|failed|failure|timeout|timed_out|interrupted)$/.test(String(rawStatus));
+      const failed = a['tool.status'] === 'failed' || (loader && isFailedJiuwenSkillLoad(span)) || rawStatus === 2 || /^(ERROR|error|failed|failure|timeout|timed_out|interrupted)$/.test(String(rawStatus));
       const source = { _source_span: span.spanId, spanId: span.spanId, timestamp: new Date(Number(BigInt(span.startTimeUnixNano) / 1_000_000n)).toISOString(),
-        agent: agent.name, name: span.name, trace_kind: modelIds.has(span.spanId) ? 'llm' : kind,
+        agent: agentName, ...(team && { teamAgent: true, sourceTraceId: a['agent_insight.native.trace_id'] ?? traceId,
+          sourceSpanId: a['agent_insight.native.span_id'] ?? span.spanId }), name: span.name, trace_kind: modelIds.has(span.spanId) ? 'llm' : kind,
         modelID: modelIds.has(span.spanId) ? text(a['gen_ai.response.model'] ?? a['gen_ai.request.model'] ?? a.model) || undefined : undefined, status: failed ? 'error' : 'success', error: error || undefined };
       const original = record(a.interaction);
       if (!loader && Object.keys(original).length) {
@@ -119,7 +131,8 @@ export function spanBundle(traceId: string, spans: readonly ObservationSpan[]) {
               : pick(a, ['gen_ai.tool.call.arguments', 'arguments', 'input', 'input.value'])) },
           ...(skill && { skill }),
           state: failed ? 'error' : 'success',
-          output: text(loader ? a['gen_ai.tool.call.result'] ?? a['gen_ai.tool.output'] ?? output : output) || error,
+          output: team && output == null && a['gen_ai.tool.output'] == null && !error ? undefined :
+            text(loader ? a['gen_ai.tool.call.result'] ?? a['gen_ai.tool.output'] ?? output : output ?? a['gen_ai.tool.output']) || error,
         }] });
         continue;
       }
@@ -142,10 +155,18 @@ export function spanBundle(traceId: string, spans: readonly ObservationSpan[]) {
       if (Array.isArray(messages)) {
         for (const message of messages) {
           if (message && typeof message === 'object' &&
-              (message.role === 'system' || (!hasUserEvents && ['user', 'human'].includes(String(message.role)))))
+              (message.role === 'system' || (!hasUserEvents && ['user', 'human'].includes(String(message.role))))) {
+            const promptKey = team ? JSON.stringify(message) : '';
+            if (team && prompts.has(promptKey)) continue;
+            if (team) prompts.add(promptKey);
             interactions.push({ ...source, role: message.role === 'human' ? 'user' : message.role,
               trace_kind: message.role === 'system' ? 'system' : 'user', content: text(message.content ?? message.parts) });
+          }
         }
+      }
+      if (team && !modelIds.has(span.spanId)) {
+        if (span === agent && input && !Array.isArray(messages)) interactions.push({ ...source, role: 'user', trace_kind: 'user', content: text(input) });
+        continue;
       }
       if (span === agent && modelIds.size && !modelIds.has(span.spanId) && !a.role) continue;
       const thought = a.reasoning_content ?? a['gen_ai.reasoning'] ?? a.reasoning ?? reasoning.get(span.spanId)?.join('\n');
@@ -155,9 +176,15 @@ export function spanBundle(traceId: string, spans: readonly ObservationSpan[]) {
           requestMessages: Array.isArray(messages) ? messages : undefined });
       }
     }
-    return { execution: { id: traceId + ':' + agent.spanId, taskId: agent.spanId, agentName: agent.name,
+    const parent = agent !== fallback && agent.parentSpanId && byId.has(agent.parentSpanId)
+      ? owner(byId.get(agent.parentSpanId)!) : undefined;
+    return { execution: { id: traceId + ':' + agent.spanId, taskId: agent.spanId, agentName, ...(team && {
+        teamAgent: true, isSubagent: agent !== fallback, coverage: agent.attributes['agent_insight.team.coverage'] ??
+          (agent.attributes['evaluation.team.evidence'] ? 'history' : 'trace'),
+        nativeTraceId: agent.attributes['agent_insight.native.trace_id'],
+      }),
       llmCallCount: modelIds.size || (interactions.some(row => row.role === 'assistant' && !row.tool_calls) ? undefined : 0),
-      parentExecutionId: agent !== fallback && agent.parentSpanId && byId.has(agent.parentSpanId) ? traceId + ':' + owner(byId.get(agent.parentSpanId) ?? fallback).spanId : null,
+      parentExecutionId: parent ? traceId + ':' + parent.spanId : null,
       timestamp: interactions[0]?.timestamp, framework: text(agent.attributes['agent_insight.framework'] ?? agent.attributes.framework),
       query: text(agent.attributes.query) }, session: { interactions } };
   });

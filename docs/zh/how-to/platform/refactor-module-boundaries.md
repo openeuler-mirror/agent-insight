@@ -194,7 +194,7 @@ tsc -p tsconfig.contracts.json
 
 链路追踪的 IP 列显示 API 接收 OTLP Trace 时观测到的公网地址。本机上报、私网连接和未采集到地址的历史记录显示为空。通过反向代理部署时，将 `AGENT_INSIGHT_TRUSTED_PROXY_HEADER` 设为 `x-forwarded-for`、`x-real-ip` 或 `cf-connecting-ip`，并在 `AGENT_INSIGHT_TRUSTED_PROXY_ADDRESSES` 中用逗号分隔 API 信任的代理 IP。代理需将实际连接地址追加到 `x-forwarded-for` 或覆盖单地址请求头。
 
-存储由 foundation 装配。默认提供 SQLite 事务库、ClickHouse 分析库、本地或共享目录文件产物，以及进程内有界缓存。可用 `STORAGE_TRANSACTIONAL_ADAPTER`、`STORAGE_ANALYTICAL_ADAPTER`、`STORAGE_ARTIFACT_ADAPTER`、`STORAGE_CACHE_ADAPTER` 选择已注册实现，当前可选择 SQLite、PostgreSQL、openGauss 或 MariaDB 事务库。分析库、文件产物和缓存使用 `clickhouse`、`filesystem`、`memory`。多实例共享数据库和制品目录。缓存可在各进程独立清空。
+存储由 foundation 装配。默认提供 SQLite 事务库、ClickHouse 分析库、本地或共享目录文件产物，以及进程内有界缓存。可用 `STORAGE_TRANSACTIONAL_ADAPTER`、`STORAGE_ANALYTICAL_ADAPTER`、`STORAGE_ARTIFACT_ADAPTER`、`STORAGE_CACHE_ADAPTER` 选择已注册实现，当前可选择 SQLite、PostgreSQL、openGauss 或 MariaDB 事务库。分析库与缓存使用 `clickhouse` 和 `memory`。制品默认使用 `filesystem`，也可选择 [`s3`](deploy.md#选择制品存储)。多实例共享数据库和同一个制品目录或桶。缓存可在各进程独立清空。
 
 ### 运行首轮观测验收
 
@@ -330,7 +330,9 @@ JiuwenSwarm 加载新版采集扩展后，同一主 Agent 会话的连续对话�
 
 生成优化计划还需要技能修复建议和关联到当前 Agent 的证据。若证据全部指向该 Agent 下的同一次独立 Skill 执行，其他 Agent 的加载失败不影响该执行的优化。自动诊断和导入诊断报告时，子 Agent 的错误、无法确认技能名称的调用、其他技能的加载失败和版本或摘要冲突的加载记录不能作为当前技能的优化依据。例如，先加载 `pptx` 失败，再加载 `xlsx` 成功，仍可核验 `xlsx`，但不会因 `pptx` 的失败建议优化 `xlsx`。
 
-在 JiuwenSwarm 的普通 Trace 和团队 Trace 详情中，模型和工具调用按执行主体显示在对应的 Agent 分支。专家共享会话 ID 或子 Agent 同名时，仍分别显示在各自的分支下。直接打开某个调用可定位到对应分支。只有 HTTP 健康检查 Span 的 JiuwenSwarm Trace 不会建立索引，同批上报的 Agent Trace 仍可查询。
+在 JiuwenSwarm 的普通 Trace 和团队 Trace 详情中，模型和工具调用按执行主体显示在对应的 Agent 分支。专家共享会话 ID 或子 Agent 同名时，仍分别显示在各自的分支下。直接打开某个调用可定位到对应分支。
+
+JiuwenSwarm 通过 OTLP 上报时，健康检查、项目列表和会话查询等纯 HTTP 请求不会生成 Agent 执行记录，也不会进入诊断候选。名称以 `fastapi.` 开头且没有 Agent 执行证据的节点（如 `fastapi.dependencies` 和 `fastapi.endpoint`）按 HTTP 请求处理。接收和重建摘要时，Span 属性中的 `kind=agent` 或字符串类型的 `executionId` 都可单独作为 Agent 执行证据。对于 `fastapi.` 节点，明确的工具、模型、Skill、任务或 Agent 调用类型，以及带非空文本的 `user`、`human`、`assistant` 或 `system` 消息，即使和父 Agent 分批上报也会保留。仅有输入、输出或正文不足以认定为消息。同一批次中，包含业务调用的 Trace 会保留完整调用链。若先收到纯 HTTP 批次，后续上报的 Agent 调用仍可正常建立索引，已过滤的 HTTP 节点不会自动补回。
 
 在「链路追踪」打开九问企业版单 Agent 对话时，默认按调用开始时间展示已上报的用户消息、模型、Skill 和工具调用。可识别的 Skill 名称显示在 `skill_tool` 后。业务 HTTP 工具和失败步骤保留在树中。选择「完整链路」可查看 HTTP 入口、FastAPI、任务迭代和 CHAIN 等节点，选择「仅看业务」返回。搜索和筛选作用于当前视图已加载的节点。直接打开隐藏节点的链接会切换到完整链路。已结束的单轮主 Agent 按自身起止时间绘制时间条，外层请求耗时可在完整链路中单独查看。
 

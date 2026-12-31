@@ -36,6 +36,7 @@ export interface CaseRun {
 }
 
 export interface CaseDiagnosisStartInput {
+  readonly review?: 'team-evidence';
   readonly resultIds: string[];
   readonly expectedInputHash: string;
   readonly key: string;

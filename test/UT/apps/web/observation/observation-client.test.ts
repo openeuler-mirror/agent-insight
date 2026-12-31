@@ -42,6 +42,42 @@ test('forwards abort and cursor while escaping trace identifiers', async () => {
   assert.equal(calls[0].init?.signal, controller.signal);
   await client.list('acceptance', controller.signal, 'cursor/next');
   assert.equal(calls[1].path, '/v1/projects/acceptance/observation/traces?cursor=cursor%2Fnext');
+  await client.teamView('acceptance', 'trace/1', controller.signal);
+  assert.equal(calls[2].path, '/v1/projects/acceptance/observation/traces/trace%2F1/team-view');
+  assert.equal(calls[2].init?.signal?.aborted, false);
+  controller.abort();
+  assert.equal(calls[2].init?.signal?.aborted, true);
+  assert.equal(calls[2].init?.cache, 'no-store');
+});
+
+test('retries only a temporary team view failure once and never retries after navigation', async () => {
+  const signal = new AbortController().signal;
+  const envelope = { code: 'TRACE_READ_FAILED', error_id: 'error', request_id: 'request', message: 'failed' };
+  await Promise.all(['unavailable', 'offline', '503', 'conflict', 'pending', 'history', '403', 'persistent'].map(async state => {
+    let reads = 0;
+    const client = createObservationClient(async () => {
+      reads++;
+      if (state === 'persistent') return Response.json({ state: 'unavailable' });
+      if (reads > 1) return Response.json({ state: 'native' });
+      if (state === 'offline') throw new TypeError('offline');
+      if (state === '403' || state === '503') return Response.json(envelope, { status: Number(state) });
+      return Response.json({ state });
+    });
+    const view = client.teamView('project', 'trace', signal);
+    const retry = ['unavailable', 'offline', '503', 'persistent'].includes(state);
+    if (state === '403') await assert.rejects(view, ApiRequestError);
+    else assert.equal((await view).state, state === 'persistent' ? 'unavailable' : retry ? 'native' : state);
+    assert.equal(reads, retry ? 2 : 1);
+  }));
+  const navigation = new AbortController();
+  let attempts = 0;
+  const cancelled = createObservationClient(async () => {
+    attempts++;
+    navigation.abort();
+    throw navigation.signal.reason;
+  });
+  await assert.rejects(cancelled.teamView('project', 'trace', navigation.signal), { name: 'AbortError' });
+  assert.equal(attempts, 1);
 });
 
 test('shows stable diagnostics when the API or network sends no error envelope', async () => {

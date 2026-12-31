@@ -3,6 +3,9 @@ const TRACE_BUNDLE_FORMAT = 'agent-insight.trace-bundle' as const;
 const TRACE_BUNDLE_VERSION = 1 as const;
 export interface PortableTraceExecution {
     id: string;
+    teamAgent?: boolean;
+    coverage?: 'native' | 'history' | 'conflict' | 'trace';
+    nativeTraceId?: string;
     taskId: string | null;
     query: string | null;
     framework: string | null;
@@ -59,4 +62,26 @@ export interface TraceBundleV1 {
     exportedAt: string;
     rootExecutionId: string;
     executions: TraceBundleNodeV1[];
+}
+
+/** Keep per-execution interaction offsets in the same order as the saved source. */
+export function diagnosisTreeSnapshot(bundle: TraceBundleV1) {
+    const root = bundle.executions.find(n => n.execution.id === bundle.rootExecutionId)?.execution;
+    const team = root?.teamAgent;
+    const interactions = bundle.executions.flatMap(({ execution, session }) =>
+        (session?.interactions ?? []).map(raw => ({
+            ...raw as object,
+            ...(execution.id !== bundle.rootExecutionId && { subagent_session_id: execution.taskId }),
+            ...(team && execution.teamAgent && {
+                teamAgent: true, agent: execution.agentName, teamRoot: root.agentName,
+                teamChild: execution.parentExecutionId === bundle.rootExecutionId,
+            }),
+        })));
+    return {
+        executionId: bundle.rootExecutionId, source: { timestamp: root?.timestamp },
+        sourceExecutionIds: bundle.executions.map(n => n.execution.id), interactions,
+        ...(team && { team: { agents: bundle.executions.filter(n => n.execution.teamAgent).length,
+            models: bundle.executions.reduce((sum, n) => sum + (n.execution.llmCallCount ?? 0), 0),
+            coverage: root.coverage, nativeTraceId: root.nativeTraceId } }),
+    };
 }

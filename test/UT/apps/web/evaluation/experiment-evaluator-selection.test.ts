@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   evaluatorSelectionContext, evaluatorSelectionIssue, refreshExperimentEvaluators, selectedEvaluatorIssue,
@@ -14,6 +15,25 @@ const toolSelection = evaluator('preset-agent-tool-selection', ['trajectory']);
 const reliability = evaluator('preset-ras-reliability-detection-recovery', ['trajectory']);
 const trace = (caseId: string, fields: Partial<ExperimentEvidence> = {}): ExperimentEvidence =>
   ({ caseId, traceId: 'trace', revision: 'revision', spanId: 'span', ...fields });
+
+test('cluster experiments share live quota for source and case selection and recheck the device before advancing', () => {
+  const form = readFileSync('apps/web/src/components/modules/evaluation/ExperimentForm.tsx', 'utf8');
+  const source = form.slice(form.indexOf('{step === firstStep && <div'), form.indexOf('{step === 2 && !traceMode && <DatasetCards'));
+  assert.match(source, /\{teamSummary\}/);
+  assert.match(form, /teamActive && selectedTeam && \(step === 2 .*&& teamSummary/);
+  assert.match(source, /!teamMode && configureSkill/);
+  const cases = form.slice(form.indexOf('{step === 2 && !traceMode && <DatasetCards'), form.indexOf('{step === 3 && <>'));
+  assert.match(cases, /<ExperimentExecutionCases/);
+  assert.doesNotMatch(cases, /team\.(checks|rubricHint|missingChecks)\b/);
+  assert.match(form, /step === 1 \? seats === 0 : shortage > 0/);
+  assert.match(form, /disabled=\{!canAdvance \|\| teamBlocked/);
+  assert.match(form, /teamStateFor\(findExperimentDevice\(available\?\.agents, device\)\)/);
+  assert.doesNotMatch(form, /setError\([^\n]*team\.capacityShort/);
+  assert.match(form, /step === 4 && missingChecks/);
+  assert.doesNotMatch(form, /team\.primary\b/);
+  assert.match(form, /step === 3 && <>[\s\S]*<ExperimentEvaluatorPicker/);
+  assert.match(form, /teamActive && selectedTeam && \{ collaboration:/);
+});
 
 test('covers only selected cases, honors manual clearing and accepts an explicit empty tool catalog', () => {
   const input = {

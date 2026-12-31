@@ -103,6 +103,7 @@ function ExperimentRow({ projectId, item, agentCatalog, onChanged, selection, ca
     ? plan.deviceSelection.agent : plan.mode === 'execute_then_score' ? plan.executionTarget : undefined);
   const caseCount = listSummary?.caseCount ?? (plan.mode === 'benchmark' ? plan.caseIds.length : plan.mode === 'score_only' ? plan.evidence.length : undefined);
   const evaluatorCount = plan.mode === 'benchmark' ? 1 + (plan.additionalEvaluators?.length ?? 0) : plan.evaluators.length;
+  const team = plan.mode === 'device_execute_then_score' && plan.collaboration?.assetRef;
   const active = ['running', 'queued'].includes(item.state);
 
   return <tr className={'cursor-pointer transition-colors ' + (selected ? 'bg-primary-subtle' : 'hover:bg-background-secondary')} onClick={() => router.push(path)}>
@@ -123,9 +124,12 @@ function ExperimentRow({ projectId, item, agentCatalog, onChanged, selection, ca
         {nested && !item.optimization && <span className="ml-1 text-primary">{t(k + 'original')}</span>}
       </div>}
     </td>
-    <td style={{ ...cell, color: 'var(--foreground-secondary)' }}>{item.skill?.preset === 'trigger' ? t('evaluation.flow.triggerMetric') : agent ?? '—'}</td>
+    <td style={{ ...cell, color: 'var(--foreground-secondary)' }}>{item.skill?.preset === 'trigger' ? t('evaluation.flow.triggerMetric') : agent ?? '—'}
+      {team && <div className="mt-1 break-all text-xs text-foreground-muted">
+        {t(team.kind === 'swarm_skill' ? 'team.skill' : 'team.group')} · {team.name} · {team.version || t('team.unknown')}
+      </div>}</td>
     <td style={cell}><span className="whitespace-nowrap rounded-full bg-primary-subtle px-2 py-0.5 text-[11px] font-medium text-primary">
-      {t(k + kind)}
+      {team ? t('team.cluster') : t(k + kind)}
     </span>
     {selected ? <div className="mt-1 text-[11px] text-primary">
       {baseline ? <span className="flex items-center gap-1"><Pin size={11} />{t(k + 'base')}</span>

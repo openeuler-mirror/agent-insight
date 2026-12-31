@@ -1,5 +1,5 @@
 import type { ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
-import { asRecord, enclosingAgent, isAgentSpan, isModelSpan, isToolSpan, toolStatus, traceRoot } from '../trace-evidence';
+import { asRecord, enclosingAgent, isAgentSpan, isModelSpan, isToolSpan, structuredValue, toolStatus, traceRoot } from '../trace-evidence';
 
 function text(value: unknown): string {
   if (typeof value === 'string') return value.trim();
@@ -29,6 +29,23 @@ export interface TraceToolContext {
   agentNodeId: string;
 }
 
+// A successful send is evidence of what a member reported, not proof that its claim is true.
+function deliveredReport(span: ObservationSpan, member: ObservationSpan | undefined, root: ObservationSpan) {
+  const a = span.attributes;
+  if (!member || member.parentSpanId !== root.spanId || member.attributes['openjiuwen.execution.subject.kind'] !== 'team_member' ||
+      a['gen_ai.tool.name'] !== 'send_message' || a['agentteam.message.recipient'] !== 'team-leader' ||
+      a['agent_insight.native.trace_id'] !== root.attributes['agent_insight.native.trace_id'] ||
+      a['openjiuwen.execution.subject.id'] !== member.attributes['openjiuwen.execution.subject.id'] ||
+      toolStatus(span) !== 'completed') return '';
+  const args = asRecord(structuredValue(a['gen_ai.tool.call.arguments']));
+  const result = asRecord(structuredValue(a['gen_ai.tool.call.result']));
+  const receipt = asRecord(result.data);
+  if (result.success !== true || receipt.type !== 'message' || receipt.to !== 'team-leader' ||
+      !receipt.from || receipt.from !== a['openjiuwen.execution.subject.id'] || args.to !== receipt.to ||
+      typeof args.content !== 'string' || !args.content.trim()) return '';
+  return JSON.stringify({ from: receipt.from, to: receipt.to, content: args.content });
+}
+
 export function traceToolContexts(spans: readonly ObservationSpan[], finalResult: string): TraceToolContext[] {
   const byId = new Map(spans.map(span => [span.spanId, span]));
   const root = traceRoot(spans);
@@ -36,8 +53,10 @@ export function traceToolContexts(spans: readonly ObservationSpan[], finalResult
   const scopes = spans.map(span => isAgentSpan(span) ? span.spanId : enclosingAgent(span, byId)?.spanId ?? rootAgent);
   const normalized = (value: string) => value.replace(/\s+/gu, ' ').trim();
   const target = normalized(finalResult);
+  const team = root?.attributes['agent_insight.team.coverage'] === 'native' &&
+    !!root.attributes['agent_insight.native.trace_id'] && root.attributes['openjiuwen.execution.subject.kind'] === 'team_leader';
   const producers = spans.flatMap((span, index) => {
-    if (!target || (!isModelSpan(span) && !isTool(span))) return [];
+    if ((team && scopes[index] !== rootAgent) || !target || (!isModelSpan(span) && !isTool(span))) return [];
     const output = normalized(outputOf(span));
     if (!output || !(output.includes(target) || target.includes(output))) return [];
     return [{ span, index, exact: output === target }];
@@ -50,15 +69,16 @@ export function traceToolContexts(spans: readonly ObservationSpan[], finalResult
   const compaction = spans.reduce((latest, span, index) => index < limit && scopes[index] === agentNodeId &&
     (span.name === 'compaction' || asRecord(span.attributes.interaction).type === 'compaction') ? index : latest, -1);
   return spans.flatMap((span, index) => {
-    if (index <= compaction || index > limit || scopes[index] !== agentNodeId || !isTool(span)) return [];
-    const content = outputOf(span);
+    if (index <= compaction || index > limit || !isTool(span)) return [];
+    const content = scopes[index] === agentNodeId ? outputOf(span)
+      : team && root ? deliveredReport(span, byId.get(scopes[index]), root) : '';
     if (!content) return [];
     const a = span.attributes;
     const raw = firstText(toolStatus(span), a.toolStatus).toLowerCase();
     const status = /error|fail|cancel/.test(raw) ? 'error' as const
       : /ok|success|complete/.test(raw) ? 'success' as const : undefined;
     return [{ content, status, toolName: firstText(a['gen_ai.tool.name'], a.toolName, span.name),
-      toolCallId: firstText(a['gen_ai.tool.call.id'], a.toolCallId) || undefined, interactionIndex: index, agentNodeId }];
+      toolCallId: firstText(a['gen_ai.tool.call.id'], a.toolCallId) || undefined, interactionIndex: index, agentNodeId: scopes[index] }];
   });
 }
 

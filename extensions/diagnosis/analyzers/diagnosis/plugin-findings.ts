@@ -1,3 +1,5 @@
+import type { TeamSkillObservation } from '../../../../packages/core/diagnosis/interfaces/case-diagnosis-context';
+import type { DiagnosisPluginResult } from '../../../../packages/core/diagnosis/interfaces/diagnosis-plugin-service';
 interface DiagnosisOptimizationFinding { id: string; severity: 'high' | 'medium' | 'low'; summary: string; evidence: string; correctionGuidance: string }
 import type { Artifacts, Finding, DevelopmentNode, TraceSourceRef } from '../../../../packages/core/diagnosis/interfaces/diagnosis-report';
 export function publishedFindings(output: Artifacts['output']): { step: number; f: Finding }[] {
@@ -22,6 +24,7 @@ type PublishedFinding = DiagnosisOptimizationFinding & {
   rootStep: number | null;
   confidence: Finding['confidence'];
   sources: TraceSourceRef[][];
+  actions: Finding['fix']['actions'];
 };
 
 export function optimizationFindings(data: Artifacts) {
@@ -45,11 +48,80 @@ export function optimizationFindings(data: Artifacts) {
     if (root) quotes.unshift(`[步骤 ${root.step_index}] ${root.note}`);
     const anchors = new Set([root?.event_id, f.development.manifestation.event_id, ...f.evidence.map(ref => ref.event_id)]);
     return {
-      id, severity, summary: f.name, mode: f.fm_type, step, rootStep: root?.step_index ?? null, confidence: f.confidence,
+      id, severity, actions: f.fix.actions ?? [], summary: f.name, mode: f.fm_type, step, rootStep: root?.step_index ?? null, confidence: f.confidence,
       sources: [...anchors].map(eventId => eventId ? events.get(eventId)?.meta?.source_refs ?? [] : []),
       evidence: quotes.join('\n'),
       correctionGuidance: skillActions.length ? [...skillActions, f.fix.verification].join('\n') : '',
     };
   });
   return { findings: entries, eligibility };
+}
+
+// A name in model prose can select a cited load, but can never establish ownership.
+// Linked member traces have both the execution and load scoped by linkedDiagnosisSpans.
+function namedSkills(action: string, rows: TeamSkillObservation[]) {
+  const names = new Set(action.match(/[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*/g));
+  return rows.filter(row => names.has(row.name));
+}
+
+function citedOwner(action: string, rows: TeamSkillObservation[], root: string, sources: TraceSourceRef[][]) {
+  const matches = namedSkills(action, rows);
+  if (matches.length !== 1) return;
+  const row = matches[0];
+  const { baseline, subjectId, executionSpanId, traceId, spanId, agent } = row;
+  if (!subjectId || !executionSpanId || !traceId || !spanId || !agent || !baseline?.digest || !/^sha256:[a-f0-9]{64}$/.test(baseline.digest) ||
+      baseline.name !== row.name || !Number.isSafeInteger(baseline.version) || baseline.version < 1 ||
+      rows.some(other => (other.subjectId === subjectId || other.agent === agent) &&
+        (other.traceId !== traceId || other.executionSpanId !== executionSpanId))) return;
+  const prefix = traceId === root ? '' : traceId + ':';
+  const executionId = root + ':' + prefix + executionSpanId;
+  if (sources.some(refs => refs.length === 1 && refs[0].executionId === executionId &&
+      refs[0].spanId === prefix + spanId)) return row;
+}
+
+/** Preserve all source indexes (including TEAM_RULE_*). Append one optimization point
+ * per verified target under its original fault, keeping unrelated instructions separate. */
+export function linkTeamActions(result: DiagnosisPluginResult, output: ReturnType<typeof optimizationFindings>) {
+  const payload = result.report.payload;
+  if (!Array.isArray(payload?.teamSkills) || payload.teamActions !== undefined) return result;
+  const rows = payload.teamSkills as unknown as TeamSkillObservation[];
+  const findings = [...result.findings];
+  const teamActions: { source: number; finding: number; actions: number[] }[] = [];
+  output.findings.forEach((issue, source) => {
+    const original = result.findings[source];
+    if (!original || original.code !== issue.id || output.eligibility[issue.id] !== null ||
+        !original.evidence.length) return;
+    // A single execution may be the only quoted source even though the model also
+    // recommends changing another member. Never send both instructions to one Skill.
+    if (original.skill) {
+      const mixed = issue.actions.some(({ dimension, action }) => dimension === 'skill' &&
+        namedSkills(action, rows).some(row => row.name !== original.skill?.name));
+      if (!mixed) return;
+      const { skill: _ambiguous, ...unbound } = original;
+      findings[source] = unbound;
+    }
+    const traces = new Set(original.evidence.flatMap(e => e.traceId ? [e.traceId] : []));
+    const [root] = traces;
+    if (traces.size !== 1 || !root) return;
+    const grouped = new Map<TeamSkillObservation, number[]>();
+    issue.actions.forEach(({ dimension, action }, index) => {
+      if (dimension !== 'skill') return;
+      const owner = citedOwner(action, rows, root, issue.sources);
+      if (!owner) return;
+      const indexes = grouped.get(owner) ?? [];
+      indexes.push(index);
+      grouped.set(owner, indexes);
+    });
+    for (const [owner, actions] of grouped) {
+      const guidance = actions.map(index => issue.actions[index].action).join('\n');
+      const finding = findings.length;
+      teamActions.push({ source, finding, actions });
+      findings.push({
+        code: 'TEAM_ACTION_' + source + '_' + actions[0], skill: owner.baseline,
+        explanation: issue.summary + ' · ' + owner.name + '\n' + guidance,
+        correctionGuidance: guidance, evidence: original.evidence,
+      });
+    }
+  });
+  return { ...result, findings, report: { ...result.report, payload: { ...payload, teamActions } } };
 }

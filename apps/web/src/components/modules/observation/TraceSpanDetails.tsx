@@ -11,7 +11,7 @@ import { useI18n } from '@/i18n/provider';
 import type { ObservationSpan } from '@/lib/api/modules/observation/observation';
 import type { ReliabilityMarker } from '@/lib/api/modules/observation/execution-evidence';
 import {
-  spanText, traceSpanFailed, traceSpanIsUserMessage, traceSpanKind, traceSpanName, traceSpanUsage, traceTaskIteration,
+  historyOnly, spanText, traceSpanFailed, traceSpanIsUserMessage, traceSpanKind, traceSpanName, traceSpanUsage, traceTaskIteration,
 } from '@/lib/modules/observation/trace-detail';
 import { traceEventDetail, traceEventTitle, type TraceSpawnedChild } from '@/lib/modules/observation/trace-event-detail';
 import { cn } from '@/lib/shared/utils';
@@ -80,7 +80,11 @@ export function TraceSpanDetails({ span, duration, source, modelEvent, spawnedCh
     : t('observation.trace-timeline.task-iteration', { number: iteration });
   const startClock = formatClockMs(span.startTimeUnixNano);
   const endClock = formatClockMs(span.endTimeUnixNano);
-  const displayedDuration = spawnedChild?.duration === undefined ? duration : formatDurationMs(spawnedChild.duration, localeTag);
+  const displaySource = spanText(span.attributes['agent_insight.display_source']);
+  const originalTrace = spanText(span.attributes['agent_insight.native.trace_id']);
+  const originalSpan = spanText(span.attributes['agent_insight.native.span_id']);
+  const displayedDuration = spawnedChild?.duration === undefined || span.attributes['agentteam.task.id']
+    ? duration : formatDurationMs(spawnedChild.duration, localeTag);
   return <section aria-label={t('observation.trace-timeline.step-details')} className="min-h-0 min-w-0"
     style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
     <header style={{ padding: '0.75rem 1rem 0.625rem', borderBottom: '1px solid var(--border)', flexShrink: 0 }}>
@@ -97,7 +101,13 @@ export function TraceSpanDetails({ span, duration, source, modelEvent, spawnedCh
         {event.status && !event.failure && <span className="inline-flex items-center gap-1 text-success font-semibold">
           <span className="size-1.5 rounded-full bg-success" />{event.status}
         </span>}
-        {!projectedRecovery && <TraceSpanIdentifier label={event.callId ? 'Tool Call ID' : 'Span ID'} value={event.callId ?? span.spanId} />}
+        {!projectedRecovery && <TraceSpanIdentifier
+          label={displaySource ? t('traceAgent.sourceSpan') : event.callId ? 'Tool Call ID' : 'Span ID'}
+          value={displaySource ?? event.callId ?? span.spanId} />}
+        {originalTrace && originalSpan && /^[a-f0-9]{32}$/.test(originalTrace) && /^[a-f0-9]{16}$/.test(originalSpan) &&
+          <Link prefetch={false} className="text-primary hover:underline" href={'/trace/' + originalTrace + '?spanId=' + originalSpan}>
+            {t('traceAgent.originalSpan')} ↗
+          </Link>}
       </div>
     </header>
     <div className="min-h-0 overscroll-contain" style={{ flex: 1, overflowY: 'scroll', padding: '0.875rem 1rem', display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
@@ -134,9 +144,13 @@ export function TraceEventBody({ span, title, event = traceEventDetail(span), sp
   const eventTitle = title ?? traceEventTitle(span, event) ?? t('observation.trace-workspace.untitled-span');
 
   const hasOutput = typeof event.output === 'string' ? Boolean(event.output.trim()) : event.output != null;
+  const claimCalls = span.attributes['agentteam.task.claim_calls'];
   return <>
+    {span.attributes['agent_insight.skill.owner_unresolved'] === true &&
+      <p className="text-xs text-foreground-muted">{t('traceAgent.pendingSkill')}</p>}
     {event.failure && <SpanErrorBlock failure={event.failure} reason={event.reason} exitCode={event.exitCode} hasOutput={hasOutput} />}
     {event.input != null && <TracePayload title={inputLabel} value={event.input} modalTitle={`${eventTitle} — ${inputLabel}`} />}
+    {event.kind === 'task' && Array.isArray(claimCalls) && <TracePayload title={t('traceAgent.claimCalls')} value={claimCalls} />}
     {event.output != null && <TracePayload title={outputLabel} value={event.output} modalTitle={`${eventTitle} — ${outputLabel}`} />}
     {spawnedChild ? <SpawnedChildSummary child={spawnedChild} spanHref={spanHref} select={select} /> : dispatched ? (
       <div style={{ fontSize: '0.8125rem', color: 'var(--foreground-muted)', padding: '0.75rem', background: 'var(--background-secondary)', border: '1px solid var(--border)', borderRadius: 6 }}>
@@ -144,7 +158,7 @@ export function TraceEventBody({ span, title, event = traceEventDetail(span), sp
       </div>
     ) : !event.failure && event.input == null && event.output == null && (
       <div style={{ fontSize: '0.8125rem', color: 'var(--foreground-muted)', textAlign: 'center', paddingTop: '2rem' }}>
-        {t('traceEvent.empty')}
+        {t(historyOnly(span) ? 'traceAgent.historyEmpty' : 'traceEvent.empty')}
       </div>
     )}
   </>;

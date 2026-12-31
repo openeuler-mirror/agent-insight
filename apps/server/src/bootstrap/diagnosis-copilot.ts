@@ -1,3 +1,4 @@
+import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import type { AgentRuntime } from '../../../../packages/core/foundation/agent-runtime/interfaces/agent-runtime';
 import type { CallContext, WorkspaceContext } from '../../../../packages/core/foundation/common/context/call-context';
 import type { TransactionRunner } from '../../../../packages/core/foundation/storage/interfaces/transactional/session';
@@ -95,6 +96,10 @@ export function composeDiagnosisCopilot(options: {
           retest = await options.retest(owner, candidate);
         } catch (error) {
           owner.signal?.throwIfAborted();
+          if (error instanceof ApplicationError && error.definition.code === 'OPTIMIZATION_TEAM_RETEST_REQUIRED') {
+            await append({ kind: 'behavior', status: 'skipped', reason: 'no-source' });
+            return { draft, candidate: { ...candidate, hasRetestableSource: false } } satisfies DiagnosisOutcome;
+          }
           const failure = options.reportRetestError(error, owner, task.id);
           await append({ kind: 'behavior', status: 'failed', error: failure });
           return { draft, candidate: { ...candidate, status: 'retest_failed', retestError: failure } } satisfies DiagnosisOutcome;

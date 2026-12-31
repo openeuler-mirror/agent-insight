@@ -1,7 +1,8 @@
+import { isEnterpriseEvaluationAgent, isTeamExecution, availableTeams, matchesTeamAsset } from '../../foundation/device-protocol/evaluation-execution';
 import type { AppError } from '../../foundation/common/errors/app-error';
 import type { ErrorCategory } from '../../foundation/common/errors/error-code';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import { ordinaryExecutionLimits, type ExperimentDraft, type ScoreExperimentCase } from '../interfaces/experiment-service';
+import { ordinaryExecutionLimits, type ExperimentDraft, type ExperimentDeviceAgent, type ExperimentDeviceTarget, type ExperimentPlan, type ScoreExperimentCase } from '../interfaces/experiment-service';
 import type { ExperimentWatchScope } from '../interfaces/experiment-agent-identity';
 import type { EvaluatorRunSettings } from '../interfaces/evaluation-service';
 
@@ -18,7 +19,42 @@ export function experimentError(code: string, category: ErrorCategory, safeMessa
   return new ApplicationError({ code, category, safeMessage, retryable }, { cause });
 }
 
+/** Snapshot reads also wrap malformed bundles. Only a confirmed transient storage failure is recoverable. */
+export function isTemporaryTraceError(error: unknown) {
+  if (!(error instanceof ApplicationError) || !error.definition.retryable) return false;
+  const cause = error.definition.code === 'EXPERIMENT_EVIDENCE_UNAVAILABLE' ? error.cause : error;
+  if (!(cause instanceof ApplicationError)) {
+    // The filesystem artifact store can surface a native error during open or streaming.
+    return cause instanceof Error && 'code' in cause && typeof cause.code === 'string' &&
+      ['EAGAIN', 'EBUSY', 'EMFILE', 'ENFILE', 'ESTALE', 'ETIMEDOUT'].includes(cause.code);
+  }
+  return cause.definition.retryable &&
+    (cause.definition.category === 'unavailable' ||
+      cause.definition.category === 'conflict' && cause.definition.code === 'TRACE_INDEXING');
+}
+
 export const invalidExperimentPlan = () => experimentError('EXPERIMENT_INVALID_PLAN', 'invalid-input', '请检查实验名称、数据版本、评估器和用例映射。');
+
+// Both a new experiment and a frozen replay must be runnable on the selected device.
+export function validateExperimentTarget(plan: Extract<ExperimentPlan, { mode: 'device_execute_then_score' }>,
+  agents: readonly ExperimentDeviceAgent[], caseCount: number, requiresFaultInjection = false) {
+  const { clientId, platform, agent, model } = plan.deviceSelection;
+  const matchesTarget = (item: ExperimentDeviceTarget) => item.targetKey === plan.executionTarget &&
+    item.clientId === clientId && item.platform === platform && item.agent === agent;
+  const candidate = agents.find(entry => entry.targets.some(matchesTarget));
+  const target = candidate?.targets.find(matchesTarget);
+  if (!target?.supportsGenericTrace || (plan.collaboration && !matchesTeamAsset(target.teamAssets, plan.collaboration.assetRef)) || (requiresFaultInjection && !target.supportsFaultInjection) ||
+      (model && !target.models.some(item => item.id === model))) {
+    throw experimentError('EXPERIMENT_DEVICE_TARGET_UNAVAILABLE', 'invalid-input', '所选设备、Agent 或模型当前不可用于实验执行。');
+  }
+  if (plan.collaboration && target.teamSync && target.teamSync[plan.collaboration.assetRef.kind].state !== 'ready') {
+    throw experimentError('EXPERIMENT_TEAM_CATALOG_PENDING', 'unavailable', '团队目录正在重新同步，请稍后提交。', true);
+  }
+  if (plan.collaboration && (availableTeams(target.teamQuota) ?? Infinity) < caseCount) {
+    throw experimentError('EXPERIMENT_TEAM_CAPACITY', 'invalid-input', '企业版剩余团队名额不足以运行所选用例。');
+  }
+  return { candidate, target };
+}
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalidExperimentPlan();
@@ -123,6 +159,7 @@ export function parseExperimentDraft(value: unknown): ExperimentDraft {
   const body = object(value);
   const name = experimentName(body.name);
   const plan = object(body.plan);
+  if (plan.collaboration !== undefined && plan.mode !== 'device_execute_then_score') throw invalidExperimentPlan();
   if (plan.agentVersion !== undefined && plan.mode !== 'device_execute_then_score') throw invalidExperimentPlan();
   if (plan.mode !== 'score_only' && (plan.watch !== undefined || plan.comparison !== undefined)) throw invalidExperimentPlan();
   const evaluators: { key: string; version: string }[] = [];
@@ -152,11 +189,14 @@ export function parseExperimentDraft(value: unknown): ExperimentDraft {
   }
   if (plan.mode === 'device_execute_then_score') {
     const selected = object(plan.deviceSelection);
+    const team = plan.collaboration;
+    if (team !== undefined && (!isTeamExecution(team) || selected.platform !== 'openjiuwen' ||
+        typeof selected.agent !== 'string' || !isEnterpriseEvaluationAgent(selected.agent))) throw invalidExperimentPlan();
     if (Object.keys(selected).some(key => !['clientId', 'platform', 'agent', 'model'].includes(key))) throw invalidExperimentPlan();
     const model = selected.model === '' || selected.model === undefined ? undefined :
       match(selected.model, selected.platform === 'openjiuwen' ? /^[^\x00-\x1f\x7f]{1,256}$/ : /^[A-Za-z0-9_-]+\/[A-Za-z0-9_.:/-]+$/);
     if (model && model.length > 256) throw invalidExperimentPlan();
-    return { name, plan: { ...assets, dataset: datasetVersion(plan.dataset), mode: plan.mode, executionTarget: match(plan.executionTarget, evaluatorPart), ...limits, ...executionCaseIds(plan.caseIds), deviceSelection: {
+    return { name, plan: { ...assets, dataset: datasetVersion(plan.dataset), mode: plan.mode, executionTarget: match(plan.executionTarget, evaluatorPart), ...limits, ...executionCaseIds(plan.caseIds), ...(team && { collaboration: team }), deviceSelection: {
       clientId: match(selected.clientId, /^[A-Za-z0-9_-]{1,128}$/),
       platform: match(selected.platform, evaluatorPart), agent: match(selected.agent, evaluatorPart),
       ...(model && { model }),

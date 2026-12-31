@@ -17,6 +17,7 @@
 'use client';
 
 import Link from 'next/link';
+import { createObservationClient } from '@/lib/api/modules/observation/observation';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Button } from '@/components/shared/ui/button';
@@ -64,6 +65,7 @@ export function useCaseDiagnosisSelection(results: readonly CaseScore[], busy: b
   return { scores, selectedScores, selection, full: selectedScores.length >= maxDiagnosisResults };
 }
 const api = createEvaluationClient();
+const observation = createObservationClient();
 const management = createExperimentManagementApi();
 const card = { background: 'var(--card-bg)', border: '1px solid var(--card-border)', borderRadius: 10 } as const;
 const action = {
@@ -312,7 +314,33 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embedd
         </span>}
         <span className="flex-1" />
         {detail && <>
-          {(!nativeWorkbench || detail.row?.comparisonSide) && <button type="button" style={action} disabled={running || operation.busy} className="disabled:opacity-50"
+          {plan?.mode === 'device_execute_then_score' && plan.collaboration && traceIds.length === 1 &&
+            plan.evaluators.every(e => ['preset-team-checks', 'preset-team-valid-ids'].includes(e.key)) &&
+            <button type="button" style={action} disabled={running || operation.busy} className="disabled:opacity-50"
+              onClick={() => {
+                const traceId = traceIds[0];
+                void operation.run('team-rescore-' + traceId, async (signal, key) => {
+                  const trace = await observation.detail(projectId, traceId, signal);
+                  const root = trace.spans.find(span => span.spanId === trace.rootSpanId);
+                  if (trace.indexing || !root || root.attributes['evaluation.case_id'] !== caseId ||
+                    root.attributes['openjiuwen.execution.subject.kind'] !== 'team_leader') {
+                    setNotice(t('team.snapshotNotReady'));
+                    return;
+                  }
+                  if (signal.aborted || !window.confirm(t('team.snapshotConfirm', { revision: trace.revision.slice(0, 12) }))) return;
+                  const { dataset, evaluators, evaluatorSettings, evaluatorDefaults } = plan;
+                  const created = await api.createExperiment(projectId, {
+                    name: (t('team.rescore') + ' · ' + caseId + ' · ' + trace.revision.slice(0, 8)).slice(0, 80),
+                    plan: { mode: 'score_only', dataset, evaluators, evaluatorSettings, evaluatorDefaults,
+                      evidence: [{ caseId, traceId, revision: trace.revision, spanId: root.spanId }] },
+                  }, key, signal);
+                  await api.startExperiment(projectId, created.id, key + '-start', signal);
+                  if (!signal.aborted) router.push('/experiments/' + encodeURIComponent(created.id));
+                });
+              }}>{t('team.rescore')}</button>}
+          {!nativeWorkbench && detail.experiment.state === 'cancelled' && plan?.mode === 'device_execute_then_score' && plan.collaboration
+            ? <Link style={action} href={'/experiments/new?reuseFrom=' + encodeURIComponent(id)}>{t('team.reuseCancelled')}</Link>
+            : (!nativeWorkbench || detail.row?.comparisonSide) && <button type="button" style={action} disabled={running || operation.busy} className="disabled:opacity-50"
             onClick={() => {
               setNotice('');
               void operation.run('retry', async (signal, key) => {
@@ -336,6 +364,9 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embedd
               });
             }}>{t('evaluation.experimentManagement.removeCase')}</button>}
         </>}
+        {plan?.mode === 'device_execute_then_score' && plan.collaboration && <span className="text-xs text-primary">
+          {t('team.cluster')} · {t(plan.collaboration.assetRef.kind === 'agent_group' ? 'team.group' : 'team.skill')} · {plan.collaboration.assetRef.name}
+        </span>}
         {detail?.row?.progress?.traceLinkPending && <span className="text-xs text-foreground-muted">
           {t('evaluation.experimentWorkspace.traceLinkPending')}
         </span>}
@@ -349,7 +380,7 @@ export function ExperimentCaseDetail({ projectId, id, caseId, returnPage, embedd
           const span = spanId ? '?' + new URLSearchParams({ spanId }) : '';
           return <Link key={traceId} href={'/trace/' + encodeURIComponent(traceId) + span}
             style={{ fontSize: 12, color: 'var(--primary)', textDecoration: 'none' }}>
-            {t(nativeWorkbench ? 'evaluation.experimentWorkspace.viewExecutionTrace' : 'evaluation.experimentWorkspace.viewTrace')} →
+            {t(plan?.mode === 'device_execute_then_score' && plan.collaboration ? 'team.trace' : nativeWorkbench ? 'evaluation.experimentWorkspace.viewExecutionTrace' : 'evaluation.experimentWorkspace.viewTrace')} →
           </Link>;
         })}
         {(onBack || error !== undefined) && <Button variant="outline" size="sm" onClick={refreshCase}>{t('evaluation.experimentCaseDetail.refresh')}</Button>}

@@ -59,7 +59,7 @@ export interface ObservationOperations {
     receiptId: string; sequenceId: string; contentDigest: string; spans: readonly ObservationSpan[];
   }, void>;
   'observation.read-spans': StorageOperation<'analytical-query', 'workspace', {
-    traceIds: readonly string[]; receiptIds: readonly string[];
+    traceIds: readonly string[]; receiptIds: readonly string[]; boundedTeamView?: boolean;
   }, ObservationSpan[]>;
   'observation.span-page': StorageOperation<'analytical-query', 'workspace', {
     traceId: string; receiptIds: readonly string[]; masked: readonly string[]; revision: string; limit: number;

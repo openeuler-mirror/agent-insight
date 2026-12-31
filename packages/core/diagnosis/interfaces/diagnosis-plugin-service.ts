@@ -69,6 +69,8 @@ export interface DiagnosisPluginHost {
 export interface DiagnosisPlugin {
   readonly descriptor: DiagnosisPluginDescriptor;
   readonly supportsSavedScan?: boolean;
+  /** Derive missing links for an already published result using only artifacts frozen with this run. */
+  restoreLinks?(result: DiagnosisPluginResult, read: (key: string) => Promise<unknown>): Promise<DiagnosisPluginResult | undefined>;
   analyze(context: WorkspaceContext, input: DiagnosisPluginInput, host: DiagnosisPluginHost): Promise<DiagnosisPluginResult>;
 }
 export interface DiagnosisPluginRegistry {

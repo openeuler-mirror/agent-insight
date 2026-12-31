@@ -56,6 +56,11 @@ function gateway(options: Options, context: WorkspaceContext, items: readonly Gr
         case 'evidence':
           if (input.trajectory) return reader.read(context, input.trajectory, args[0] ?? undefined);
           break;
+        case 'teamEvidence':
+          if (!pinned && item.ref.key === 'preset-team-checks' && input.trajectory) {
+            return reader.readTeam?.(context, input.trajectory);
+          }
+          break;
         case 'bundle': {
           const ref = pinned?.skills?.find(skill => skill.bundle?.digest === args[0])?.bundle;
           if (ref) return read(context, options.artifacts, ref, maxSkillRequestBytes);

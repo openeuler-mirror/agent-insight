@@ -120,7 +120,7 @@ export type ExperimentPlan = BenchmarkPlan | (ExperimentPlanBase & (
       | { dataset?: ExperimentDatasetRef; sourceAgent?: never; watch?: never; comparison: ExperimentTraceAgent & { modelA: string; modelB: string }; comparisonPairs?: ExperimentComparisonPair[] }
     ))
   | (ExperimentExecutionPlan & { mode: 'execute_then_score' })
-  | (ExperimentExecutionPlan & { mode: 'device_execute_then_score'; deviceSelection: DeviceSelection; agentVersion?: AgentEvaluationVersionRef; agentLabel?: string })
+  | (ExperimentExecutionPlan & { mode: 'device_execute_then_score'; collaboration?: import('../../../../../../../packages/core/evaluation/interfaces/experiment-service').TeamExecution; deviceSelection: DeviceSelection; agentVersion?: AgentEvaluationVersionRef; agentLabel?: string })
 ));
 
 export interface ExperimentDraft {

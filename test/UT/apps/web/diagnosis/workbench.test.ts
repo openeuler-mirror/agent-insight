@@ -75,3 +75,91 @@ test('a cancelled generic task keeps completed stages and marks its interrupted 
  const snapshot=buildDiagnosisWorkbench(run,{}, {},'/runs/example',text);
  assert.deepEqual(snapshot.stages.map(stage=>stage.state),['completed','cancelled']);assert.equal(snapshot.panels[1].kind,'message');
 });
+
+test('team diagnoses link only unambiguous executions to individual Skill findings', async () => {
+  const { isTeamDiagnosis } = await import('../../../../../apps/web/src/lib/modules/diagnosis/team-optimization');
+  const one = { name: 'a', version: 1, digest: 'abc' };
+  const two = { ...one, version: 2, digest: 'def' };
+  const issue = { explanation: 'label', code: 'test', skill: one, evidence: [{ traceId: 'trace',
+    artifact: { id: 'abc', revision: '1', digest: 'abc' } }] };
+  const run: DiagnosisRun = { id: 'run', state: 'completed',
+    capabilities: { skillOptimization: { available: true, eligibleFindings: [0, 1, 3] } },
+    findings: [issue, issue, { ...issue, skill: two }, { ...issue, evidence: [] }] };
+  assert.equal(isTeamDiagnosis(run), false);
+  const report = generic(1);
+  report.capabilities = { ...run.capabilities!, skillVerification: { executionId: 'trace' } };
+  assert.equal(isTeamDiagnosis(report), false, 'a single Agent can still run independent verification');
+  report.protocol!.stages[0].details = { executionScope: 'team' };
+  assert.equal(isTeamDiagnosis(report), true, 'team run with no recorded Skill');
+  delete report.protocol!.stages[0].details;
+  report.protocol!.result!.report.payload = { teamSkills: [
+    { name: 'audit', agent: 'auditor', leader: false, traceId: 'trace', spanId: 'span', checks: [] },
+  ] };
+  assert.equal(isTeamDiagnosis(report), true, 'expert group without a leader Skill');
+  report.protocol!.result!.report.payload = { teamSkills: [] };
+  assert.equal(isTeamDiagnosis(report), true, 'empty team report');
+  delete report.protocol!.result;
+  report.protocol!.binding.descriptor.ref = { key: 'team-evidence', version: '1' };
+  assert.equal(isTeamDiagnosis({ ...report, state: 'running' }), true);
+  const archived: DiagnosisRun = { ...run, contexts: [{ schema: { type: 'experiment-case', version: '1' }, value: {
+    experimentId: 'e', caseId: 'c', inputHash: 'hash', input: '', actualOutput: '', referenceOutput: null,
+    interactionCount: 0, results: [{ id: 'r', evaluator: 'preset-team-checks', score: 0 }],
+  } }] };
+  assert.equal(isTeamDiagnosis(archived), true, 'legacy case with team scoring only');
+  const { diagnosisSkillGroups } = await import('../../../../../apps/web/src/lib/modules/diagnosis/diagnosis-navigation');
+  const row = { name: 'a', agent: 'auditor', leader: false, traceId: 'trace', spanId: 'load', executionSpanId: 'exec',
+    baseline: one, checks: [{ status: 'failed', finding: 1 }] };
+  const team = Object.assign(generic(1), archived);
+  team.protocol!.result!.report.payload = { teamSkills: [row] };
+  team.findings = [issue, { ...issue, code: 'TEAM_RULE_2', explanation: 'Check the receipt' }];
+  assert.deepEqual(diagnosisSkillGroups(team).map(g => g.href), [
+    '/skill-opt/a/1?diagnosis=run&finding=0', '/skill-opt/a/1?diagnosis=run&finding=1']);
+  const reportView = buildDiagnosisWorkbench(team, {}, {}, '/', text).panels.find(panel => panel.kind === 'findings');
+  assert.equal(reportView?.report.findings[1].skillGroup?.member, 'auditor');
+  for (const traceId of ['trace', 'other-trace']) {
+    team.protocol!.result!.report.payload = { teamSkills: [row, { ...row, traceId, executionSpanId: 'second' }] };
+    assert.deepEqual(diagnosisSkillGroups(team), []);
+  }
+  assert.deepEqual(diagnosisSkillGroups(archived), []);
+  team.protocol!.result!.report.payload = { teamSkills: [row] };
+  assert.deepEqual(diagnosisSkillGroups({ ...team, state: 'running' }), []);
+  team.protocol!.result!.report.payload = { teamSkills: [{ ...row, baseline: two }] };
+  assert.deepEqual(diagnosisSkillGroups(team), []);
+});
+
+test('cluster report splits a single root cause into member-specific optimization links, retaining unresolved advice', () => {
+  const run = Object.assign(generic(1), legacy());
+  const rows = ['dispatch', 'check'].map((name, i) => ({
+    name, baseline: { name, version: 1, digest: 'sha256:' + String(i).repeat(64) },
+    agent: i ? 'auditor' : 'team-leader', leader: !i, traceId: 't', spanId: 'load-' + i, checks: [],
+  }));
+  const actions = [
+    { dimension: 'skill', action: 'Fix dispatch' }, { dimension: 'harness', action: 'Check delivery' },
+    { dimension: 'skill', action: 'Fix check' }, { dimension: 'skill', action: 'Unverified load' },
+  ];
+  run.findings = [{ code: '2:exec.logic_error', explanation: finding.name, evidence: [] },
+    ...rows.map((row, i) => ({ code: 'TEAM_ACTION_0_' + i * 2, explanation: finding.name, evidence: [],
+      correctionGuidance: actions[i * 2].action, skill: row.baseline }))];
+  run.protocol!.result!.report.payload = { teamSkills: rows,
+    teamActions: [{ source: 0, finding: 1, actions: [0] }, { source: 0, finding: 2, actions: [2] }] };
+  const render = (eligibleFindings: number[]) => {
+    run.capabilities = { skillOptimization: { available: true, eligibleFindings } };
+    const output = [{ step_index: 2, fm_list: [{ ...finding, fix: { ...finding.fix, actions } }] }];
+    const panel = buildDiagnosisWorkbench(run, { ...artifacts, output }, {}, '/runs/r', text).panels[2];
+    assert.ok(panel.kind === 'findings');
+    assert.equal(panel.report.findings.length, 1);
+    const repair = panel.report.findings[0].sections[2].block;
+    assert.ok(repair.kind === 'fix');
+    return repair;
+  };
+  const block = render([1, 2]);
+  assert.deepEqual(block.teamSuggestions?.map(({ group, actions }) => [group.member, group.href, actions]), [
+    ['leader', '/skill-opt/dispatch/1?diagnosis=' + run.id + '&finding=1', ['Fix dispatch']],
+    ['auditor', '/skill-opt/check/1?diagnosis=' + run.id + '&finding=2', ['Fix check']],
+  ]);
+  assert.equal(block.needsTeamEvidence, true);
+  assert.deepEqual(block.actions.map(a => a.text), ['Check delivery', 'Unverified load']);
+  assert.deepEqual(render([1]).actions.map(a => a.text), ['Check delivery', 'Fix check', 'Unverified load']);
+  actions[2].action = 'Mismatched guidance';
+  assert.equal(render([1, 2]).teamSuggestions?.length, 1);
+});

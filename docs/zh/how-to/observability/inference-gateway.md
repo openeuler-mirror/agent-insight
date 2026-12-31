@@ -4,6 +4,8 @@
 
 适用于 OpenCode 和 Qoder CN CLI。安装采集器时准备网关组件，模型地址保持原样。只有需要关联推理请求时才启用。先在项目中用原配置跑通一次模型请求，关闭正在使用这份配置的 Agent。
 
+安装 OpenCode 采集器时可加 `--model-proxy enable`（Windows 在安装器 URL 追加 `&model-proxy=enable`）启用全局配置的转发。项目配置仍需在项目目录手工启用，见[客户端安装](../platform/client-install.md)。
+
 ## 显式启用
 
 在 Agent 项目目录执行对应命令。以下以 OpenCode 为例。只启用 Qoder CN CLI 时把 `opencode` 改成 `qoder`，同时启用用 `opencode,qoder`。修改过 `AGENT_INSIGHT_HOME` 时使用实际路径。

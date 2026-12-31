@@ -213,6 +213,38 @@
         }
       }
     },
+    "/v1/projects/{projectId}/optimization/team-plans": {
+      "parameters": [
+        { "name": "projectId", "in": "path", "required": true, "schema": { "type": "string", "minLength": 1 } }
+      ],
+      "get": {
+        "operationId": "listTeamOptimizationPlans",
+        "x-implementation-status": "implemented",
+        "summary": "只读查询集群诊断下当前用户最近 200 份历史计划",
+        "parameters": [
+          { "name": "diagnosisId", "in": "query", "required": true, "schema": { "type": "string", "minLength": 1 } }
+        ],
+        "responses": {
+          "200": {
+            "description": "按更新时间倒序返回审阅所需的计划输入",
+            "content": { "application/json": { "schema": {
+              "type": "object", "required": ["plans"],
+              "properties": { "plans": { "type": "array", "items": {
+                "type": "object", "required": ["id", "name", "version", "skill", "selection", "updatedAt"],
+                "properties": {
+                  "id": { "type": "string" }, "name": { "type": "string" },
+                  "version": { "type": "integer", "minimum": 1 }, "updatedAt": { "type": "string", "format": "date-time" },
+                  "skill": { "$ref": "#/components/schemas/Asset" },
+                  "selection": { "$ref": "#/components/schemas/Proposal/properties/selection" }
+                }
+              } } }
+            } } }
+          },
+          "400": { "$ref": "#/components/responses/Problem" },
+          "404": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/projects/{projectId}/optimization/candidates": {
       "post": {
         "operationId": "OptimizationService_propose",

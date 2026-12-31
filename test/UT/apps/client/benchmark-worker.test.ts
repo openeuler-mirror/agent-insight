@@ -201,6 +201,16 @@ test('installs Harbor only during enrollment and gates only Benchmark on Docker'
   assert.ok(fromNative);
   assert.equal((await fromNative(signal)).python, python);
   assert.equal(await readFile(installs, 'utf8'), 'install\ninstall\n');
+
+  // A busy device can still run ordinary and team Trials when imports exceed five seconds.
+  await writeFile(python, script(`
+    if (!process.argv.at(-1).includes('from harbor.trial.trial import Trial')) process.exit(1);
+    setTimeout(() => console.log('ok'), 5200);
+  `));
+  assert.equal(await findNativePython(fresh, AbortSignal.timeout(20_000), legacy), python);
+  await assert.rejects(findNativePython(fresh, AbortSignal.timeout(100), legacy), { name: 'TimeoutError' });
+  await writeFile(python, script('process.exit(1)'));
+  assert.equal(await findNativePython(fresh, AbortSignal.timeout(5000), legacy), undefined);
 });
 
 test('cancelling enterprise preparation also stops the running Rail child', { skip: process.platform === 'win32' }, async t => {

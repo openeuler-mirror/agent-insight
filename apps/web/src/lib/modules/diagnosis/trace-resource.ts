@@ -1,7 +1,7 @@
 import { requestResponse } from '../../api/shared/json-request';
 import { buildTracePortrait } from './trace-portrait';
 import { signalNames, type Artifacts } from './presentation';
-import type { TraceBundleV1 } from './portable-trace';
+import { diagnosisTreeSnapshot, type TraceBundleV1 } from './portable-trace';
 /** Reads standardized frozen trace artifacts for the shared trace view. */
 export async function fetchDiagnosisTraceData(input: string, init?: RequestInit): Promise<Response> {
     const url = new URL(input, 'http://platform.local');
@@ -12,8 +12,7 @@ export async function fetchDiagnosisTraceData(input: string, init?: RequestInit)
     const source = await artifact<TraceBundleV1>('source');
     let data: unknown;
     if (url.searchParams.has('tree')) {
-        data = { executionId: source.rootExecutionId, source: { timestamp: source.executions[0]?.execution.timestamp }, sourceExecutionIds: source.executions.map(n => n.execution.id),
-            interactions: source.executions.flatMap(n => (n.session?.interactions ?? []).map(raw => ({ ...raw as object, ...(n.execution.id !== source.rootExecutionId && { subagent_session_id: n.execution.taskId }) }))) };
+        data = diagnosisTreeSnapshot(source);
     }
     else {
         const trajectory = await artifact<NonNullable<Artifacts['trajectory']>>('trajectory');

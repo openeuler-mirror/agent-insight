@@ -7,6 +7,8 @@ import type { DiagnosisTaskService } from '../../../../packages/core/diagnosis/i
 import { createDiagnosisPointReader, createSourceVerification } from '../../../../packages/core/optimization/application/source-verification';
 import { createTraceSkillReviews } from '../../../../packages/core/evaluation/application/trace-skill-reviews';
 import { isOrdinaryExperimentId } from '../../../../packages/core/evaluation/validation/experiment-input';
+import { createTeamReplay } from '../../../../packages/core/evaluation/application/team-replay';
+import type { ExperimentRecords } from '../../../../packages/core/evaluation/interfaces/internal/experiment-records';
 import { createSourceReplay } from '../../../../packages/core/evaluation/application/optimization-source';
 import type { EvaluationTaskTransactionalRecords } from '../../../../packages/core/evaluation/interfaces/internal/evaluation-task-records';
 import { scanWorkbenchStatic } from '../../../../packages/core/evaluation/application/workbench-static-check';
@@ -35,11 +37,13 @@ function snapshots(candidate: StoredCandidate) {
 
 export function composeOptimizationCandidates(options: {
   records: CandidateTransactionalRecords;
+  plans: NonNullable<SkillCandidateOptions['plans']>;
   tasks: EvaluationTaskTransactionalRecords;
   workbench: WorkbenchRecords;
   datasets: Pick<import('../../../../packages/core/evaluation/interfaces/dataset-service').DatasetService, 'create'>;
   skillTargets: import('../../../../packages/core/evaluation/interfaces/internal/workbench-native').WorkbenchDeviceExecution['targets'];
-  experiments: Pick<ExperimentService, 'report'>;
+  experiments: Pick<ExperimentService, 'report'> & Partial<Pick<ExperimentService, 'start' | 'cancel' | 'listDeviceExecutionTargets'>>;
+  ordinaryRecords?: Pick<ExperimentRecords, 'create' | 'findCreate'>;
   readExperimentPlan(context: WorkspaceContext, id: string): Promise<FrozenExperimentPlan>;
   readTrace(context: WorkspaceContext, id: string): Promise<ObservationTraceDetail>;
   catalog: SkillCatalogRecords;
@@ -52,9 +56,16 @@ export function composeOptimizationCandidates(options: {
 }) {
   const { comparison, tasks, runtime } = options;
   type FrozenProof = { snapshots: ReturnType<typeof snapshots>; plan: BehaviorComparison };
+  function requireSingleAgent(plan: FrozenExperimentPlan) {
+    if (plan.mode === 'device_execute_then_score' && plan.collaboration) {
+      throw error('TEAM_RETEST_REQUIRED', 'Compare the complete team on the original device. A single Skill runtime cannot verify this experiment.');
+    }
+  }
   async function source(context: WorkspaceContext, id: string, name: string, version: number): Promise<BehaviorComparison> {
+    const plan = id.startsWith('wb-native-exp-') ? undefined : await options.readExperimentPlan(context, id);
+    if (plan) requireSingleAgent(plan);
     if (!runtime) throw error('CANDIDATE_RUNTIME_REQUIRED', 'Configure a Skill-capable runtime before comparison.', 'unavailable');
-    if (id.startsWith('wb-native-exp-')) {
+    if (!plan) {
       const prior = await options.workbench.getExperiment(context, id);
       const pinned = prior.cases.filter(row => row.state === 'completed' && row.results.some(result => result.status === 'scored'));
       if (prior.asset.name !== name || prior.asset.version !== version || prior.trigger || !pinned.length ||
@@ -65,7 +76,6 @@ export function composeOptimizationCandidates(options: {
       return { cases, evaluators: prior.evaluators, runtimeVersion: prior.runtime?.version ?? runtime.version, sourceId: id };
     }
     const report = await options.experiments.report(context, id);
-    const plan = await options.readExperimentPlan(context, id);
     if (report.experiment.state !== 'completed' || !report.results.some(row => row.status === 'scored') ||
       plan.mode === 'execute_then_score' && plan.executionTarget !== runtime.key) {
       throw error('CANDIDATE_SOURCE_INVALID', 'The source experiment does not have completed results from a compatible runtime.');
@@ -122,6 +132,7 @@ export function composeOptimizationCandidates(options: {
     readProof,
     records: options.records, runtime: {
       ...sourceReplay,
+      team: createTeamReplay(options),
       diagnosisSource: (context, id, asset) => isOrdinaryExperimentId(id)
         ? traceReviews.diagnosisSource(context, id, asset) : sourceReplay.diagnosisSource(context, id),
       source: (context, id, asset) => asset && isOrdinaryExperimentId(id)
@@ -135,6 +146,12 @@ export function composeOptimizationCandidates(options: {
     },
   });
   const candidates = createSkillCandidates({
+    plans: options.plans, proposeFromExperiments: verification.proposeFromExperiments,
+    async assertSingleAgentSource(context, candidate) {
+      if (candidate.requiresTeamRetest) throw error('TEAM_RETEST_REQUIRED', 'Start a new Skill optimization from the original diagnosis.');
+      const id = candidate.sourceExperimentId;
+      if (id && !id.startsWith('wb-native-exp-')) requireSingleAgent(await options.readExperimentPlan(context, id));
+    },
     catalog: options.catalog, records: options.records, diagnose: options.diagnose,
     inspect: scanWorkbenchStatic,
     generate,

@@ -1,3 +1,4 @@
+import { isTeamDiagnosis, teamFindingOwner } from './team-optimization';
 import { getSafeLoginReturnTo } from '../../api/modules/project-auth/login';
 import type { DiagnosisRun } from '../../api/modules/diagnosis/diagnosis';
 
@@ -34,6 +35,7 @@ export interface DiagnosisSkillGroup {
   version: number;
   digest: string;
   href: string;
+  member?: string;
   suggestions: { findingIndex: number; title: string; guidance?: string }[];
 }
 
@@ -49,10 +51,15 @@ export function diagnosisSkillGroups(run: DiagnosisRun): DiagnosisSkillGroup[] {
     if (!title) continue;
     const guidance = finding.correctionGuidance?.trim();
     const { name, version, digest } = skill;
-    const key = JSON.stringify([name, version, digest]);
+    const team = isTeamDiagnosis(run);
+    const owner = team && teamFindingOwner(run, index);
+    if (team && !owner) continue;
+    const key = JSON.stringify([name, version, digest, ...(team ? [index] : [])]);
     const group: DiagnosisSkillGroup = groups.get(key) ?? {
       name, version, digest, suggestions: [],
-      href: '/skill-opt/' + encodeURIComponent(name) + '/' + version + '?' + new URLSearchParams({ diagnosis: run.id }),
+      ...(owner && { member: owner.member }),
+      href: '/skill-opt/' + encodeURIComponent(name) + '/' + version + '?' +
+        new URLSearchParams({ diagnosis: run.id, ...(team && { finding: String(index) }) }),
     };
     group.suggestions.push({ findingIndex: index, title, ...(guidance && guidance !== title && { guidance }) });
     groups.set(key, group);

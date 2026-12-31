@@ -235,6 +235,9 @@ export function ExperimentDetail({ projectId, id, initialCasePage, embedded }: {
     (plan.mode === 'score_only' ? plan.evidence.length : plan.caseIds?.length);
   const assetVersions = (datasetName?: string) => <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3 text-xs">
     <span className="text-foreground-muted">{t('evaluation.experimentWorkspace.selectedAssetVersions')}</span>
+    {devicePlan?.collaboration && <span className="rounded bg-primary-subtle px-2 py-1 text-primary">
+      {t('team.cluster')} · {t(devicePlan.collaboration.assetRef.kind === 'swarm_skill' ? 'team.skill' : 'team.group')} · {devicePlan.collaboration.assetRef.name} · {devicePlan.collaboration.assetRef.version || t('team.unknown')}
+    </span>}
     {experiment.skill && <span className="ai-badge ai-badge-gr">{experimentSkillLabel(experiment, t('evaluation.flow.disabledSkill'))}</span>}
     {agentVersion && <span className="ai-badge ai-badge-gr">{t('evaluation.agentVersions.version')} · v{agentVersion.revision}</span>}
     {plan.dataset && <Link className="ai-badge ai-badge-gr" href={'/dataset/' + encodeURIComponent(plan.dataset.id) +

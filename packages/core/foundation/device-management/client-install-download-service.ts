@@ -10,6 +10,8 @@ export interface InstallerSelection {
   frameworks: readonly string[];
   /** Overrides version detection on the device. */
   opencodeMajor?: '1' | '2';
+  /** Enables the local model gateway for OpenCode during installation. */
+  modelProxy?: 'enable';
 }
 
 export interface InstallDownload {

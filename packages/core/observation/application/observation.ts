@@ -1,3 +1,6 @@
+import { createTeamEvidenceService, freezeHistoryEvidence, freezeTeamProjection, readTeamTraceView } from './team-evidence';
+import type { TeamEvidenceSource } from '../interfaces/internal/native-collaboration';
+import type { TeamEvidenceService } from '../interfaces/observation-relationships-service';
 import { projectSession } from './session-turns';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -129,6 +132,8 @@ function presentTraceSpans(rows: readonly ObservationSpan[], rootSpanId: string 
     }
   };
   include(jiuwen.rootSpanId);
+  // A synthetic Agent has no persisted row for the page's focus query to find.
+  if (focus && jiuwen.synthetic.some(agent => agent.spanId === focus)) include(focus);
   for (const span of visible.values()) include(span.parentSpanId);
   return { rootSpanId: jiuwen.rootSpanId, spans: [...visible.values()], added: jiuwen.synthetic.length };
 }
@@ -144,7 +149,9 @@ export function createObservation(
   transactional: TransactionalStore<ObservationOperations>, analytical: Pick<AnalyticalStore<ObservationOperations>, 'append' | 'query'>,
   artifacts: ArtifactStore, errors: ErrorReporter, logger: Logger, instanceId: string, leaseMs: number,
   prepareSummary?: PrepareIndexedSummary, readActiveSkillVersions?: ReadActiveSkillVersions,
+  teamIndex?: TeamEvidenceSource['index'],
 ): ObservationService & NormalizedTraceIntake & OtlpTraceIntake & {
+  teamEvidence(index: TeamEvidenceSource['index']): TeamEvidenceService;
   workOnce(context: WorkspaceContext): Promise<boolean>;
   listIndexedTraceDetails(context: WorkspaceContext, page: {
     cursor: string; limit: number; ownReceiptsOnly?: boolean; fullyIndexedOnly?: boolean;
@@ -238,14 +245,18 @@ export function createObservation(
     return { batches, receiptIds };
   }
 
-  async function loadDetail(context: WorkspaceContext, traceId: string) {
+  async function loadDetail(context: WorkspaceContext, traceId: string, boundedTeamView = false) {
     const { batches, receiptIds } = await visibleBatches(context, traceId);
     const [indexed, deleted] = await Promise.all([
-      untilStored(() => analytical.query('observation.read-spans', context, { traceIds: [traceId], receiptIds }), 'TRACE_ANALYTICAL_UNAVAILABLE'),
+      untilStored(() => analytical.query('observation.read-spans', context, { traceIds: [traceId], receiptIds,
+        ...(boundedTeamView && { boundedTeamView }) }), 'TRACE_ANALYTICAL_UNAVAILABLE'),
       deletedFor(context, [traceId]),
     ]);
     const mask = deleted.get(traceId) ?? new Set<string>();
     if (mask.has('')) throw observationError('TRACE_NOT_FOUND', 'not-found', '未找到该 Trace。');
+    if (boundedTeamView && indexed.length > 1000) {
+      throw observationError('TRACE_VIEW_TOO_LARGE', 'payload-too-large', '请分页查看原始链路。');
+    }
     const available = projectSession(projectJiuwenRoot(normalizeLegacyBenchmarkSpans(withoutDeletedSpans(indexed, mask)).map(normalizeJiuwenTrajectorySpan)));
     const rawSummary = summarize(traceId, available, traceRevision(receiptIds, [...mask]));
     const { spans, rootSpanId, added } = presentTraceSpans(projectLangfuseTrace(available), rawSummary.rootSpanId);
@@ -419,7 +430,8 @@ export function createObservation(
         const skill = snapshot && 'version' in snapshot ? snapshot : undefined;
         if (!skill && !captureUsername) return span;
         // Calls with the same name in one receipt may have loaded different versions.
-        const conflict = request?.content && createHash('sha256').update(request.content).digest('hex') !== skill?.contentSha256;
+        const conflict = (request?.packageDigest && request.packageDigest !== skill?.digest) ||
+          (request?.content && createHash('sha256').update(request.content).digest('hex') !== skill?.contentSha256);
         return { ...span, attributes: { ...span.attributes, ...(captureUsername && { traceUser: captureUsername }),
           ...(skill && (conflict ? { 'agent_insight.skill.binding_unverified': true }
             : { 'skill.version': skill.version, 'skill.digest': skill.digest })) } };
@@ -450,13 +462,15 @@ export function createObservation(
   }
 
   async function freeze(context: WorkspaceContext, traceId: string,
-    { revision, executionSpanId }: { revision: string; executionSpanId?: string }, key: string) {
+    { revision, executionSpanId, includeTeam }: { revision: string; executionSpanId?: string; includeTeam?: boolean }, key: string) {
     if (!/^[0-9a-f]{32}$/.test(traceId) || !/^[0-9a-f]{64}$/.test(revision) || !/^[!-~]{1,512}$/.test(key)) {
       throw observationError('TRACE_INVALID_SNAPSHOT', 'invalid-input', '请提供有效的 Trace、版本和操作编号。');
     }
     if (executionSpanId !== undefined) {
+      if (includeTeam) throw observationError('TRACE_INVALID_SNAPSHOT', 'invalid-input', '子执行不能包含其他成员。');
       key = 'execution:' + createHash('sha256').update(JSON.stringify([executionSpanId, key])).digest('hex');
     }
+    if (includeTeam) key = 'team:' + createHash('sha256').update(key).digest('hex');
     const previous = await untilStored(() => transactional.read('observation.snapshot-get', context, { key }));
     if (previous) return checkSnapshot(previous, traceId, revision);
     const detail = await getDetail(context, traceId);
@@ -466,8 +480,18 @@ export function createObservation(
     if (!detail.spans.length) {
       throw observationError('TRACE_ANALYTICAL_UNAVAILABLE', 'unavailable', '暂时无法读取已索引的 Span。', true);
     }
-    const selected = executionSpanId === undefined ? detail : scopedDetail(detail, executionSpanId);
-    async function* content() { yield serializeTraceBundle(traceId, selected.spans); }
+    const history = teamIndex && detail.spans.some(s => s.spanId === detail.rootSpanId &&
+      s.attributes['evaluation.team.evidence'] === 'team.history.get' && s.attributes['openjiuwen.execution.subject.kind'] === 'team_leader')
+      ? await freezeHistoryEvidence({ load: loadDetail, index: teamIndex }, context, traceId, revision, !!includeTeam, detail)
+      : undefined;
+    const enriched = history ? { ...detail, spans: history.spans } : detail;
+    const selected = executionSpanId === undefined ? enriched : scopedDetail(enriched, executionSpanId);
+    const leader = includeTeam && selected.spans.find(s => s.spanId === selected.rootSpanId);
+    const projection = history && !executionSpanId ? history.projection : teamIndex && leader && leader.attributes['openjiuwen.execution.subject.kind'] === 'team_leader'
+      ? await freezeTeamProjection({ load: loadDetail, index: teamIndex }, context, traceId, revision,
+        32 * 1024 ** 2 - serializeTraceBundle(traceId, selected.spans).length - 512)
+      : undefined;
+    async function* content() { yield serializeTraceBundle(traceId, selected.spans, projection); }
     const artifact = await untilStored(() => artifacts.put(context, content()), 'TRACE_ARTIFACT_UNAVAILABLE');
     const evidence = await untilStored(() => transactional.transaction('observation.snapshot-save', context, {
       key, evidence: { traceId, revision, artifact },
@@ -476,6 +500,7 @@ export function createObservation(
   }
 
   return {
+    teamEvidence: index => createTeamEvidenceService({ load: loadDetail, index }),
     async getFrozenSnapshot(context, traceId, artifact) {
       const evidence = await untilStored(() => transactional.read('observation.snapshot-by-artifact', context, { traceId, artifactId: artifact.id }));
       if (!evidence || evidence.artifact.revision !== artifact.revision || evidence.artifact.digest !== artifact.digest) {
@@ -540,6 +565,10 @@ export function createObservation(
       return user && !mask.has(user.spanId) ? { ...detail, displayUserSpan: user } : detail;
     },
     getTraceSpanPage,
+    async getTeamTraceView(context, traceId) {
+      const load = (ctx: WorkspaceContext, id: string) => loadDetail(ctx, id, true);
+      return readTeamTraceView({ load, index: teamIndex }, context, traceId);
+    },
     async getNativeCollaboration(context, traceId, page) {
       const { owner, detail } = await loadDetail(context, traceId);
       const related = owner ? await relatedLogTraces(context, detail, owner) : [];

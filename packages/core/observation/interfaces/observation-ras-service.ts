@@ -37,10 +37,16 @@ export interface RasTaskSummary {
   readonly summaries: readonly string[];
   readonly latestTs: string | null;
   readonly actionTypes: readonly string[];
+  readonly anomalyCount: number;
   readonly hasFault: boolean;
   readonly recoveryStarted: boolean;
   readonly recoveryOutcome: 'none' | 'success' | 'failed' | 'unknown';
   readonly abortedStream: boolean;
+}
+
+export interface RasTaskFaultSummary {
+  readonly anomalyCount: number;
+  readonly hasFault: boolean;
 }
 
 export interface RasTaskTrace {
@@ -71,6 +77,7 @@ export interface ObservationRasService {
   recordEvents(context: WorkspaceContext, events: readonly RasEventInput[]): Promise<{ written: number; ids: readonly string[] }>;
   listEvents(context: WorkspaceContext, input: { taskIds: readonly string[]; limit: number }): Promise<{ events: readonly RasEvent[]; executionId: string | null }>;
   summarizeTasks(context: WorkspaceContext, taskIds: readonly string[]): Promise<Readonly<Record<string, RasTaskSummary>>>;
+  countAnomalies(context: WorkspaceContext, taskIds: readonly string[]): Promise<Readonly<Record<string, RasTaskFaultSummary>>>;
   listRecentTraces(context: WorkspaceContext, limit: number): Promise<readonly RasTaskTrace[]>;
   deleteTasks(context: WorkspaceContext, taskIds: readonly string[]): Promise<{ taskIds: readonly string[]; deleted: { ras: number; executions: number; sessions: number } }>;
 }

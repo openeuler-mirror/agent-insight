@@ -27,3 +27,45 @@ export function readCaseDiagnosisContext(run: Pick<DiagnosisRun, 'contexts'>): C
       value.results.some(result => !result || Array.isArray(result) || typeof result !== 'object' || typeof result.id !== 'string' || typeof result.evaluator !== 'string' || !(result.score === null || typeof result.score === 'number'))) return undefined;
   return value as unknown as CaseDiagnosisSnapshot;
 }
+
+export function isTeamDiagnosis(run: Pick<DiagnosisRun, 'protocol' | 'contexts'>) {
+  return run.protocol?.binding.descriptor.ref.key === 'team-evidence' ||
+    run.protocol?.stages.some(stage => stage.details?.executionScope === 'team') ||
+    Array.isArray(run.protocol?.result?.report.payload?.teamSkills) ||
+    !!readCaseDiagnosisContext(run)?.results.some(r => ['preset-team-valid-ids', 'preset-team-checks'].includes(r.evaluator));
+}
+
+/** Source links for team rows in the existing diagnosis report payload. */
+export interface TeamSkillObservation {
+  name: string;
+  agent: string;
+  executionSpanId?: string;
+  subjectId?: string;
+  leader: boolean;
+  traceId: string;
+  spanId: string;
+  baseline?: import('./diagnosis-service').DiagnosisSkillBaseline;
+  checks: { label: string; spanId: string; status: 'passed' | 'failed' | 'unknown'; detail: string; finding?: number }[];
+}
+
+export type ResolveTeamSkill = (context: import('../../foundation/common/context/call-context').WorkspaceContext,
+  name: string, loadedAt: number, files: ReadonlyMap<string, string>) =>
+  Promise<import('./diagnosis-service').DiagnosisSkillBaseline | undefined>;
+
+/** Older reports can only use an unambiguous pinned load. Never infer ownership from a display name. */
+export function teamFindingOwner(run: DiagnosisRun, index: number) {
+  const skill = run.findings?.[index]?.skill;
+  const rows = run.protocol?.result?.report.payload?.teamSkills;
+  if (!skill?.digest || !Array.isArray(rows)) return;
+  const candidates = (rows as unknown as TeamSkillObservation[]).filter(row =>
+    row?.name === skill.name && row.baseline?.name === skill.name && row.baseline.version === skill.version &&
+    row.baseline.digest === skill.digest && Array.isArray(row.checks));
+  const linked = candidates.filter(row => row.checks.some(check => check?.finding === index && check.status === 'failed'));
+  const matches = linked.length ? linked : candidates;
+  if (matches.length !== 1) return;
+  const { agent, leader, traceId, spanId, executionSpanId, subjectId } = matches[0];
+  if (![agent, traceId, spanId].every(value => typeof value === 'string' && value.trim()) ||
+      typeof leader !== 'boolean' || run.findings?.[index]?.code.startsWith('TEAM_RULE_') && !linked.length) return;
+  return { member: leader ? 'leader' : agent, traceId, spanId, ...(executionSpanId && { executionSpanId }),
+    ...(subjectId && { subjectId }) };
+}

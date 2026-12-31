@@ -27,6 +27,16 @@ def write_json(stream, obj):
     stream.write(json.dumps(obj, ensure_ascii=True, separators=(',', ':')) + '\n')
 
 
+def artifact_settings(source):
+    adapter = source.get('STORAGE_ARTIFACT_ADAPTER', '')
+    settings = {'STORAGE_ARTIFACT_ADAPTER': adapter}
+    if adapter == 's3':
+        for key in ('OBS_URL', 'OBS_BUCKET', 'OBS_ACCESS_KEY', 'OBS_SECRET_KEY', 'OBS_REGION', 'OBS_SECURE', 'OBS_TLS_VERIFY'):
+            if key in source:
+                settings[key] = source[key]
+    return settings
+
+
 def runtime(api, artifact_dir=None):
     if not api:
         candidates = subprocess.check_output(['docker', 'ps', '--filter', 'label=com.docker.compose.service=api',
@@ -59,11 +69,16 @@ def runtime(api, artifact_dir=None):
         if not directory.is_dir() or ':' in str(directory):
             raise ValueError('Expected a legacy attachment directory')
         command.extend(['-v', f'{directory}:/witty-artifacts:ro'])
-    for entry in cfg['Env']:
-        key, _, value = entry.partition('=')
-        if key.startswith(('STORAGE_', 'PLATFORM_', 'CLICKHOUSE_', 'SQLITE_', 'POSTGRESQL_', 'OPENGAUSS_', 'MARIADB_')):
-            command.extend(['-e', key])
-            environment[key] = value
+    source = dict(entry.split('=', 1) for entry in cfg['Env'] if '=' in entry)
+    prefixes = ('STORAGE_', 'PLATFORM_', 'CLICKHOUSE_', 'SQLITE_', 'POSTGRESQL_', 'OPENGAUSS_', 'MARIADB_')
+    settings = {key: value for key, value in source.items() if key.startswith(prefixes)}
+    settings.update(artifact_settings(source))
+    if settings['STORAGE_ARTIFACT_ADAPTER'] == 's3':
+        # The account ledger must survive the one-off worker, even with a source deployment's relative data path.
+        settings['PLATFORM_DATA_DIRECTORY'] = volume['Destination']
+    environment.update(settings)
+    for key in settings:
+        command.extend(['-e', key])
     command.extend([info['Image'], 'node', '--import', 'tsx', 'tools/data-migration/import-records.ts'])
     return command, environment, Path(volume['Source'])
 

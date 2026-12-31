@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import {
   autoGenPackageCommands, collectorReportingTargets, createClientInstallApi, enrollmentTokenExpired, installAssets,
   integrationInstallCommands, installerVariants, langChainTraceConfig, otlpExporterConfig, supportedFrameworks,
-  toggleInstallFramework,
+  openCodeInstallOptions, toggleInstallFramework,
 } from '../../../../../apps/web/src/lib/api/modules/foundation/device-management/client-install';
 import { ApiRequestError } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
 import { openCodeExportSettings } from '../../../../../extensions/observation/agent-runtimes/opencode/export-settings';
@@ -186,14 +186,28 @@ test('resident installation produces a reusable command independently of enrollm
 });
 
 test('downloads the same personal installer from advanced options while keeping device enrollment session based', async () => {
-  const credentials: (string | null)[] = [];
-  const api = createClientInstallApi(async (_input, init) => {
-    credentials.push(new Headers(init?.headers).get('authorization'));
+  const requests: { url: string; authorization: string | null }[] = [];
+  const api = createClientInstallApi(async (input, init) => {
+    requests.push({ url: String(input), authorization: new Headers(init?.headers).get('authorization') });
     return new Response('script', { headers: { 'content-type': 'application/octet-stream' } });
   });
   await api.downloadVariant('standard', 'linux', ['opencode', 'claude'], undefined, 'personal-fixture');
   await api.downloadVariant('ras-client', 'linux', [], undefined, 'personal-fixture');
-  assert.deepEqual(credentials, ['Bearer personal-fixture', null]);
+  const previousOptions = { opencodeMajor: '2', modelProxy: true } as const;
+  await api.downloadVariant('standard', 'windows', ['opencode'], undefined, 'personal-fixture', previousOptions);
+  await api.downloadVariant('standard', 'linux', ['claude'], undefined, 'personal-fixture', previousOptions);
+  await api.downloadVariant('auto', 'linux', [], undefined, 'personal-fixture', openCodeInstallOptions(['claude'], previousOptions));
+  await api.downloadVariant('auto', 'linux', [], undefined, 'personal-fixture', openCodeInstallOptions([], previousOptions));
+  assert.deepEqual(requests.map(request => request.authorization),
+    ['Bearer personal-fixture', null, 'Bearer personal-fixture', 'Bearer personal-fixture', 'Bearer personal-fixture', 'Bearer personal-fixture']);
+  assert.deepEqual(requests.map(request => request.url), [
+    '/v1/platform/installers/standard?platform=linux&frameworks=opencode%2Cclaude',
+    '/v1/platform/installers/ras-client?platform=linux',
+    '/v1/platform/installers/standard?platform=windows&frameworks=opencode&opencode-major=2&model-proxy=enable',
+    '/v1/platform/installers/standard?platform=linux&frameworks=claude',
+    '/v1/platform/installers/auto?platform=linux',
+    '/v1/platform/installers/auto?platform=linux&opencode-major=2&model-proxy=enable',
+  ]);
 });
 
 test('loads account installation access independently of installer selections', async () => {
@@ -269,6 +283,19 @@ test('the OpenCode major version selection reaches both installation commands', 
   assert.doesNotMatch(withoutOpenCode.windows!, /opencode-major/);
   assert.doesNotMatch(withoutOpenCode.linux!, /opencode-major/);
   assert.doesNotMatch(integrationInstallCommands(origin, ['opencode'], key).windows!, /opencode-major/);
+});
+
+test('the model gateway switch reaches both installation commands', () => {
+  const origin = 'https://platform.example';
+  const key = 'sample-key';
+  const enabled = integrationInstallCommands(origin, ['opencode'], key, { modelProxy: true });
+  assert.match(enabled.windows!, /model-proxy=enable/);
+  assert.match(enabled.linux!, /--model-proxy 'enable'$/);
+  assert.match(integrationInstallCommands(origin, [], key, { modelProxy: true }).windows!, /model-proxy=enable/);
+  const withoutOpenCode = integrationInstallCommands(origin, ['claude'], key, { modelProxy: true });
+  assert.doesNotMatch(withoutOpenCode.windows!, /model-proxy/);
+  assert.doesNotMatch(withoutOpenCode.linux!, /model-proxy/);
+  assert.doesNotMatch(integrationInstallCommands(origin, ['opencode'], key).windows!, /model-proxy/);
 });
 
 test('the short command passes Dify and MCTS values as literal shell arguments', { skip: process.platform === 'win32' }, () => {

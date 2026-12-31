@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { findingExperimentHref, sourcePointRef, optimizationFindings, groupFindings, verificationSelection, sourceGroups, workflowStep, optimizationProgress, draftFiles, optimizationTargets,
+import { findingExperimentHref, findingTitle, sourcePointRef, optimizationFindings, groupFindings, verificationSelection, sourceGroups, workflowStep, optimizationProgress, draftFiles, optimizationTargets,
   traceTargetFor, validTraceTarget, verificationDevices, manuallyVerified, findingSelection, verificationCaseGroups, sourceConfigurationIssue } from '../../../../../apps/web/src/lib/modules/optimization/experiment-optimization';
 import type { WorkbenchExperiment } from '../../../../../apps/web/src/lib/api/modules/evaluation/workbench-evaluation';
 import { createSkillCandidateClient } from '../../../../../apps/web/src/lib/api/modules/optimization/skill-candidates';
@@ -228,6 +228,19 @@ test('Skill optimization groups equivalent diagnosis findings and preserves the 
   assert.deepEqual(findingSelection(items, undefined, new Map()).points, items);
   assert.deepEqual(findingSelection(items, [fault.id], new Map([[other.id, true]])).points, [fault, other]);
   assert.deepEqual(findingSelection(items, [fault.id], new Map([[fault.id, false]])).points, []);
+  const team = { member:'auditor', traceId:'trace', spanId:'load', executionSpanId:'worker', caseCount:3 };
+  const audit = { ...fault, id:'audit', team, diagnosisId:'audit', experimentId:'team-source', traceSource:undefined };
+  const collect = { ...audit, id:'collect', diagnosisId:'collect', team: { ...team, member:'collector' } };
+  assert.equal(findingTitle({ title: 'auditor · Check stock', team }), 'Check stock');
+  assert.equal(findingTitle({ title: 'leader · Keep IDs', team: { ...team, member: 'leader' } }), 'Keep IDs');
+  assert.equal(findingTitle({ title: 'other · Check stock', team }), 'other · Check stock');
+  assert.equal(findingTitle({ title: 'auditor · Check stock' }), 'auditor · Check stock');
+  assert.equal(groupFindings([fault, audit, collect]).length, 1);
+  assert.deepEqual(findingSelection([fault, audit], undefined, new Map()).points, [fault, audit]);
+  const selected = findingSelection([fault, audit, collect], [audit.id], new Map()).points;
+  assert.deepEqual(selected, [audit]);
+  assert.deepEqual(verificationSelection(selected, [], [], new Map()).rows, []);
+  assert.deepEqual(verificationSelection([audit, fault], [source], devices, new Map()).plan.sources, ['x']);
   const groups = groupFindings(items);
   assert.equal(groups.length, 2);
   assert.deepEqual(groups[0].points.map(sourcePointRef), [{ diagnosisId:'run-one', findingIndex:0 }, { diagnosisId:'run-two', findingIndex:0 }]);

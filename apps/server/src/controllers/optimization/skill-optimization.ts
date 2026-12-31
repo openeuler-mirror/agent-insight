@@ -339,6 +339,10 @@ export function createSkillOptimizationController(service: SkillCatalogService |
 
   if (candidatesService) {
     routes.push(
+      { method: 'GET', path: exact('/team-plans'), async handle(context, _, _req, query) {
+        if (!candidatesService.listTeamPlans || [...query.keys()].length !== 1) throw invalid('diagnosisId');
+        return [200, { plans: await candidatesService.listTeamPlans(context, text(query.get('diagnosisId'), 'diagnosisId')) }];
+      } },
       { method: 'POST', path: exact('/candidates'), async handle(context, _, req) {
         const body = await read(req);
         if (body.sourcePoints !== undefined) {

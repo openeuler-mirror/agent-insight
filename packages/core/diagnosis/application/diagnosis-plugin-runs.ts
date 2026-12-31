@@ -48,7 +48,7 @@ export function createDiagnosisPluginRuns(options: {
     const kinds = new Set(input.evidence.map(e => e.kind ?? (e.traceId ? 'trace' : 'artifact')));
     const supports = (descriptor: DiagnosisPluginDescriptor) => descriptor.requiredEvidence.every(kind => kinds.has(kind));
     if (input.analyzer || supports(preferred.descriptor)) return preferred;
-    const matches = registry.list().filter(supports);
+    const matches = registry.list().filter(entry => entry.ref.key !== 'team-evidence' && supports(entry));
     if (matches.length > 1) throw diagnosisError('DIAGNOSIS_ANALYZER_AMBIGUOUS', 'conflict', 'More than one diagnosis method supports these evidence kinds. Configure an explicit default.');
     return matches.length === 1 ? requirePlugin(matches[0].ref) : preferred;
   }
@@ -194,6 +194,9 @@ export function createDiagnosisPluginRuns(options: {
     if (previous) return { id: previous.id };
     if (request.analyzer) validateOptions(request.options ?? {}, requirePlugin(request.analyzer).descriptor.optionsSchema);
     const input = await options.evidence.prepare(context, request, 'diagnosis:' + hash([operationKey, digest]));
+    if (input.analyzer?.key === 'team-evidence' && !origin) {
+      throw pluginError('Select the scoring evidence from an experiment case.');
+    }
     const binding = await prepare(context, input);
     const submission = clone({ ...input, analyzer: binding.descriptor.ref });
     const subjectId = origin ? hash(origin.source) : undefined;
@@ -232,7 +235,28 @@ export function createDiagnosisPluginRuns(options: {
     if(item.visibility==='final'&&run.state!=='completed')throw diagnosisError('DIAGNOSIS_ARTIFACT_NOT_READY','conflict','The final diagnosis report has not been published.');
     return read(context,item.artifact);
   }
-  return { ...service, viewJob:view, prepare, checkCapability, execute,
+  async function restoreLinks(context: WorkspaceContext, run: DiagnosisRun): Promise<DiagnosisRun> {
+    const protocol = run.protocol;
+    if (run.state !== 'completed' || !protocol?.result) return run;
+    const plugin = registry.get(protocol.binding.descriptor.ref);
+    if (!plugin?.restoreLinks) return run;
+    try {
+      const result = await plugin.restoreLinks(protocol.result, key => readRunArtifact(context, run, key));
+      if (!result) return run;
+      validatePluginResult(result, protocol.binding.descriptor);
+      const allowed = new Set(run.evidence?.map(hash));
+      if (result.findings.some(item => item.evidence.some(ref => !allowed.has(hash(ref))))) return run;
+      return { ...run, findings: result.findings, protocol: { ...protocol, result } };
+    } catch (error) {
+      context.signal?.throwIfAborted();
+      // A missing legacy artifact must not prevent reading the original report.
+      logger.log('warn', 'Diagnosis optimization links unavailable', {
+        requestId: context.requestId, jobId: run.id, module: 'diagnosis', instanceId,
+      }, { operation: 'diagnosis.restore-links' });
+      return run;
+    }
+  }
+  return { ...service, viewJob:view, restoreLinks, prepare, checkCapability, execute,
     startSourceRun: accept,
     findSourceRun,
     async listSourceRuns(context: WorkspaceContext, source: DiagnosisSourceSubmission['source']) {

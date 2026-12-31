@@ -187,7 +187,8 @@ export function createTraceDiagnosisRuns(options: {
         if (!target) throw diagnosisError('TRACE_DIAGNOSIS_EXECUTION_NOT_FOUND', 'not-found', 'Execution not found.');
         const trace = await observation.getTraceDetail(context, target.traceId);
         if (trace.indexing) throw diagnosisError('TRACE_DIAGNOSIS_TRACE_INDEXING', 'conflict', 'Wait for the Trace to finish indexing.');
-        const snapshot = await observation.freeze(context, trace.traceId, { revision: trace.revision, ...(target.spanId && { executionSpanId: target.spanId }) }, 'trace-diagnosis:' + hash([key, digest]));
+        const snapshot = await observation.freeze(context, trace.traceId, { revision: trace.revision, ...(!target.spanId && trace.spans.some(s => s.spanId === trace.rootSpanId &&
+        s.attributes['openjiuwen.execution.subject.kind'] === 'team_leader') && { includeTeam: true }), ...(target.spanId && { executionSpanId: target.spanId }) }, 'trace-diagnosis:' + hash([key, digest]));
         input.evidence = [{ traceId: snapshot.traceId, artifact: snapshot.artifact }];
       }
       const spans = await snapshotSpans(context, input);

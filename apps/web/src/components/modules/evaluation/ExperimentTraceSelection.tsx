@@ -153,8 +153,8 @@ export function ExperimentTraceSelection({
         {agentFilter}
         {allowSubagents && <ChoiceSelect label={t('traceFilter.scope')} className="h-8 text-xs"
           disabled={batch} value={children ? 'subagent' : 'main'} onValueChange={value => setShowChildren(value === 'subagent')}>
-          <option value="main">{t('traceFilter.rootOnly')}</option>
-          <option value="subagent">{t(copy + 'childScope')}</option>
+          <option value="main">{t('team.wholeExecution')}</option>
+          <option value="subagent">{t('team.onlyExecution')}</option>
         </ChoiceSelect>}
         {!renderBindings && <Button type="button" size="sm" variant="ghost" className={selectedIds.size ? undefined : 'invisible'}
           disabled={batch} onClick={onClear}>{t(copy + 'clearSelected')}</Button>}

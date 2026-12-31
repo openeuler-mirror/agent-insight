@@ -51,7 +51,8 @@ api_port=${api_port:-4310}
 artifacts=$(path_at_deployment "${artifacts:-$data/artifacts}")
 web_host=$(read_env WEB_HOST)
 web_host=${web_host:-0.0.0.0}
-mkdir -p -- "$data" "$artifacts" "$logs" "$EVALUATION_HARBOR_STORE"
+mkdir -p -- "$data" "$logs" "$EVALUATION_HARBOR_STORE"
+if [[ "$(read_env STORAGE_ARTIFACT_ADAPTER)" != s3 ]]; then mkdir -p -- "$artifacts"; fi
 
 printf 'Checking server Harbor for grading and Benchmark imports...\n'
 harbor_python=$(read_env EVALUATION_HARBOR_PYTHON)

@@ -267,6 +267,27 @@ test('ClickHouse rejects ambiguous or pending Jiuwen Skill owners', { timeout: 6
   }
 });
 
+test('ClickHouse keeps business-only FastAPI batches when rebuilding Jiuwen summaries', () => {
+  const { jiuwenHttpSpanSql } = loadTs('../../../packages/core/observation/adapters/jiuwen-otlp.ts', import.meta.url);
+  // Historical rows must exercise the SQL filter even if today's OTLP parser would discard them.
+  const cases = [
+    ...['tool', 'llm', 'skill', 'task', 'execute_tool', 'execute_skill', 'invoke_agent', 'execute_agent'].map(kind => [{ kind }, true]),
+    [{ role: 'user', content: 'question' }, true], [{ role: 'assistant', output: 'answer' }, true],
+    [{ role: 'human', input: 'query' }, true], [{ role: 'system', content: 'policy' }, true],
+    [{ kind: 'tool', 'http.method': 'POST' }, true], [{ role: 'user', content: ' \t' }, false],
+    [{ kind: 'server', input: 'query', output: 'ok' }, false], [{ role: 'admin', content: 'projects' }, false],
+    [{ role: 'assistant' }, false], [{ role: 'user', content: '\u3000' }, false], [{ role: 'user', content: 1 }, false], [{}, false],
+  ];
+  const rows = cases.map(([fields]) => JSON.stringify({ attributes: JSON.stringify({
+    'agent_insight.source': 'otlp', 'service.name': 'jiuwenswarm', ...fields,
+  }) }));
+  const query = `SELECT NOT ${jiuwenHttpSpanSql('attributes', "'FastAPI.endpoint'")} FROM table FORMAT TSV`;
+  const output = execFileSync('docker', ['run', '--rm', '--network', 'none', '-i', '--entrypoint', 'clickhouse',
+    clickHouseImage, 'local', '--max_threads=1', '--structure', 'attributes String', '--input-format', 'JSONEachRow',
+    '--query', query], { input: rows.join('\n') + '\n', encoding: 'utf8', timeout: 55_000 });
+  assert.deepEqual(output.trim().split('\n').map(Number), cases.map(([, keep]) => Number(keep)));
+});
+
 test('real observation search, shared tags and measured fleet data work on PostgreSQL and ClickHouse', { timeout: 160_000 }, async t => {
   const project = 'default';
   const stack = 'observation-indexed-' + randomUUID().slice(0, 12);
@@ -1130,8 +1151,15 @@ test('real observation search, shared tags and measured fleet data work on Postg
     { ...span(rootSpanId, 'POST /api/v1/chat/completions', undefined, 1_000_000, [attr('http.method', 'POST'), ...forced]), traceId: transportId },
     { ...span(childSpanId, 'POST /api/v1/chat/completions http receive', rootSpanId, 0, forced), traceId: transportId },
   ];
+  const browseId = randomUUID().replaceAll('-', '');
+  const fastApiChildren = id => [
+    { ...span(childSpanId, 'fastapi.dependencies', rootSpanId, 400_000, []), traceId: id },
+    { ...span('cd'.repeat(8), 'fastapi.endpoint', rootSpanId, 900_000, []), traceId: id },
+    { ...span('ce'.repeat(8), 'fastapi.test_internal', rootSpanId, 800_000, []), traceId: id },
+  ];
+  const projects = { ...span(rootSpanId, 'GET /api/v1/projects', undefined, 1_000_000, []), traceId: browseId };
   const probeResponse = await assertNativeJson(first, 'traces',
-    JSON.stringify(jiuwenPacket([probe(probeTraceId), ...transport])), nativeOptions);
+    JSON.stringify(jiuwenPacket([probe(probeTraceId), ...transport, projects, ...fastApiChildren(browseId)])), nativeOptions);
   assert.equal(probeResponse.get('X-Agent-Insight-Trace-Id'), null);
   const mixedAgent = { ...span(rootSpanId, 'jiuwen probe regression Agent', undefined, 3_000_000, [
     attr('gen_ai.operation.name', 'invoke_agent'), attr('gen_ai.agent.name', 'regression-agent'),
@@ -1155,10 +1183,42 @@ test('real observation search, shared tags and measured fleet data work on Postg
     if (attempt === 49) assert.fail('The Agent Trace from the mixed export must be indexed.');
     await delay(100);
   }
-  for (const id of [probeTraceId, mixedProbeId, transportId]) {
+  for (const id of [probeTraceId, mixedProbeId, transportId, browseId]) {
     assert.equal((await json(second, '/traces/' + id))[0], 404);
     assert.deepEqual((await read(second, '/observation-data?traceId=' + id)).items, []);
   }
+  assert.deepEqual(await read(second, '/observation-data?summary=statistics&scope=main&traceId=' + browseId),
+    { total: 0, failedCount: 0, avgLatencyMs: 0, toolErrorRate: 0 });
+  for (const marker of [attr('kind', 'agent'), attr('executionId', 'order-run')]) {
+    const id = randomUUID().replaceAll('-', '');
+    const endpoint = { ...span(rootSpanId, 'fastapi.endpoint', undefined, 1_000_000, [
+      marker, attr('agent.name', 'order'), attr('input', 'check'), attr('output', 'ok'),
+    ]), traceId: id };
+    const response = await assertNativeJson(first, 'traces', JSON.stringify(jiuwenPacket([endpoint])), nativeOptions);
+    assert.equal(response.get('X-Agent-Insight-Trace-Id'), id);
+    const path = '/observation-data?traceId=' + id;
+    for (let attempt = 0; attempt < 50 && !(await read(second, path)).items.length; attempt++) await delay(100);
+    assert.deepEqual((await read(second, path)).items.map(row => row.traceId), [id]);
+    const detail = await read(second, '/traces/' + id);
+    assert.equal(detail.spans[0].attributes[marker.key], marker.value.stringValue);
+  }
+
+  const splitId = randomUUID().replaceAll('-', '');
+  const splitTool = { ...span(childSpanId, 'fastapi.endpoint', rootSpanId, 500_000,
+    [attr('kind', 'tool'), attr('input', 'check'), attr('output', 'failed')]), traceId: splitId, status: { code: 2 } };
+  const splitModel = { ...span('cd'.repeat(8), 'fastapi.endpoint', rootSpanId, 600_000,
+    [attr('kind', 'llm'), attr('model', 'fixture')]), traceId: splitId };
+  for (const step of [{ ...mixedAgent, traceId: splitId }, splitTool, splitModel, splitTool]) {
+    const response = await assertNativeJson(first, 'traces', JSON.stringify(jiuwenPacket([step])), nativeOptions);
+    assert.equal(response.get('X-Agent-Insight-Trace-Id'), splitId);
+  }
+  const splitPath = '/observation-data?traceId=' + splitId;
+  for (let i = 0; i < 60; i++) {
+    if ((await read(second, splitPath)).items[0]?.spanCount === 3) break;
+    await delay(100);
+  }
+  const splitDetail = await read(second, '/traces/' + splitId);
+  assert.deepEqual(splitDetail.spans.filter(s => s.parentSpanId === rootSpanId).map(s => s.attributes.kind).sort(), ['llm', 'tool']);
 
   const difyTraceId = 'df'.repeat(16);
   const difySpans = [
@@ -1442,7 +1502,7 @@ test('real observation search, shared tags and measured fleet data work on Postg
   // Simulate a pre-upgrade HTTP-only trace with a published summary and an indexed receipt.
   const oldHttp = randomUUID().replaceAll('-', '');
   const legacy = { ...transport[0], traceId: oldHttp, name: 'legacy transport', attributes: forced };
-  await assertNativeJson(first, 'traces', JSON.stringify(jiuwenPacket([legacy])), nativeOptions);
+  await assertNativeJson(first, 'traces', JSON.stringify(jiuwenPacket([legacy, ...fastApiChildren(oldHttp)])), nativeOptions);
   const legacyPath = '/observation-data?traceId=' + oldHttp;
   for (let attempt = 0; attempt < 60; attempt++) {
     if ((await read(second, legacyPath)).items.length) break;
@@ -1532,6 +1592,8 @@ test('real observation search, shared tags and measured fleet data work on Postg
   assert.equal((await read(second, experimentTask + webTrace.traceId)).items[0].input, traceTask);
   for (const item of nestedTraces) assert.equal((await read(second, experimentTask + item.traceId)).items[0].input, pasted);
   assert.deepEqual((await read(second, legacyPath)).items, []);
+  const [rebuilt] = (await read(second, splitPath)).items;
+  assert.deepEqual([rebuilt.toolCallCount, rebuilt.toolCallErrorCount, rebuilt.llmCalls], [1, 1, 1]);
   const personalTrace = taskTraces.find(item => item.personal);
   const storedSteps = '/observation-data?' + new URLSearchParams({ traceId: personalTrace.traceId, scope: 'subagent', fields: 'light' });
   assert.deepEqual((await read(second, storedSteps)).items.map(row => row.spanId), ['88'.repeat(8)]);

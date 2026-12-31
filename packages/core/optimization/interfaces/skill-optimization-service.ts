@@ -155,7 +155,7 @@ export type DiagnosisOptimizationEvent =
   | { kind: 'verification'; sequence: number; verification: SkillDraftVerification }
   | { kind: 'behavior'; sequence: number; status: 'running' }
   | { kind: 'behavior'; sequence: number; status: 'completed'; result: CandidateRetest }
-  | { kind: 'behavior'; sequence: number; status: 'skipped'; reason: 'no-source' | 'static-check-failed' }
+  | { kind: 'behavior'; sequence: number; status: 'skipped'; reason: 'no-source' | 'static-check-failed' | 'team-required' }
   | { kind: 'behavior'; sequence: number; status: 'failed'; error: import('../../foundation/common/errors/safe-error').ApiError };
 export interface DiagnosisOptimizationRun {
   id: string;
@@ -181,6 +181,8 @@ export type SourcePointRef = { diagnosisId: string; findingIndex: number };
 
 /** Existing workflows can still contain saved findings from before diagnosis references were required. */
 export interface SourceFinding {
+  team?: { member: string; traceId: string; spanId: string; executionSpanId?: string; subjectId?: string;
+    rootTraceId?: string; revision?: string; caseCount?: number };
   experimentId?: string;
   experimentName?: string;
   diagnosisId?: string;
@@ -248,6 +250,7 @@ export interface SkillCandidate {
   status: 'pending_retest' | 'retesting' | 'retest_passed' | 'retest_failed' | 'manual_verified' | 'published' | 'abandoned' | 'optimization_failed';
   createdAt?: string;
   hasRetestableSource: boolean;
+  requiresTeamRetest?: boolean;
   sourceDiagnosisId?: string;
   verification?: SkillDraftVerification;
   sourceExperimentId?: string;
@@ -271,7 +274,17 @@ export type SkillRetestPlan = {
   | { mode: 'execute_then_score'; executionTarget: string }
 );
 
+export interface TeamOptimizationPlan {
+  id: string;
+  name: string;
+  version: number;
+  skill: SkillReference;
+  selection: DiagnosisFindingSelection;
+  updatedAt: string;
+}
+
 export interface SkillOptimizationService {
+  listTeamPlans?(context: CallContext, diagnosisId: string): Promise<TeamOptimizationPlan[]>;
   proposeFromExperiments?(context: WorkspaceContext, asset: SkillReference, points: SourcePointRef[],
     constraints: string | undefined, key: string, verificationMode?: SkillCandidate['verificationMode']): Promise<{ id: string }>;
   confirmManualVerification?(context: CallContext, name: string, id: string): Promise<SkillCandidate>;

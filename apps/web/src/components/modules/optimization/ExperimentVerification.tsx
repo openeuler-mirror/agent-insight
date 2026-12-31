@@ -8,7 +8,7 @@ import { Button } from '@/components/shared/ui/button';
 import { ChoiceSelect } from '@/components/shared/ui/choice-select';
 import type { SkillCandidate, SourceFinding, TraceVerificationTarget, VerificationRound, VerificationSettings } from '@/lib/api/modules/optimization/skill-candidates';
 import type { WorkbenchExperiment, WorkbenchExperimentCatalog } from '@/lib/api/modules/evaluation/workbench-evaluation';
-import { replayablePoint, groupFindings, manuallyVerified, minTraceTimeout, traceTargetFor, traceTimeoutLimit, sourceConfigurationIssue, verificationCaseGroups, verificationSelection,
+import { replayablePoint, findingTitle, groupFindings, manuallyVerified, minTraceTimeout, traceTargetFor, traceTimeoutLimit, sourceConfigurationIssue, verificationCaseGroups, verificationSelection,
   type VerificationDevice } from '@/lib/modules/optimization/experiment-optimization';
 import { experimentCaseHref } from '@/lib/modules/evaluation/experiment-case-page';
 import { evaluatorLabels } from '@/components/modules/evaluation/EvaluatorCatalog';
@@ -154,7 +154,7 @@ export function VerificationPlan({ points, experiments, targets, refresh, refres
   if (!rows.length && faults.length) return <section className={box + ' space-y-4'}>
     <h2 className="font-semibold">{t(k + 'manualMode')}</h2>
     <p className="text-foreground-secondary">{t(k + 'faultScope')}</p>
-    <ul className="list-disc space-y-2 pl-5">{faults.map(p => <li key={p.id} className="break-words">{p.title}</li>)}</ul>
+    <ul className="list-disc space-y-2 pl-5">{faults.map(p => <li key={p.id} className="break-words">{findingTitle(p)}</li>)}</ul>
     <div className="flex items-center justify-end gap-3">
       <Button variant="outline" disabled={busy} onClick={back}>{t(k + 'previous')}</Button>
       <Button disabled={busy || !offline} onClick={offline}>{t(k + (busy ? 'processing' : 'offlineDraft'))}</Button>
@@ -193,7 +193,7 @@ export function VerificationPlan({ points, experiments, targets, refresh, refres
               <Link className={link + ' shrink-0'} href={'/experiments/' + encodeURIComponent(id)} target="_blank" rel="noopener">
                 {t(k + 'viewCases')} ↗</Link>
             </div>
-            <div className="flex flex-wrap gap-1">{groupFindings(matches).map(({points:[p]}) => <span key={p.id} className={tag + ' break-words'}>{p.title}</span>)}</div>
+            <div className="flex flex-wrap gap-1">{groupFindings(matches).map(({points:[p]}) => <span key={p.id} className={tag + ' break-words'}>{findingTitle(p)}</span>)}</div>
             {review && <div className={muted + ' break-words'}>
               <p>{t(k + 'evaluators')} · {review.evaluators.map(key => labels[key]?.name ?? key).join(' · ')}</p>
               {!target && <p>{[review.agent, review.host, review.model].filter(Boolean).join(' · ')}</p>}
@@ -373,7 +373,8 @@ export function VerificationResults({ record, experiments, targets, next, restar
           {record.manuallyVerifiedAt && <span className={muted + ' ml-2'}>{new Date(record.manuallyVerifiedAt).toLocaleString(localeTag)}</span>}
           <p className={muted}>{t(k + 'manualReceipt')}</p>
         </> : running ? t(k + 'running',{ round:current?.round ?? rounds.length + 1, max:settings?.maxRounds ?? 1 }) :
-          record.status === 'abandoned' ? t(k + 'abandoned') : record.error ? localizedServiceError(record.error.code, record.error.message) :
+          record.status === 'abandoned' ? t(k + 'abandoned') :
+          record.requiresTeamRetest && !done ? t('team.installFirst') : record.error ? localizedServiceError(record.error.code, record.error.message) :
             (done && best ? t(k + 'winner', { version:record.candidateVersionLabel }) : t(k + 'noWinner'))}
         {stop && <span className={muted + ' ml-2'}>{t(k + 'stop.' + stop)}</span>}
       </div>
@@ -383,7 +384,10 @@ export function VerificationResults({ record, experiments, targets, next, restar
         <Button size="sm" disabled={busy} onClick={next}>{t(k + (record.status === 'published' ? 'receipt' : 'toPublish'))}</Button>
       </div>
         : running ? <Button size="sm" variant="outline" disabled={busy} onClick={cancel}>{t(k + 'cancel')}</Button>
-          : <Button size="sm" variant="outline" onClick={restart}>{t(k + 'restart')}</Button>}
+          : <div className="flex flex-wrap gap-2">
+            {retry && <Button size="sm" variant="outline" disabled={busy} onClick={retry}>{t(k + 'retryVerification')}</Button>}
+            <Button size="sm" variant="outline" onClick={restart}>{t(k + 'restart')}</Button>
+          </div>}
     </div>}
     {current && <div className={box}>
       <p>{t(k + (active ? 'inProgress' : 'incomplete'), { round:current.round })}</p>
@@ -468,7 +472,7 @@ export function PublishResult({ record, busy, publish }: {
             .flatMap(p => p.caseIds.map(id => row.failedCaseIds ? !row.failedCaseIds.includes(id) : undefined))) ?? [];
           return <div key={group.key} className="flex flex-wrap justify-between gap-2 py-3">
             <div className="min-w-0 space-y-2 break-words">
-              <h3 className="font-medium">{group.points[0].title}</h3>
+              <h3 className="font-medium">{findingTitle(group.points[0])}</h3>
               {group.points[0].change !== group.points[0].title && <p className={muted}>{group.points[0].change}</p>}
               {group.points.map(p => <FindingSource key={p.id} point={p} />)}
             </div>

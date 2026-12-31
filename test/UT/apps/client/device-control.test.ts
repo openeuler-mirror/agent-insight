@@ -91,6 +91,53 @@ test('publishes readiness only after the live connection confirms the requested 
   await assert.rejects(degraded.pinOpenCodeConfig(), /DEVICE_RAS_OUTBOX_UNAVAILABLE/);
 });
 
+test('partially unavailable team directories trigger one early retry with the previous report', async t => {
+  const stateDirectory = await mkdtemp(join(tmpdir(), 'team-retry-control-'));
+  t.after(() => rm(stateDirectory, { recursive: true, force: true }));
+  const initial = [{ id: 'openjiuwen' as const, evaluationAgents: [{
+    id: 'jiuwen-ee-' + 'b'.repeat(32), label: 'bot', models: ['model'], teamAssets: [],
+    teamSync: { swarm_skill: { state: 'ready' as const, observedAt: Date.now() }, agent_group: { state: 'failed' as const } },
+  }] }];
+  let retryCount = 0;
+  let start: (() => void) | undefined;
+  const control = await startDeviceControl({ clientId: 'team-device', stateDirectory, platforms: initial,
+    async discoverPlatforms(_, previous) {
+      assert.deepEqual(previous, initial);
+      retryCount++;
+      return initial;
+    },
+    channel: {
+      subscribe: () => () => {},
+      onConnected(fn) { start = fn; return () => {}; },
+      async request(operation) {
+        if (operation === 'device.heartbeat') return { nextHeartbeatSeconds: 30, refreshCapabilities: false, pendingConfigs: [] };
+        return {};
+      },
+    },
+  });
+  t.after(control.close);
+  const scheduled = t.mock.method(globalThis, 'setTimeout');
+  async function nextPulse(index: number, expectedDelay: number) {
+    for (let i = 0; i < 100 && !scheduled.mock.calls[index]; i++) await delay(10);
+    const timer = scheduled.mock.calls[index];
+    assert.ok(timer);
+    assert.equal(timer.arguments[1], expectedDelay);
+    return () => {
+      clearTimeout(timer.result);
+      timer.arguments[0]();
+    };
+  }
+  start?.();
+  const retry = await nextPulse(0, 10_000);
+  assert.equal(retryCount, 0);
+  retry();
+  const heartbeat = await nextPulse(1, 30_000);
+  assert.equal(retryCount, 1);
+  heartbeat();
+  await nextPulse(2, 30_000);
+  assert.equal(retryCount, 1);
+});
+
 test('device control ignores invalid snapshots, pins exact loaded bytes and replays durable events on reconnect', async t => {
   const stateDirectory = await mkdtemp(join(tmpdir(), 'device-control-test-'));
   t.after(() => rm(stateDirectory, { recursive: true, force: true }));

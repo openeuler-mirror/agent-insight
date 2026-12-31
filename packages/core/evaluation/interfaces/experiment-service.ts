@@ -1,3 +1,6 @@
+import type { TraceEvidence } from '../../observation/interfaces/trace-service';
+import type { TeamAsset, TeamQuota, TeamCatalogSync, TeamExecution, TeamTrial } from '../../foundation/device-protocol/evaluation-execution';
+export type { TeamAsset, TeamQuota, TeamCatalogSync, TeamExecution };
 import type { ExecutionConversation, DeviceSkillExecution } from '../../foundation/device-protocol/evaluation-execution';
 import type { ExperimentTraceAgent, ExperimentWatchScope } from './experiment-agent-identity';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
@@ -72,6 +75,9 @@ export interface ExperimentDeviceTarget {
   readonly host?: string;
   readonly models: readonly { readonly id: string; readonly label: string }[];
   readonly supportsGenericTrace: boolean;
+  readonly teamSync?: TeamCatalogSync;
+  readonly teamQuota?: TeamQuota;
+  readonly teamAssets?: readonly TeamAsset[];
   readonly supportsMultiTurn?: boolean;
   readonly supportsSkillSnapshot?: boolean;
   readonly supportsParallelSkillCases?: boolean;
@@ -120,7 +126,7 @@ export type ExperimentPlan = PlanAssets & (
       readonly comparisonPairs?: readonly ExperimentModelPair[] }
   | (ExecutionPlanAssets & { readonly mode: 'execute_then_score' })
   | (ExecutionPlanAssets & { readonly mode: 'device_execute_then_score';
-      readonly deviceSelection: ExperimentDeviceSelection; readonly agentVersion?: EvaluationAsset; readonly agentLabel?: string })
+      readonly collaboration?: TeamExecution; readonly deviceSelection: ExperimentDeviceSelection; readonly agentVersion?: EvaluationAsset; readonly agentLabel?: string })
 );
 
 export interface ExperimentDraft {
@@ -142,13 +148,15 @@ export interface ExperimentCase extends Pick<EvaluatorInput, 'conversation' | 's
 }
 
 export type FrozenExperimentPlan = ExperimentPlan & {
+  /** Internal, never accepted from a draft or returned in a public plan. */
+  readonly teamReplay?: { readonly trial: TeamTrial; readonly sourceDigest: string; readonly operation: OptimizationRound };
   readonly cases: readonly ExperimentCase[];
   readonly runtimeVersion?: string;
   readonly customEvaluatorSnapshots?: readonly PinnedTrajectoryEvaluator[];
 };
 
 export type ExperimentState = 'draft' | 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
-export type CaseResult = EvaluatorResult & { readonly sourceTrial?: ArtifactRef; readonly traceId?: string; readonly actualOutput?: string };
+export type CaseResult = EvaluatorResult & { readonly teamSnapshot?: TraceEvidence; readonly sourceTrial?: ArtifactRef; readonly traceId?: string; readonly actualOutput?: string };
 
 export interface ExperimentExecutor {
   readonly key: string;
@@ -166,6 +174,7 @@ export interface ExperimentExecutor {
     /** Frees one answer slot. The executor still owes a validated result before scoring. */
     readonly onAnswered?: () => void;
     readonly waitingForTrace?: () => Promise<void>;
+    readonly collaboration?: TeamExecution & { readonly trial?: TeamTrial };
     readonly deviceSelection?: ExperimentDeviceSelection;
     readonly skillExecution?: DeviceSkillExecution;
   }): Promise<AgentRuntimeOutput & { sourceTrial?: ArtifactRef; traceUnavailable?: boolean }>;
