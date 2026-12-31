@@ -2184,6 +2184,10 @@
                             "type": "integer",
                             "minimum": 0
                           },
+                          "anomalyCount": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
                           "kinds": {
                             "type": "array",
                             "items": {
@@ -2232,6 +2236,7 @@
                         },
                         "required": [
                           "count",
+                          "anomalyCount",
                           "kinds",
                           "maxSeverity",
                           "summaries",

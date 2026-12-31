@@ -13,7 +13,7 @@ const missing = () => observationError('EXECUTION_ARCHIVE_NOT_FOUND', 'not-found
 
 export function createIndexedExecutionArchive(
   observation: Pick<ObservationService, 'getTraceDetail' | 'getTraceSpanPage'>, browser: Pick<ObservationBrowserService, 'listExecutions'>,
-  ras?: Pick<ObservationRasService, 'listEvents'>,
+  ras?: Pick<ObservationRasService, 'listEvents' | 'countAnomalies'>,
 ): ExecutionArchiveService {
   async function get(context: WorkspaceContext, id: string) {
     const key = splitIndexedExecution(id);
@@ -90,14 +90,17 @@ export function createIndexedExecutionArchive(
       const events = ras && row.taskId ? (await ras.listEvents(workspace, { taskIds: [row.taskId], limit: 200 })).events : [];
       const evidence = events.map(row => ({ row, payload: JSON.parse(row.payloadJson) }));
       const summary = summarizeRasEvents(evidence);
+      const faultSummary = ras && row.taskId ? (await ras.countAnomalies(workspace, [row.taskId]))[row.taskId] : undefined;
       const anomalies = events.filter(event => event.type === 'anomaly');
+      const anomalyCount = faultSummary?.anomalyCount ?? anomalies.length;
+      const faultDetected = faultSummary?.hasFault ?? anomalies.length > 0;
       const faults = anomalies.map(event => ({
         faultType: event.anomalyKind ?? '-', severity: event.severity ?? '-', firstOccurredAt: event.ts, summary: event.summary,
         timeline: [{ phase: 'detected', eventId: event.id, occurredAt: event.ts }],
       }));
       return {
-        executionId: id, lifecycleStatus: row.traceStatus, anomalyStatus: anomalies.length ? 'detected' : row.anomaly, anomalyCount: anomalies.length,
-        faults, markers: executionReliabilityMarkers(evidence), summary: { finalOutcome: row.traceStatus, faultDetected: anomalies.length > 0 || row.anomaly === 'abnormal',
+        executionId: id, lifecycleStatus: row.traceStatus, anomalyStatus: faultDetected ? 'detected' : row.anomaly, anomalyCount,
+        faults, markers: executionReliabilityMarkers(evidence), summary: { finalOutcome: row.traceStatus, faultDetected: faultDetected || row.anomaly === 'abnormal',
           mitigationTriggered: summary.recoveryStarted, recovered: summary.recoveryOutcome === 'success' || row.faultRecovered === true },
       };
     },
