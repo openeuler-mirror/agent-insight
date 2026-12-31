@@ -1518,7 +1518,17 @@ test('real observation search, shared tags and measured fleet data work on Postg
   const answer = 'final for end user';
   const priorMessages = [{ role: 'user', content: 'old question' }, { role: 'assistant', content: 'old answer' }];
   const messages = [{ role: 'user', content: [{ type: 'text', text: question }] }];
+  const emptyAssistant = { role: 'assistant', content: '', tool_calls: [{ id: 'lookup' }] };
   const langfuseCases = [
+    { input: { request: { history: priorMessages } }, model: true, modelAnswer: true, continued: true },
+    { input: question, output: { messages: [...messages, emptyAssistant] }, model: true, modelAnswer: true },
+    { input: question, output: { messages: [...messages, { role: 'assistant', content: answer }, emptyAssistant] }, model: true },
+    { model: true, fallback: true, retry: true },
+    { model: true, fallback: true, operation: 'execute_agent' },
+    { input: question, output: answer, model: true, reportedUser: true },
+    { input: question, output: answer, model: true, child: true },
+    { input: question, output: answer, model: true, breakdown: { input_cache_read: 10, output: 2 } },
+    { input: question, output: answer, model: true, breakdown: { input: 10, output_reasoning: 2 } },
     { input: question, output: answer, model: true },
     { input: { request: { history: priorMessages, messages } }, output: { final_output: answer }, model: true },
     { input: { messages: [...priorMessages, ...messages] }, output: answer, model: true },
@@ -1534,11 +1544,22 @@ test('real observation search, shared tags and measured fleet data work on Postg
     { input: undefined, model: false },
     { input: { messages: [{ role: 'system', content: 'internal instructions' }] }, model: false },
   ].map(item => ({ ...item, id: randomUUID().replaceAll('-', '') }));
-  const langfuseSpans = langfuseCases.flatMap(({ id, input, output, model, metadata, bridge, earlier, delegated }) => {
+  const langfuseSpans = langfuseCases.flatMap(item => {
+    const { id, input, output, model, metadata, bridge, earlier, delegated, operation, breakdown } = item;
     const spans = [span(rootSpanId, 'main', undefined, 5000, [attr('langfuse.observation.type', 'agent'),
+      ...(operation ? [attr('gen_ai.operation.name', operation)] : []),
       ...(metadata ? [attr(metadata, question)] : []),
       ...(input ? [attr('langfuse.observation.input', JSON.stringify(input))] : []),
       ...(output ? [attr('langfuse.observation.output', JSON.stringify(output))] : [])])];
+    if (item.retry) spans.push(span('b2'.repeat(8), 'failed', rootSpanId, 1000, [
+      attr('langfuse.observation.type', 'generation'), attr('langfuse.observation.level', 'ERROR')]));
+    if (item.reportedUser) {
+      // Span 101 is outside the default Web page. It must remain the only user message.
+      for (let i = 0; i < 98; i++) spans.push(span('c' + String(i).padStart(15, '0'), 'step', rootSpanId, 1000, []));
+      spans.push(span('d1'.repeat(8), 'user', rootSpanId, 1000, [attr('role', 'user'), attr('content', question)]));
+    }
+    if (item.child) spans.push(span('b4'.repeat(8), 'child', rootSpanId, 3500,
+      [attr('langfuse.observation.type', 'agent'), attr('langfuse.trace.metadata.input', question)]));
     if (earlier) spans.push(span('b2'.repeat(8), 'first', rootSpanId, 1000, [
       attr('langfuse.observation.type', 'generation'),
       attr('langfuse.observation.input', JSON.stringify({ messages: [{ role: 'user', content: 'internal model prompt' }] })),
@@ -1546,11 +1567,13 @@ test('real observation search, shared tags and measured fleet data work on Postg
     if (bridge) spans.push(span('b3'.repeat(8), 'bridge', rootSpanId, 4000,
       [bridge === 'chain' ? attr('langfuse.observation.type', 'chain') : attr('bridge.name', 'invoke')]));
     if (delegated) spans.push(span('b4'.repeat(8), 'child', spans.at(-1).spanId, 3500, [attr('gen_ai.operation.name', 'invoke_agent')]));
-    const parent = bridge ? spans.at(-1).spanId : rootSpanId;
+    const parent = bridge || item.child ? spans.at(-1).spanId : rootSpanId;
+    const modelMessages = item.continued ? [...priorMessages, ...messages] : [{ role: 'user', content: 'internal model prompt' }];
     spans.push(span('b5'.repeat(8), 'nested', parent, 3000, model ? [attr('langfuse.observation.type', 'generation'),
-      attr('langfuse.observation.input', JSON.stringify({ messages: [{ role: 'user', content: 'internal model prompt' }] })),
+      attr('langfuse.observation.input', JSON.stringify({ messages: modelMessages })),
       attr('langfuse.observation.output', JSON.stringify({ role: 'assistant', content: 'model final' })),
-      attr('gen_ai.usage.input_tokens', 10), attr('langfuse.observation.usage_details', '{"output":2}')]
+      ...(breakdown ? [] : [attr('gen_ai.usage.input_tokens', 10)]),
+      attr('langfuse.observation.usage_details', JSON.stringify(breakdown ?? { output: 2 }))]
       : [attr('langfuse.observation.type', 'tool')]));
     return spans.map(item => ({ ...item, traceId: id }));
   });
@@ -1559,7 +1582,7 @@ test('real observation search, shared tags and measured fleet data work on Postg
   })));
   assert.equal(upload.status, 200, await upload.text());
   async function verifyLangfuse() {
-    for (const { id, input, model, fallback, modelAnswer, delegated, bridge } of langfuseCases) {
+    for (const { id, input, model, fallback, modelAnswer, delegated, bridge, reportedUser, child, breakdown } of langfuseCases) {
       const expectedQuery = fallback ? 'internal model prompt' : model && !delegated ? question : undefined;
       const expectedAnswer = fallback || modelAnswer ? 'model final' : model && !delegated ? answer : undefined;
       const [item] = (await read(second, '/observation-data?scope=main&traceId=' + id)).items;
@@ -1574,12 +1597,22 @@ test('real observation search, shared tags and measured fleet data work on Postg
         assert.equal(root.attributes['langfuse.observation.input'], JSON.stringify(input));
         assert.equal(root.attributes.query, expectedQuery);
         assert.equal(root.attributes.finalResult, expectedAnswer);
-        if (expectedQuery) assert.equal(detail.displayUserSpan.attributes.content, expectedQuery);
+        if (expectedQuery && !reportedUser) assert.equal(detail.displayUserSpan.attributes.content, expectedQuery);
         else assert.equal(detail.displayUserSpan, undefined);
+        if (reportedUser && suffix === '?spanLimit=100') {
+          const next = await read(second, '/traces/' + id + suffix + '&spanCursor=' + encodeURIComponent(detail.nextSpanCursor));
+          assert.equal(next.displayUserSpan, undefined);
+          assert.deepEqual(next.spans.filter(row => row.attributes.role === 'user').map(row => row.attributes.content), [question]);
+        }
+        if (child && !suffix) {
+          assert.equal(detail.spans.find(row => row.name === 'child').attributes.query, undefined);
+          const [sub] = (await read(second, '/observation-data?scope=subagent&traceId=' + id)).items;
+          assert.ok(sub && sub.input !== question);
+        }
         if (bridge === 'plain' && !suffix) assert.equal(detail.spans.find(row => row.name === 'bridge').attributes['bridge.name'], 'invoke');
         if (model && !suffix) {
           const usage = detail.spans.find(row => row.name === 'nested').attributes;
-          assert.deepEqual(['input', 'output', 'total'].map(key => usage['gen_ai.usage.' + key + '_tokens']), ['10', 2, 12]);
+          assert.deepEqual(['input', 'output', 'total'].map(key => usage['gen_ai.usage.' + key + '_tokens']), [breakdown ? 10 : '10', 2, 12]);
         }
       }
     }

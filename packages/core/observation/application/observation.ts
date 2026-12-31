@@ -309,7 +309,8 @@ export function createObservation(
       : undefined;
     const presented = presentTraceSpans(projectLangfuseTrace(rows, result.langfuseSummary), rawSummary.rootSpanId, result.jiuwenStructure, result.logStructure, page.focus);
     const { rootSpanId, added } = presented;
-    const user = after ? undefined : displayUserSpan(presented.spans, rootSpanId, result.benchmarkUserPrompt);
+    const user = after || result.langfuseSummary?.hasUserSpan ? undefined
+      : displayUserSpan(presented.spans, rootSpanId, result.benchmarkUserPrompt);
     const spans = presented.spans;
     const summary = { ...rawSummary, rootSpanId, spanCount: result.count + added };
     return { ...summary, trace: summary, spans, nextSpanCursor, summaryTokens: result.tokens,

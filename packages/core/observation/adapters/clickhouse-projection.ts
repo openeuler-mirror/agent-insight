@@ -288,9 +288,18 @@ export function createObservationProjection(client: AnalyticalQueryClient, proje
               QUALIFY name IN (${eventNames}) OR start_ns=min(start_ns) OVER () OR start_ns=max(start_ns) OVER ()
               FORMAT JSONEachRow`, {...scope, logFramework: String(logFramework)}));
           }
-          const langfuseSummary = summary && benchmarkRoot && isLangfuseSpan(benchmarkRoot)
-            ? { input: summary.langfuse_has_query ? summary.input_text : null,
-              output: summary.langfuse_has_answer ? summary.output_text : null } : undefined;
+          let langfuseSummary;
+          if (summary && benchmarkRoot && isLangfuseSpan(benchmarkRoot)) {
+            // The real user message may be on a later page. Check the same visible revisions
+            // as the cursor, including deletion masks, without loading the remaining payloads.
+            const hasUserSpan = !!summary.langfuse_has_query && spans.length > input.limit &&
+              !!(await client.execute(`SELECT 1 FROM (SELECT ${latestSpanSql} AS span ${visible} GROUP BY span_id)
+                WHERE JSONExtractString(span,'attributes','role')='user'
+                   OR JSONExtractString(span,'attributes','trace_kind')='user'
+                LIMIT 1`, scope)).trim();
+            langfuseSummary = { input: summary.langfuse_has_query ? summary.input_text : null,
+              output: summary.langfuse_has_answer ? summary.output_text : null, hasUserSpan };
+          }
           return { spans, anchors, sessionTurns, jiuwenStructure, logStructure, benchmarkUserPrompt, langfuseSummary, count: Number(summary?.count ?? spans.length), root: summary?.root,
             agentName: summary?.agent_name, tokens: summary?.tokens ?? undefined, status: summary?.status, name: summary?.name,
             latencyMs: summary?.latency_ms ?? (summary && logTimingPolicy(summary.framework, summary.source_kind) ? null : undefined),

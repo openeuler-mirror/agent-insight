@@ -267,6 +267,38 @@ test('Langfuse root questions and answers precede model calls and never come fro
   assert.equal(projectLangfuseTrace([image, chain, model])[0].attributes.query, undefined);
 });
 
+test('Langfuse ignores completed turns, failed attempts and empty replies within the owning Agent', () => {
+  const user = (content: unknown) => ({ role: 'user', content });
+  const assistant = (content: string) => ({ role: 'assistant', content });
+  const history = [user('previous'), assistant('previous answer')];
+  const messages = [...history, user('current')];
+  function make(spanId: string, type: string, input?: unknown, output?: unknown, extra: Record<string, string> = {}) {
+    return normalizeLangfuseSpan({ traceId: 'a'.repeat(32), spanId, parentSpanId: spanId === 'root' ? undefined : 'root',
+      name: type, startTimeUnixNano: spanId === 'retry' ? '2' : '1', attributes: { 'langfuse.observation.type': type,
+        ...(input !== undefined && { 'langfuse.observation.input': JSON.stringify(input) }),
+        ...(output !== undefined && { 'langfuse.observation.output': JSON.stringify(output) }), ...extra } });
+  }
+  const failed = make('failed', 'generation', undefined, undefined, { 'langfuse.observation.level': 'ERROR' });
+  const retry = make('retry', 'generation', { messages }, assistant('model answer'));
+  const project = (root: typeof retry) => projectLangfuseTrace([root, failed, retry])[0].attributes;
+  for (const operation of ['invoke_agent', 'create_agent', 'execute_agent']) {
+    const root = make('root', 'agent', { request: { history } }, undefined, { 'gen_ai.operation.name': operation });
+    assert.equal(root.attributes.query, undefined);
+    assert.equal(root.attributes['gen_ai.operation.name'], operation);
+    assert.equal(project(root).query, 'current');
+    assert.equal(project(root).finalResult, 'model answer');
+  }
+  assert.equal(project(make('root', 'chain', { request: { history: [...history, user('pending')] } })).query, 'pending');
+  const image = make('root', 'agent', { request: { history: [...history, user([{ type: 'image_url' }])] } });
+  assert.equal(project(image).query, undefined);
+  const blank = { ...assistant('  '), tool_calls: [{ id: 'search' }] };
+  assert.equal(project(make('root', 'agent', 'current', { messages: [...messages, blank] })).finalResult, 'model answer');
+  assert.equal(project(make('root', 'agent', 'current', { messages: [...messages, assistant('final'), blank] })).finalResult, 'final');
+  const shared = { 'langfuse.trace.metadata.input': 'parent question' };
+  assert.equal(make('child', 'agent', undefined, undefined, shared).attributes.query, undefined);
+  assert.equal(make('child', 'agent', undefined, undefined, { ...shared, 'langfuse.observation.metadata.input': 'local' }).attributes.query, 'local');
+});
+
 test('Langfuse computes missing totals from the retained OTLP and Langfuse counts, including zeros', () => {
   function usage(standard: Record<string, number>, details: Record<string, number>) {
     const span = normalizeLangfuseSpan({ traceId: 'a'.repeat(32), spanId: '1'.repeat(16), name: 'model', startTimeUnixNano: '1',
@@ -275,6 +307,12 @@ test('Langfuse computes missing totals from the retained OTLP and Langfuse count
     assert.deepEqual(normalizeLangfuseSpan(span), span);
     return ['input', 'output', 'total'].map(key => span.attributes['gen_ai.usage.' + key + '_tokens']);
   }
+  assert.deepEqual(usage({}, { input_cache_read: 10, output: 2 }), [10, 2, 12]);
+  assert.deepEqual(usage({}, { input_cache_creation: 6, input_cache_read: 4, output: 2, total: 12 }), [10, 2, 12]);
+  assert.deepEqual(usage({}, { input: 10, output_reasoning: 2 }), [10, 2, 12]);
+  assert.deepEqual(usage({ input: 10 }, { output_reasoning: 2, total: 12 }), [10, 2, 12]);
+  assert.deepEqual(usage({}, { input_tokens: 10, input_cache_read: 8, output_tokens: 2, reasoning: 1 }), [10, 2, 12]);
+  assert.deepEqual(usage({}, {}), [undefined, undefined, undefined]);
   assert.deepEqual(usage({ input: 10 }, { output: 2 }), [10, 2, 12]);
   assert.deepEqual(usage({ output: 2 }, { input: 10 }), [10, 2, 12]);
   assert.deepEqual(usage({ input: 0 }, { input: 8, output: 0 }), [0, 0, 0]);

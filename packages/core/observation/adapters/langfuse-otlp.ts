@@ -18,13 +18,23 @@ function count(...values: (ObservationValue | undefined)[]) {
   }
 }
 
+function sumCounts(a: number | undefined, b: number | undefined) {
+  return a === undefined && b === undefined ? undefined : (a ?? 0) + (b ?? 0);
+}
+
+function messageRole(fields: Fields) {
+  const role = fields.role ?? fields.type;
+  if (typeof role !== 'string') return;
+  const normalized = role.toLowerCase();
+  return normalized === 'human' ? 'user' : normalized === 'ai' ? 'assistant' : normalized;
+}
+
 function message(value: ObservationValue): ObservationValue {
   const fields = record(value);
-  const role = fields.role ?? fields.type;
-  if (typeof role !== 'string') return value;
-  const normalized = role.toLowerCase();
+  const role = messageRole(fields);
+  if (!role) return value;
   const calls = fields.tool_calls ?? record(fields.additional_kwargs).tool_calls;
-  return { ...fields, role: normalized === 'human' ? 'user' : normalized === 'ai' ? 'assistant' : normalized,
+  return { ...fields, role,
     ...(calls != null && { tool_calls: calls }) };
 }
 
@@ -45,8 +55,7 @@ function text(value: ObservationValue | undefined) {
   return typeof value === 'string' && value.trim() ? value : undefined;
 }
 
-// An empty string means the selected message exists but has no displayable text.
-// Only an absent message permits falling back to an earlier conversation.
+// Keep an empty user message distinct from a missing one (for example, an image-only turn).
 function messageText(content: ObservationValue | undefined): string {
   if (!Array.isArray(content)) return text(content) ?? '';
   return content.map(item => {
@@ -61,16 +70,21 @@ function nestedMessage(value: ObservationValue | undefined, role: 'user' | 'assi
     for (let i = value.length - 1; i >= 0; i--) {
       // A reply from before the last user turn cannot answer the current question.
       const item = record(value[i]);
-      const sender = text(item.role ?? item.type)?.toLowerCase();
-      if (role === 'assistant' && (sender === 'user' || sender === 'human')) return;
+      const sender = messageRole(item);
+      if (role === 'assistant' && sender === 'user') return;
+      // The history pass may supply a pending question, never one that already has a reply.
+      if (includeHistory && sender === 'assistant' && messageText(item.content)) return;
       const hit = nestedMessage(value[i], role, includeHistory, depth + 1);
       if (hit !== undefined) return hit;
     }
     return;
   }
   const fields = record(value);
-  const sender = text(fields.role ?? fields.type)?.toLowerCase();
-  if (sender === role || sender === (role === 'user' ? 'human' : 'ai')) return messageText(fields.content);
+  const sender = messageRole(fields);
+  if (sender === role) {
+    const content = messageText(fields.content);
+    return role === 'assistant' ? text(content) : content;
+  }
   if (fields.role != null || sender === 'tool' || sender === 'system') return;
   const current = nestedMessage(fields.messages, role, includeHistory, depth + 1);
   if (current !== undefined || role === 'assistant') return current;
@@ -82,15 +96,17 @@ function nestedMessage(value: ObservationValue | undefined, role: 'user' | 'assi
   if (includeHistory) return nestedMessage(fields.history, role, true, depth + 1);
 }
 
-function rootQuestion(input: ObservationValue | undefined, fields: Fields) {
+function agentQuestion(input: ObservationValue | undefined, fields: Fields, allowTraceInput: boolean) {
   return text(input) ?? text(record(input).query) ?? text(record(input).input) ?? nestedMessage(input, 'user') ??
-    text(fields['langfuse.observation.metadata.input']) ?? text(fields['langfuse.trace.metadata.input']) ??
+    text(fields['langfuse.observation.metadata.input']) ?? (allowTraceInput ? text(fields['langfuse.trace.metadata.input']) : undefined) ??
     nestedMessage(input, 'user', true);
 }
 
 function rootAnswer(output: ObservationValue | undefined) {
   return text(output) ?? text(record(output).final_output) ?? nestedMessage(output, 'assistant');
 }
+
+const agentOperations = new Set(['invoke_agent', 'create_agent', 'execute_agent']);
 
 export function normalizeLangfuseSpan(span: ObservationSpan): ObservationSpan {
   const source = span.attributes;
@@ -135,25 +151,23 @@ export function normalizeLangfuseSpan(span: ObservationSpan): ObservationSpan {
     const cacheWrite = count(usage.input_cache_creation, usage.input_cache_write, usage.cache_creation_input_tokens);
     const reasoning = count(usage.output_reasoning, usage.reasoning, usage.reasoning_tokens);
     const reportedTotal = count(source['gen_ai.usage.total_tokens'], usage.total, usage.total_tokens);
-    const inputCount = count(usage.input_tokens, usage.prompt_tokens, usage.input);
-    const outputCount = count(usage.output_tokens, usage.completion_tokens, usage.output);
-    // Langfuse may split usage into disjoint categories or report the cache/ reasoning components inside the totals.
-    const breakdown = (cacheRead ?? 0) + (cacheWrite ?? 0) + (reasoning ?? 0);
-    const additive = reportedTotal === undefined || reportedTotal === (inputCount ?? 0) + (outputCount ?? 0) + breakdown;
-    const inputTokens = inputCount === undefined ? undefined : inputCount + (additive && usage.input_tokens == null && usage.prompt_tokens == null
-      ? (cacheRead ?? 0) + (cacheWrite ?? 0) : 0);
-    const outputTokens = outputCount === undefined ? undefined : outputCount + (additive && usage.output_tokens == null && usage.completion_tokens == null
-      ? reasoning ?? 0 : 0);
-    set('gen_ai.usage.input_tokens', inputTokens);
-    set('gen_ai.usage.output_tokens', outputTokens);
+    // Standard counts include their breakdown. Langfuse's split counters can omit a zero base.
+    const inputTotal = count(source['gen_ai.usage.input_tokens'], usage.input_tokens, usage.prompt_tokens);
+    const outputTotal = count(source['gen_ai.usage.output_tokens'], usage.output_tokens, usage.completion_tokens);
+    const inputBase = count(usage.input);
+    const outputBase = count(usage.output);
+    const splitInput = sumCounts(inputBase, sumCounts(cacheRead, cacheWrite));
+    const splitOutput = sumCounts(outputBase, reasoning);
+    const additive = reportedTotal === undefined || reportedTotal === sumCounts(inputTotal ?? splitInput, outputTotal ?? splitOutput);
+    set('gen_ai.usage.input_tokens', inputTotal ?? (additive ? splitInput : inputBase));
+    set('gen_ai.usage.output_tokens', outputTotal ?? (additive ? splitOutput : outputBase));
     set('gen_ai.usage.cache_read.input_tokens', cacheRead);
     set('gen_ai.usage.cache_creation.input_tokens', cacheWrite);
     set('gen_ai.usage.reasoning.output_tokens', reasoning);
     set('gen_ai.usage.reasoning_tokens', reasoning);
     const actualInput = count(attributes['gen_ai.usage.input_tokens']);
     const actualOutput = count(attributes['gen_ai.usage.output_tokens']);
-    set('gen_ai.usage.total_tokens', reportedTotal ?? (actualInput !== undefined || actualOutput !== undefined
-      ? (actualInput ?? 0) + (actualOutput ?? 0) : undefined));
+    set('gen_ai.usage.total_tokens', reportedTotal ?? sumCounts(actualInput, actualOutput));
   } else if (type === 'tool') {
     classify('tool', 'execute_tool');
     set('gen_ai.tool.name', span.name);
@@ -161,9 +175,10 @@ export function normalizeLangfuseSpan(span: ObservationSpan): ObservationSpan {
     set('gen_ai.tool.call.result', output);
     set('gen_ai.tool.call.id', source['langfuse.observation.metadata.tool_call_id'] ?? record(input).tool_call_id ?? record(output).tool_call_id);
   } else if (type === 'agent' || appRoot || type === 'chain' && !span.parentSpanId) {
-    classify('agent', 'invoke_agent');
+    const operation = text(source['gen_ai.operation.name']);
+    classify('agent', operation && agentOperations.has(operation) ? operation : 'invoke_agent');
     set('agent.name', span.name);
-    set('query', text(rootQuestion(input, source)));
+    set('query', text(agentQuestion(input, source, !span.parentSpanId)));
     set('finalResult', text(rootAnswer(output)));
   } else if (type === 'chain' || type === 'span') {
     set('kind', type);
@@ -189,7 +204,7 @@ function ownedGenerations(spans: readonly ObservationSpan[], root: ObservationSp
   const children = new Map<string, ObservationSpan[]>();
   for (const span of spans) {
     if (!span.parentSpanId || span.attributes.kind === 'agent' || typeof span.attributes.executionId === 'string' ||
-      ['invoke_agent', 'create_agent', 'execute_agent'].includes(String(span.attributes['gen_ai.operation.name'])) ||
+      agentOperations.has(String(span.attributes['gen_ai.operation.name'])) ||
       text(span.attributes['langfuse.observation.type'])?.toLowerCase() === 'agent') continue;
     const group = children.get(span.parentSpanId) ?? [];
     group.push(span);
@@ -215,7 +230,7 @@ export function projectLangfuseTrace(spans: readonly ObservationSpan[], indexed?
   const root = spans.find(span => !span.parentSpanId && isLangfuseSpan(span) && span.attributes.kind === 'agent');
   if (!root) return spans;
   const fields = root.attributes;
-  let query = text(fields.query) ?? rootQuestion(decode(fields['langfuse.observation.input']), fields);
+  let query = text(fields.query) ?? agentQuestion(decode(fields['langfuse.observation.input']), fields, true);
   let answer = text(fields.finalResult) ?? rootAnswer(decode(fields['langfuse.observation.output']));
   if (indexed) {
     // A page may contain only a subset of the model calls. Use the complete projection for fallback.
@@ -223,10 +238,12 @@ export function projectLangfuseTrace(spans: readonly ObservationSpan[], indexed?
     answer ??= text(indexed.output);
   } else if (query === undefined || answer === undefined) {
     const generations = ownedGenerations(spans, root);
-    const first = generations[0]?.attributes;
-    if (first) query ??= rootQuestion(decode(first['langfuse.observation.input']), first);
+    for (const { attributes } of generations) {
+      if (query !== undefined) break;
+      query = agentQuestion(decode(attributes['langfuse.observation.input']), attributes, true);
+    }
     const last = decode(generations.at(-1)?.attributes['langfuse.observation.output']);
-    answer ??= rootAnswer(last) ?? text(record(last).content);
+    answer ??= rootAnswer(last) ?? (messageRole(record(last)) ? undefined : text(record(last).content));
   }
   return spans.map(span => span === root ? { ...span, attributes: { ...fields,
     ...(query && { query }), ...(answer && { finalResult: answer }) } } : span);
