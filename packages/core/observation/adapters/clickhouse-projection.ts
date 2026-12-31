@@ -140,7 +140,7 @@ export function createObservationProjection(client: AnalyticalQueryClient, proje
             AND receipt_id IN ({receipts:Array(String)}) AND NOT has({masked:Array(String)},toString(span_id))`;
           const resume = input.after ? 'WHERE (start_ns,span_key)>({start:UInt64},{after:String})' : '';
           const metaSql = `SELECT root_span_id AS root, span_count AS count, timestamp_ms, span_name AS name, agent_name, tokens, trace_status AS status,
-            framework, source_kind, latency_ms, input_text, output_text FROM
+            framework, source_kind, latency_ms, input_text, output_text, langfuse_has_query, langfuse_has_answer FROM
             observation_trace_summaries FINAL WHERE project_id={project:String} AND trace_key={trace:String}
               AND summary_revision={revision:String} AND NOT is_subagent LIMIT 1 FORMAT JSONEachRow`;
           const [rows, meta] = await Promise.all([
@@ -153,6 +153,7 @@ export function createObservationProjection(client: AnalyticalQueryClient, proje
           const spans = parseSpans(rows);
           const summary = meta.trim() ? JSON.parse(meta.trim()) as {
             root: string; count: string | number; timestamp_ms: string | number; name: string; agent_name: string | null; tokens: number | null; status: TraceStatus;
+            langfuse_has_query: number; langfuse_has_answer: number;
             framework: string | null; source_kind: string | null; latency_ms: number | null; input_text: string | null; output_text: string | null;
           } : undefined;
           const seen = new Map(spans.slice(0, input.limit).map(span => [span.spanId, span]));
@@ -272,7 +273,8 @@ export function createObservationProjection(client: AnalyticalQueryClient, proje
               FORMAT JSONEachRow`, {...scope, logFramework: String(logFramework)}));
           }
           const langfuseSummary = summary && benchmarkRoot && isLangfuseSpan(benchmarkRoot)
-            ? { input: summary.input_text, output: summary.output_text } : undefined;
+            ? { input: summary.langfuse_has_query ? summary.input_text : null,
+              output: summary.langfuse_has_answer ? summary.output_text : null } : undefined;
           return { spans, anchors, sessionTurns, jiuwenStructure, logStructure, benchmarkUserPrompt, langfuseSummary, count: Number(summary?.count ?? spans.length), root: summary?.root,
             agentName: summary?.agent_name, tokens: summary?.tokens ?? undefined, status: summary?.status, name: summary?.name,
             latencyMs: summary?.latency_ms ?? (summary && logTimingPolicy(summary.framework, summary.source_kind) ? null : undefined),

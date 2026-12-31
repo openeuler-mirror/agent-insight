@@ -41,9 +41,49 @@ function messages(value: ObservationValue | undefined) {
   });
 }
 
-function lastMessage(value: ObservationValue | undefined, role: string) {
-  const items = messages(value);
-  return items?.map(record).reverse().find(fields => fields.role === role && typeof fields.content === 'string' && fields.content.trim())?.content;
+function text(value: ObservationValue | undefined) {
+  return typeof value === 'string' && value.trim() ? value : undefined;
+}
+
+// An empty string means the selected message exists but has no displayable text.
+// Only an absent message permits falling back to an earlier conversation.
+function messageText(content: ObservationValue | undefined): string {
+  if (!Array.isArray(content)) return text(content) ?? '';
+  return content.map(item => {
+    const block = record(item);
+    return text(item) ?? (['text', 'input_text', 'output_text'].includes(String(block.type)) ? text(block.text) : undefined);
+  }).filter(Boolean).join('\n');
+}
+
+function nestedMessage(value: ObservationValue | undefined, role: 'user' | 'assistant', depth = 0): string | undefined {
+  if (value == null || depth > 8) return;
+  if (Array.isArray(value)) {
+    for (let i = value.length - 1; i >= 0; i--) {
+      const hit = nestedMessage(value[i], role, depth + 1);
+      if (hit !== undefined) return hit;
+    }
+    return;
+  }
+  const fields = record(value);
+  const sender = text(fields.role ?? fields.type)?.toLowerCase();
+  if (sender === role || sender === (role === 'user' ? 'human' : 'ai')) return messageText(fields.content);
+  if (fields.role != null || sender === 'tool' || sender === 'system') return;
+  const current = nestedMessage(fields.messages, role, depth + 1);
+  if (current !== undefined || role === 'assistant') return current;
+  for (const [key, child] of Object.entries(fields)) {
+    if (key === 'history' || key === 'messages') continue;
+    const hit = nestedMessage(child, role, depth + 1);
+    if (hit !== undefined) return hit;
+  }
+  return nestedMessage(fields.history, role, depth + 1);
+}
+
+function rootQuestion(input: ObservationValue | undefined) {
+  return text(input) ?? text(record(input).query) ?? text(record(input).input) ?? nestedMessage(input, 'user');
+}
+
+function rootAnswer(output: ObservationValue | undefined) {
+  return text(output) ?? text(record(output).final_output) ?? nestedMessage(output, 'assistant');
 }
 
 export function normalizeLangfuseSpan(span: ObservationSpan): ObservationSpan {
@@ -88,7 +128,7 @@ export function normalizeLangfuseSpan(span: ObservationSpan): ObservationSpan {
     const cacheRead = count(usage.input_cache_read, usage.cache_read_input_tokens);
     const cacheWrite = count(usage.input_cache_creation, usage.input_cache_write, usage.cache_creation_input_tokens);
     const reasoning = count(usage.output_reasoning, usage.reasoning, usage.reasoning_tokens);
-    const reportedTotal = count(usage.total, usage.total_tokens);
+    const reportedTotal = count(source['gen_ai.usage.total_tokens'], usage.total, usage.total_tokens);
     const inputCount = count(usage.input_tokens, usage.prompt_tokens, usage.input);
     const outputCount = count(usage.output_tokens, usage.completion_tokens, usage.output);
     // Langfuse may split usage into disjoint categories or report the cache/ reasoning components inside the totals.
@@ -104,8 +144,10 @@ export function normalizeLangfuseSpan(span: ObservationSpan): ObservationSpan {
     set('gen_ai.usage.cache_creation.input_tokens', cacheWrite);
     set('gen_ai.usage.reasoning.output_tokens', reasoning);
     set('gen_ai.usage.reasoning_tokens', reasoning);
-    set('gen_ai.usage.total_tokens', reportedTotal ?? (inputTokens !== undefined || outputTokens !== undefined
-      ? (inputTokens ?? 0) + (outputTokens ?? 0) : undefined));
+    const actualInput = count(attributes['gen_ai.usage.input_tokens']);
+    const actualOutput = count(attributes['gen_ai.usage.output_tokens']);
+    set('gen_ai.usage.total_tokens', reportedTotal ?? (actualInput !== undefined || actualOutput !== undefined
+      ? (actualInput ?? 0) + (actualOutput ?? 0) : undefined));
   } else if (type === 'tool') {
     classify('tool', 'execute_tool');
     set('gen_ai.tool.name', span.name);
@@ -115,8 +157,8 @@ export function normalizeLangfuseSpan(span: ObservationSpan): ObservationSpan {
   } else if (type === 'agent' || appRoot || type === 'chain' && !span.parentSpanId) {
     classify('agent', 'invoke_agent');
     set('agent.name', span.name);
-    set('query', record(input).query ?? lastMessage(input, 'user'));
-    set('finalResult', record(output).final_output ?? lastMessage(output, 'assistant'));
+    set('query', text(rootQuestion(input)));
+    set('finalResult', text(rootAnswer(output)));
   } else if (type === 'chain' || type === 'span') {
     set('kind', type);
   }
@@ -136,51 +178,51 @@ export function isLangfuseSpan(span: ObservationSpan) {
     fields['langfuse.internal.is_app_root'] === true || fields['langfuse.internal.is_app_root'] === 'true';
 }
 
-function text(value: ObservationValue | undefined) {
-  return typeof value === 'string' && value.trim() ? value : undefined;
-}
-
-function nestedUserMessage(value: ObservationValue | undefined, depth = 0): string | undefined {
-  if (value == null || depth > 8) return;
-  if (Array.isArray(value)) {
-    for (let i = value.length - 1; i >= 0; i--) {
-      const hit = nestedUserMessage(value[i], depth + 1);
-      if (hit) return hit;
+// Walk only this Agent's subtree. A delegated Agent owns its own model calls.
+function ownedGenerations(spans: readonly ObservationSpan[], root: ObservationSpan) {
+  const children = new Map<string, ObservationSpan[]>();
+  for (const span of spans) {
+    if (!span.parentSpanId || span.attributes.kind === 'agent' || span.attributes['gen_ai.operation.name'] === 'invoke_agent' ||
+      text(span.attributes['langfuse.observation.type'])?.toLowerCase() === 'agent') continue;
+    const group = children.get(span.parentSpanId) ?? [];
+    group.push(span);
+    children.set(span.parentSpanId, group);
+  }
+  const generations: ObservationSpan[] = [];
+  const pending = [root.spanId];
+  while (pending.length) {
+    const id = pending.pop()!;
+    for (const span of children.get(id) ?? []) {
+      pending.push(span.spanId);
+      if (text(span.attributes['langfuse.observation.type'])?.toLowerCase() === 'generation') generations.push(span);
     }
-    return;
+    children.delete(id);
   }
-  const fields = record(value);
-  const role = text(fields.role ?? fields.type)?.toLowerCase();
-  if (role === 'user' || role === 'human') return text(fields.content);
-  for (const child of [fields.history, fields.messages, ...Object.entries(fields)
-    .filter(([key]) => key !== 'history' && key !== 'messages').map(([, child]) => child)]) {
-    const hit = nestedUserMessage(child, depth + 1);
-    if (hit) return hit;
-  }
-}
-
-function generationAnswer(value: ObservationValue | undefined) {
-  return lastMessage(value, 'assistant') ?? text(record(value).content) ?? text(value);
+  return generations.sort((a, b) => {
+    const change = BigInt(a.startTimeUnixNano) - BigInt(b.startTimeUnixNano);
+    return change === 0n ? a.spanId.localeCompare(b.spanId) : change < 0n ? -1 : 1;
+  });
 }
 
 export function projectLangfuseTrace(spans: readonly ObservationSpan[], indexed?: { input: string | null; output: string | null }) {
   const root = spans.find(span => !span.parentSpanId && isLangfuseSpan(span) && span.attributes.kind === 'agent');
   if (!root) return spans;
   const fields = root.attributes;
-  const input = decode(fields['langfuse.observation.input']);
-  const output = decode(fields['langfuse.observation.output']);
-  const generations = spans.filter(span => isLangfuseSpan(span) && text(span.attributes['langfuse.observation.type'])?.toLowerCase() === 'generation')
-    .sort((a, b) => {
-      const change = BigInt(a.startTimeUnixNano) - BigInt(b.startTimeUnixNano);
-      return change === 0n ? a.spanId.localeCompare(b.spanId) : change < 0n ? -1 : 1;
-    });
-  const first = generations[0]?.attributes;
-  const query = indexed?.input ?? text(fields.query) ?? text(record(input).input) ??
-    text(fields['langfuse.observation.metadata.input']) ?? text(fields['langfuse.trace.metadata.input']) ?? nestedUserMessage(input) ??
-    nestedUserMessage(decode(first?.['langfuse.observation.input'])) ?? text(first?.['langfuse.observation.metadata.input']) ?? text(first?.['langfuse.trace.metadata.input']);
-  const answer = indexed?.output ?? text(fields.finalResult) ?? text(record(output).final_output) ??
-    generationAnswer(decode(generations.at(-1)?.attributes['langfuse.observation.output'])) ??
-    text(output);
+  let query = text(fields.query) ?? rootQuestion(decode(fields['langfuse.observation.input'])) ??
+    text(fields['langfuse.observation.metadata.input']) ?? text(fields['langfuse.trace.metadata.input']);
+  let answer = text(fields.finalResult) ?? rootAnswer(decode(fields['langfuse.observation.output']));
+  if (indexed) {
+    // A page may contain only a subset of the model calls. Use the complete projection for fallback.
+    query ??= text(indexed.input);
+    answer ??= text(indexed.output);
+  } else if (query === undefined || answer === undefined) {
+    const generations = ownedGenerations(spans, root);
+    const first = generations[0]?.attributes;
+    query ??= nestedMessage(decode(first?.['langfuse.observation.input']), 'user') ??
+      text(first?.['langfuse.observation.metadata.input']) ?? text(first?.['langfuse.trace.metadata.input']);
+    const last = decode(generations.at(-1)?.attributes['langfuse.observation.output']);
+    answer ??= rootAnswer(last) ?? text(record(last).content);
+  }
   return spans.map(span => span === root ? { ...span, attributes: { ...fields,
     ...(query && { query }), ...(answer && { finalResult: answer }) } } : span);
 }

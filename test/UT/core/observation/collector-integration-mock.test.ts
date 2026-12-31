@@ -216,3 +216,52 @@ test('Langfuse historical root projection extracts nested user history and final
   assert.equal(projected[2].attributes.kind, 'chain');
   assert.equal(projectLangfuseTrace([root], { input: 'current', output: 'final answer' })[0].attributes.finalResult, 'final answer');
 });
+
+test('Langfuse root questions and answers precede model calls and never come from a delegated Agent', () => {
+  const span = (spanId: string, parentSpanId: string | undefined, type: string, input?: unknown, output?: unknown) =>
+    normalizeLangfuseSpan({ traceId: 'a'.repeat(32), spanId, parentSpanId, name: type, startTimeUnixNano: '1',
+      attributes: { 'langfuse.observation.type': type,
+        ...(input !== undefined && { 'langfuse.observation.input': JSON.stringify(input) }),
+        ...(output !== undefined && { 'langfuse.observation.output': JSON.stringify(output) }) } });
+  const user = (content: unknown) => ({ role: 'user', content });
+  const assistant = (content: string) => ({ role: 'assistant', content });
+  const history = [user('old question'), assistant('old answer')];
+  const messages = [user('current question')];
+  const chain = span('chain', 'root', 'chain');
+  const model = span('model', 'chain', 'generation', { messages: [user('internal prompt')] }, assistant('intermediate'));
+  const child = span('child', 'root', 'agent');
+  const delegated = span('submodel', 'child', 'generation', { messages: [user('child prompt')] }, assistant('child answer'));
+  for (const input of ['current question', { query: 'current question' }, { request: { history, messages } },
+    { request: { messages } }, { messages: [...history, user([{ type: 'text', text: 'current question' }])] }]) {
+    const root = span('root', undefined, 'agent', input, typeof input === 'string' ? 'final' : { final_output: 'final' });
+    const [result] = projectLangfuseTrace([root, chain, model, child, delegated]);
+    assert.equal(result.attributes.query, 'current question');
+    assert.equal(result.attributes.finalResult, 'final');
+    assert.equal(result.attributes['langfuse.observation.input'], JSON.stringify(input));
+  }
+  const missing = span('root', undefined, 'agent');
+  const [fallback] = projectLangfuseTrace([missing, chain, model, child, delegated]);
+  assert.equal(fallback.attributes.query, 'internal prompt');
+  assert.equal(fallback.attributes.finalResult, 'intermediate');
+  const [isolated] = projectLangfuseTrace([missing, child, delegated]);
+  assert.equal(isolated.attributes.query, undefined);
+  assert.equal(isolated.attributes.finalResult, undefined);
+  const image = span('root', undefined, 'agent', { messages: [...history, user([{ type: 'image_url', url: 'image' }])] });
+  assert.equal(projectLangfuseTrace([image, chain, model])[0].attributes.query, undefined);
+});
+
+test('Langfuse computes missing totals from the retained OTLP and Langfuse counts, including zeros', () => {
+  function usage(standard: Record<string, number>, details: Record<string, number>) {
+    const span = normalizeLangfuseSpan({ traceId: 'a'.repeat(32), spanId: '1'.repeat(16), name: 'model', startTimeUnixNano: '1',
+      attributes: { 'langfuse.observation.type': 'generation', 'langfuse.observation.usage_details': JSON.stringify(details),
+        ...Object.fromEntries(Object.entries(standard).map(([k, v]) => ['gen_ai.usage.' + k + '_tokens', v])) } });
+    assert.deepEqual(normalizeLangfuseSpan(span), span);
+    return ['input', 'output', 'total'].map(key => span.attributes['gen_ai.usage.' + key + '_tokens']);
+  }
+  assert.deepEqual(usage({ input: 10 }, { output: 2 }), [10, 2, 12]);
+  assert.deepEqual(usage({ output: 2 }, { input: 10 }), [10, 2, 12]);
+  assert.deepEqual(usage({ input: 0 }, { input: 8, output: 0 }), [0, 0, 0]);
+  assert.deepEqual(usage({}, { input: 10, output: 2, total: 12, input_cache_read: 4, reasoning: 1 }), [10, 2, 12]);
+  assert.deepEqual(usage({ total: 12 }, { input: 10, output: 2, input_cache_read: 4 }), [10, 2, 12]);
+  assert.deepEqual(usage({ total: 20 }, { input: 10, output: 2, total: 12 }), [10, 2, 20]);
+});

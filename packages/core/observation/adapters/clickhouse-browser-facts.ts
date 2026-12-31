@@ -360,6 +360,8 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
           ${spanDuration('s')},${attribute('otel.status_code','s.6')}='ERROR' OR ${attribute('status','s.6')}='error'),${toolSpans}) AS tools,
         ${text('faultType')} AS fault_type, ${text('faultSeverity')} AS fault_severity,
         if(JSONType(attributes,'faultRecovered') = 'Bool', JSONExtractBool(attributes,'faultRecovered'), NULL) AS fault_recovered,
+        isNotNull(${attributePresent('query')}) AS langfuse_has_query,
+        isNotNull(${attributePresent('finalResult')}) AS langfuse_has_answer,
         root_key AS root_span_id
       FROM timing
       LEFT ANY JOIN overlays AS overlay ON timing.execution_key=overlay.execution_id

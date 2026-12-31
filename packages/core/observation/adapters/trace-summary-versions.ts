@@ -4,7 +4,7 @@ import type { ReadSession } from '../../foundation/storage/interfaces/transactio
 import { traceRevision } from '../application/trace-revision';
 import type { TraceSummaryMask } from '../interfaces/internal/trace-summary-projection';
 
-export const traceSummaryProjectionPrefix = '5:';
+export const traceSummaryProjectionPrefix = '6:';
 
 export function traceSummaryRevision(rawRevision: string) {
   return createHash('sha256').update(traceSummaryProjectionPrefix + rawRevision).digest('hex');
