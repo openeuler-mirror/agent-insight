@@ -215,7 +215,7 @@ if (isMain) {
       const runtime = resolveInferenceRuntime(insightDir)
       if (command === 'resolve') process.stdout.write(JSON.stringify(runtime) + '\n')
       else {
-        if (!['prepare', 'configure', 'install', 'sync', 'status'].includes(args[0])) throw new Error('Unsupported inference proxy command')
+        if (!['prepare', 'configure', 'configure-global', 'install', 'sync', 'status'].includes(args[0])) throw new Error('Unsupported inference proxy command')
         const compatible = nodePath => spawnSync(nodePath, ['-e', 'process.exit(Number(process.versions.node.split(".")[0]) >= 20 ? 0 : 1)'], { timeout: 3000, windowsHide: true, stdio: 'ignore' }).status === 0
         let nodePath = runtime.nodePath
         if (!compatible(nodePath)) {

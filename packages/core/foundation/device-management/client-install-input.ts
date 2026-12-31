@@ -28,6 +28,7 @@ export function installerIdentifier(segment: string) {
 
 export function parseInstallerSelection(
   variantInput: string, platformInput: string | undefined, frameworkInput?: string, opencodeMajorInput?: string,
+  modelProxyInput?: string,
 ): InstallerSelection {
   const variant = variants.find(item => item === variantInput);
   const platform = platforms.find(item => item === platformInput);
@@ -38,6 +39,10 @@ export function parseInstallerSelection(
   if (major !== undefined && major !== '1' && major !== '2') {
     invalid('INSTALLER_OPENCODE_MAJOR_INVALID', 'OpenCode major version must be 1 or 2.');
   }
+  const proxy = modelProxyInput?.trim();
+  if (proxy !== undefined && proxy !== 'enable') {
+    invalid('INSTALLER_MODEL_PROXY_INVALID', 'Model proxy must be enable when provided.');
+  }
   if (variant !== 'standard' && variant !== 'auto') return { variant, platform, frameworks: [] };
   const selected = frameworkInput === undefined ? [] : frameworkInput.split(',');
   if ((variant === 'standard' && !selected.length) || selected.some(key => !frameworks.has(key)) ||
@@ -46,7 +51,9 @@ export function parseInstallerSelection(
     invalid('INSTALLER_FRAMEWORKS_INVALID', 'Select a unique set of supported frameworks for this platform.');
   }
   const opencodeMajor = (variant === 'auto' && !selected.length) || selected.includes('opencode') ? major : undefined;
-  return { variant, platform, frameworks: selected, ...(opencodeMajor && { opencodeMajor }) };
+  const modelProxy = ((variant === 'auto' && !selected.length) || selected.includes('opencode')) && proxy === 'enable'
+    ? 'enable' : undefined;
+  return { variant, platform, frameworks: selected, ...(opencodeMajor && { opencodeMajor }), ...(modelProxy && { modelProxy }) };
 }
 
 export function installAssetFile(file: string | undefined) {

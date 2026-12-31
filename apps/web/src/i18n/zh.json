@@ -6296,6 +6296,8 @@
   "platform.clientInstall.integrationIntro": "按项目使用的智能体框架选择接入方式，再到目标主机下载和执行对应脚本。",
   "platform.clientInstall.agentIntegrations": "智能体接入",
   "platform.clientInstall.pickFrameworkHint": "选择框架后查看对应的接入步骤",
+  "platform.clientInstall.modelProxy": "安装时启用模型网关",
+  "platform.clientInstall.modelProxyHint": "安装后把 OpenCode 模型地址改写为本地网关并启动它，用于关联推理请求。执行前请完全退出 OpenCode。原始地址默认备份在 {{backupPath}}。如自定义了目录，备份路径以安装输出为准。只作用于全局配置，项目内单独配置的地址需在该项目重新执行 model-proxy。",
   "observation.version-management.bindings": "绑定次数",
   "observation.version-management.ungrouped": "未分组",
   "observation.version-management.new-tag": "新建标签",

@@ -163,9 +163,24 @@ function mergeFiles(...groups) {
     return [`${f.agent}:${identity}`, f]
   })).values()]
 }
+function installedOpenCodeFiles(c) {
+  const { major } = read(path.join(c.insightDir, 'opencode-release.json'), {})
+  if (!['1', '2'].includes(major)) throw new Error('Missing installed OpenCode major version')
+  const defaults = path.resolve(c.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'opencode')
+  const config = path.resolve(c.env.OPENCODE_CONFIG_DIR || defaults)
+  const paths = []
+  if (major === '1') paths.push(path.join(defaults, 'config.json'))
+  for (const dir of major === '1' ? [defaults, config] : [config]) {
+    paths.push(path.join(dir, 'opencode.json'), path.join(dir, 'opencode.jsonc'))
+  }
+  if (c.env.OPENCODE_CONFIG) paths.push(path.resolve(c.env.OPENCODE_CONFIG))
+  return paths.map(file => ({ agent: 'opencode', file }))
+}
 function syncKnown(c, install, origin, extra = []) {
-  const files = mergeFiles((install.files || []).filter(item => install.agents.includes(item.agent)), discoverConfigFiles({ ...c, agents: install.agents }), extra)
-  const result = syncConfigFiles({ insightDir: c.insightDir, origin, files, env: c.env, onBackup: c.onBackup })
+  // 安装只同步本次全局配置，历史登记仍留给手工命令。
+  const files = c.globalOnly ? installedOpenCodeFiles(c)
+    : mergeFiles((install.files || []).filter(item => install.agents.includes(item.agent)), discoverConfigFiles({ ...c, agents: install.agents }), extra)
+  const result = syncConfigFiles({ insightDir: c.insightDir, origin, files, env: c.env, onBackup: c.onBackup, globalOnly: c.globalOnly })
   const persistent = result.managed.filter(item => !['resolved', 'inline'].includes(path.relative(fs.realpathSync(c.root), item.file).split(path.sep)[0]))
   install.coverage = install.agents.flatMap(agent => {
     const managedEndpoints = persistent.filter(item => item.agent === agent).length
@@ -295,7 +310,7 @@ if (isMain) {
   } }
   if (options.agents.some(agent => !['opencode', 'qoder'].includes(agent))) { process.stderr.write('Unsupported Agent; choose opencode or qoder\n'); process.exitCode = 1 }
   else try {
-    const action = { prepare: prepareProxy, configure: installProxy, install: installProxy, sync: syncProxy, status: async o => ({ ...loadInstall(context(o)), healthy: Boolean(await healthy(context(o))) }) }[command]
+    const action = { prepare: prepareProxy, configure: installProxy, 'configure-global': o => installProxy({ ...o, agents: ['opencode'], globalOnly: true }), install: installProxy, sync: syncProxy, status: async o => ({ ...loadInstall(context(o)), healthy: Boolean(await healthy(context(o))) }) }[command]
     if (command === 'daemon') await daemon(insightDir)
     else if (action) {
       const result = await action(options)

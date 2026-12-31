@@ -84,7 +84,8 @@ export function createPersonalInstallers(distribution: ClientInstallDownloadServ
       }
       const prepareGateway = steps.some(step => step.kind !== 'unavailable' && gatewayFrameworks.has(step.framework));
       const gateway = prepareGateway ? await asset(context, 'llm-gateway-bundle').catch(() => undefined) : undefined;
-      const settings = { origin, projectId: context.projectId, key, platform, steps, opencodeMajor: selection.opencodeMajor, available: auto ? frameworks : [],
+      const settings = { origin, projectId: context.projectId, key, platform, steps, opencodeMajor: selection.opencodeMajor,
+        modelProxy: selection.modelProxy, available: auto ? frameworks : [],
         gateway: prepareGateway ? gateway?.bytes.toString('base64') ?? null : undefined };
       const source = 'const install = ' + JSON.stringify(settings) + ';\n' + runner;
       const windows = platform === 'windows';
@@ -106,7 +107,7 @@ const { createInterface } = require('node:readline/promises');
 const { Writable } = require('node:stream');
 const windows = process.platform === 'win32';
 const home = os.homedir();
-const insight = process.env.AGENT_INSIGHT_HOME || path.join(home, '.agent-insight');
+const insight = path.resolve(process.env.AGENT_INSIGHT_HOME || path.join(home, '.agent-insight'));
 const otlp = install.origin + '/v1/projects/' + encodeURIComponent(install.projectId) + '/observation/otlp';
 const bearer = 'Authorization=Bearer%20' + install.key;
 const environment = {
@@ -199,8 +200,8 @@ function configureLlamaIndex(artifact) {
   process.stdout.write('LlamaIndex configured. Use the application registration on the installation page.\n');
 }
 
-function prepareGateway(agents) {
-  if (install.gateway === undefined || !agents.length) return;
+function prepareGateway(agents, announce) {
+  if (install.gateway === undefined || !agents.length) return false;
   const components = ['inference_proxy.mjs', 'inference_config.mjs', 'inference_gateway.mjs',
     'inference_runtime.mjs', 'model-proxy.sh', 'model-proxy.ps1'];
   let staging;
@@ -232,18 +233,58 @@ function prepareGateway(agents) {
     save(manifest, JSON.stringify({ version: bundle.version, release: bundle.release, components: metadata }));
     run(process.execPath, [path.join(staging, 'inference_runtime.mjs'), 'install-prepared', insight, manifest, agents.join(',')],
       { stdio: 'ignore', timeout: 45000, windowsHide: true });
-    const launcher = path.resolve(insight, windows ? 'model-proxy.ps1' : 'model-proxy.sh');
-    const quoted = "'" + launcher.replaceAll("'", windows ? "''" : "'\\''") + "'";
-    const command = (windows ? '& ' : 'sh ') + quoted + " '" + agents.join(',') + "'";
-    process.stdout.write('LLM gateway ready. Enable explicitly: ' + command + '\n');
+    if (announce) process.stdout.write('LLM gateway ready. Enable explicitly: ' + gatewayCommand(agents) + '\n');
+    return true;
   } catch {
     process.stderr.write('LLM gateway components unavailable. Collector installation continues. Reinstall to prepare the gateway.\n');
+    return false;
   } finally {
     try {
       if (staging) fs.rmSync(staging, { recursive: true, force: true });
     } catch {
       process.stderr.write('LLM gateway staging directory could not be cleaned up.\n');
     }
+  }
+}
+
+function gatewayCommand(agents) {
+  const quote = value => "'" + value.replaceAll("'", windows ? "''" : "'\\''") + "'";
+  const launcher = quote(path.join(insight, windows ? 'model-proxy.ps1' : 'model-proxy.sh'));
+  const prefix = process.env.AGENT_INSIGHT_HOME && !path.isAbsolute(process.env.AGENT_INSIGHT_HOME)
+    ? (windows ? '$env:AGENT_INSIGHT_HOME=' : 'AGENT_INSIGHT_HOME=') + quote(insight) + (windows ? '; ' : ' ') : '';
+  return prefix + (windows ? '& ' : 'sh ') + launcher + " '" + agents.join(',') + "'";
+}
+
+function enableGateway() {
+  process.stdout.write('Enabling the model gateway for the global OpenCode configuration.\n');
+  try {
+    const result = spawnSync(process.execPath, [path.join(insight, 'inference_runtime.mjs'), 'run', insight, 'configure-global'],
+      { env: environment, encoding: 'utf8', timeout: 90000, windowsHide: true });
+    if (result.error) throw result.error;
+    if (result.status !== 0) {
+      throw new Error((result.stderr || '').trim().split('\n').filter(Boolean).pop() || 'model proxy exited unsuccessfully');
+    }
+    const output = (result.stdout || '').trim().split(/\r?\n/).filter(Boolean).pop() || '{}';
+    const { coverage = [], backups = [], unsupported = [] } = JSON.parse(output);
+    for (const { file, latest } of backups) {
+      process.stdout.write('Model configuration backup: ' + file + ' -> ' + latest + '\n');
+    }
+    if (unsupported.some(item => item.reason === 'dynamic_environment_endpoint')) {
+      process.stderr.write('Skipped environment-dependent model addresses to preserve runtime switching.\n');
+    }
+    if (unsupported.some(item => item.reason === 'unknown_endpoint_source')) {
+      process.stderr.write('Skipped model addresses whose effective configuration could not be determined.\n');
+    }
+    const managed = coverage.reduce((total, item) => total + Number(item.managedEndpoints || 0), 0);
+    if (managed < 1) {
+      process.stderr.write('Model gateway started, but no global OpenCode model endpoints are forwarded. ' +
+        'To enable project forwarding, run this in the project directory: ' + gatewayCommand(['opencode']) + '\n');
+      return;
+    }
+    process.stdout.write('Model gateway enabled: ' + managed + ' model endpoint(s) forward through the local gateway.\n');
+  } catch (error) {
+    process.stderr.write('Model gateway could not be enabled: ' + error.message + ' Collectors remain installed. ' +
+      'Quit OpenCode, then run the model-proxy launcher from the OpenCode configuration directory.\n');
   }
 }
 
@@ -280,6 +321,7 @@ async function main() {
     const download = new URL('/v1/platform/installers/standard', install.origin);
     download.search = new URLSearchParams({ platform: install.platform, frameworks: supported.join(',') });
     if (install.opencodeMajor && supported.includes('opencode')) download.searchParams.set('opencode-major', install.opencodeMajor);
+    if (install.modelProxy && supported.includes('opencode')) download.searchParams.set('model-proxy', install.modelProxy);
     const result = await fetch(download, { headers: { Authorization: 'Bearer ' + install.key }, redirect: 'error' });
     if (!result.ok) throw new Error('Selected installers could not be downloaded (HTTP ' + result.status + ').');
     runScript(Buffer.from(await result.arrayBuffer()));
@@ -300,7 +342,13 @@ async function main() {
       process.stderr.write('Failed to configure ' + step.framework + ': ' + error.message + '\n');
     }
   }
-  prepareGateway(gatewayAgents);
+  const enableProxy = install.modelProxy === 'enable';
+  const prepared = prepareGateway(gatewayAgents, !enableProxy);
+  if (enableProxy) {
+    if (!gatewayAgents.includes('opencode')) process.stderr.write('Model gateway not enabled: OpenCode was not installed.\n');
+    else if (prepared) enableGateway();
+    else process.stderr.write('Model gateway not enabled: its components are unavailable. Reinstall to prepare the gateway.\n');
+  }
   if (failed.length) throw new Error('Failed collectors: ' + failed.join(', '));
 }
 main().catch(error => { process.stderr.write('Agent Insight setup: ' + error.message + '\n'); process.exitCode = 1; });
