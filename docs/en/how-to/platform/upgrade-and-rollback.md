@@ -18,6 +18,8 @@ In the original project and workspace, the submitter can use the original `optSe
 
 ## Existing environment files
 
+Remove `NODE_TLS_REJECT_UNAUTHORIZED=0` from the API startup environment if an earlier deployment set it. It disables default TLS verification in the API process. OpenCode child processes do not inherit it. For a model gateway signed by a private CA, configure `NODE_EXTRA_CA_CERTS` on each API instance as described in the [configuration reference](../../reference/platform/configuration.md). Restart all API instances and run an OpenCode task to verify the model connection.
+
 Both startup scripts upgrade the selected file in place before starting services. Nonempty new variables win. Blank new variables inherit old values. Existing passwords, tokens, encryption keys, bindings and explicit public addresses are preserved. For read-only locations, upgrade a writable copy and redeploy it.
 
 | Previous setting | Current setting |

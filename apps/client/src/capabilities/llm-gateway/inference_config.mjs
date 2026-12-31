@@ -153,6 +153,14 @@ function commit(stateFile, state, changes, backups, onBackup) {
   }
 }
 
+const openAiDialectPackages = new Set([
+  '@ai-sdk/openai-compatible', '@ai-sdk/openai', '@ai-sdk/deepseek', '@ai-sdk/xai', '@ai-sdk/groq',
+  '@openrouter/ai-sdk-provider', '@opencode/ai/providers/openai-compatible', '@opencode/ai/providers/openai',
+]);
+const anthropicDialectPackages = new Set([
+  '@ai-sdk/anthropic', '@opencode/ai/providers/anthropic',
+]);
+
 function candidates(document, agent) {
   const groups = agent === 'qoder' ? ['providers'] : ['provider', 'providers']
   return groups.flatMap(group => {
@@ -168,8 +176,8 @@ function candidates(document, agent) {
         if (provider?.type === 'anthropic-compatible' && (!provider.protocol || provider.protocol === 'anthropic')) protocol = 'anthropic'
       } else {
         const pkg = native ? provider?.package?.replace(/^aisdk:/, '') : provider?.npm
-        if (['@ai-sdk/openai-compatible', '@ai-sdk/openai', '@opencode/ai/providers/openai-compatible', '@opencode/ai/providers/openai'].includes(pkg) || (native && !pkg && id === 'openai')) protocol = 'openai'
-        if (['@ai-sdk/anthropic', '@opencode/ai/providers/anthropic'].includes(pkg) || (native && !pkg && id === 'anthropic')) protocol = 'anthropic'
+        if (openAiDialectPackages.has(pkg) || (native && !pkg && id === 'openai')) protocol = 'openai'
+        if (anthropicDialectPackages.has(pkg) || (native && !pkg && id === 'anthropic')) protocol = 'anthropic'
       }
       if (native && provider?.settings?.transport && provider.settings.transport !== 'http') protocol = undefined
       return { field, protocol, token: document.strings.get(JSON.stringify(field)) }

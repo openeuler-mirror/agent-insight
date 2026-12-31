@@ -13,6 +13,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License" /></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/node-%3E%3D22.13.0-43853d.svg" alt="Node" /></a>
   <a href="https://gitcode.com/openeuler/agent-insight"><img src="https://img.shields.io/badge/repo-gitcode-1f7ae0.svg" alt="Repo" /></a>
+  <a href="https://gitcode.com/openeuler/agent-insight"><img alt="AtomGit G-Star" src="https://gitcode.com/openeuler/agent-insight/star/badge.svg?style=flat-square"></a>
 </p>
 
 <p align="center">

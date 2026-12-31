@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ObservationSpan } from '../../../../../apps/web/src/lib/api/modules/observation/observation';
-import { indexTraceSpans, projectLangfuseDisplayTree, traceAgentStatistics, traceDisplayDurationMs, traceSpanPayload, traceUsage } from '../../../../../apps/web/src/lib/modules/observation/trace-detail';
+import { indexTraceSpans, jiuwenSkillLabel, jiuwenTraceViews, projectLangfuseDisplayTree, traceAgentStatistics,
+  traceDisplayDurationMs, traceDurationMs, traceSpanFailed, traceSpanPayload, traceTimelineRange, traceUsage } from '../../../../../apps/web/src/lib/modules/observation/trace-detail';
 import { traceAgentProfile, traceAgentTimelineTree } from '../../../../../apps/web/src/lib/modules/observation/trace-agent-detail';
 
 function span(spanId: string, parentSpanId: string | undefined, kind: string, index: number,
@@ -29,6 +30,106 @@ test('Langfuse child Agent statistics match execution ownership while its full n
   assert.equal(traceUsage(supervisor.rows.map(row => row.span)).total, 870);
   assert.equal(traceUsage(worker.rows.map(row => row.span)).total, 804);
   assert.deepEqual(traceAgentProfile(index, 'supervisor').children.map(row => row.span.spanId), ['worker']);
+});
+
+test('Jiuwen business steps follow call time, retaining tool errors and the full timeline for inspection', () => {
+  const agent = { ...span('agent', undefined, 'agent', 2000, {
+    'agent_insight.source': 'otlp', 'agent_insight.framework': 'jiuwen', 'openjiuwen.trace.root': true,
+    'openjiuwen.execution.subject.kind': 'main_agent', 'openjiuwen.trajectory.record.kind': 'turn',
+  }), endTimeUnixNano: '5580000000' };
+  const request = { ...span('POST /chat', 'agent', 'span', 0), endTimeUnixNano: '8880000000' };
+  const spans = [request, agent, span('fastapi.endpoint', 'POST /chat', 'span', 1),
+    span('question', 'agent', 'message', 2000, { role: 'user' }),
+    span('iteration', 'agent', 'chain', 2100), span('step', 'iteration', 'chain', 2200),
+    span('first', 'step', 'llm', 2300, { 'gen_ai.usage.input_tokens': 9000 }),
+    span('context.window.commit', 'first', 'chain', 2400),
+    span('load', 'step', 'tool', 2500, { 'gen_ai.tool.name': 'skill_tool',
+      'gen_ai.tool.call.arguments': '[[{"skill_name":"xlsx"}],{"session":"example"}]' }),
+    span('read_file', 'iteration', 'tool', 2600),
+    span('POST /orders', 'read_file', 'tool', 2700, { 'http.request.method': 'POST', 'otel.status_code': 'ERROR' }),
+    span('last', 'step', 'llm', 2800, { 'gen_ai.usage.output_tokens': 800 })];
+  const index = indexTraceSpans(spans, 'agent');
+  const { business, full, durationMs } = jiuwenTraceViews(index)!;
+  assert.equal(durationMs, 3580);
+  assert.deepEqual(business.ordered.map(row => row.id), ['agent', 'question', 'first', 'load', 'read_file', 'POST /orders', 'last']);
+  assert.ok(business.ordered.slice(1).every(row => row.depth === 1 && row.parentId === 'agent'));
+  assert.equal(traceUsage(business.items.map(item => item.span)).total, 9800);
+  assert.ok(traceSpanFailed(business.byId.get('POST /orders')!.span));
+  assert.equal(jiuwenSkillLabel(business.byId.get('load')!.span), 'skill_tool (xlsx)');
+  assert.equal(jiuwenSkillLabel(business.byId.get('read_file')!.span), undefined);
+  assert.equal(jiuwenSkillLabel(span('call', 'step', 'tool', 0, { 'gen_ai.tool.name': 'skill_tool',
+    'gen_ai.tool.call.arguments': '{"skill_name":"pdf"}' })), 'skill_tool (pdf)');
+  assert.equal(jiuwenSkillLabel(span('bad', 'step', 'tool', 0, { 'gen_ai.tool.name': 'skill_tool',
+    'gen_ai.tool.call.arguments': '{"skill_name":"partial' })), 'skill_tool');
+  for (const view of [business, full]) {
+    const row = view.byId.get('agent')!;
+    assert.equal(traceDurationMs(traceTimelineRange(view, row)), 3580);
+    assert.equal(traceDisplayDurationMs(view, row, 3580), 3580);
+  }
+  assert.equal(traceDurationMs(full.byId.get('POST /chat')!), 8880);
+  assert.deepEqual(full.ordered, index.ordered);
+  assert.equal(full.rowById.get('fastapi.endpoint')?.parentId, 'POST /chat');
+  assert.equal(full.byId.get('load')?.span.parentSpanId, 'step');
+  assert.equal(index.agentTimelineRanges.get('agent')?.end, 8880000000n);
+  const extra = [span('POST /order', 'agent', 'tool', 3000, { 'http.request.method': 'POST' }),
+    span('GET /customer', 'read_file', 'span', 3100, { 'http.method': 'GET' }),
+    span('failed-step', 'agent', 'chain', 3200, { status: 'error' })];
+  const second = jiuwenTraceViews(indexTraceSpans([...spans, ...extra], 'agent'))!;
+  assert.deepEqual(second.business.ordered.slice(-3).map(row => row.id), extra.map(row => row.spanId));
+  for (const override of [
+    { 'agent_insight.framework': 'opencode' }, { 'agent_insight.framework': 'claudecode' },
+    { 'openjiuwen.execution.subject.session_id': 'process_cli_personal' }, { 'openjiuwen.agent.mode': 'team' },
+    { 'openjiuwen.execution.subject.kind': 'team_leader' }, { 'agent_insight.session_root': true },
+    { 'agent_insight.source': 'otlp-log' }, { 'agent_insight.active_duration_ms': '3000' },
+  ]) {
+    assert.equal(jiuwenTraceViews(indexTraceSpans([{ ...agent, attributes: { ...agent.attributes, ...override } }, request])), undefined);
+  }
+  for (const other of [span('child', 'agent', 'agent', 3000), span('orphan', 'missing', 'tool', 3001),
+    span('sibling', 'step', 'llm', 3002, { 'openjiuwen.execution.subject.kind': 'team_member' })]) {
+    assert.equal(jiuwenTraceViews(indexTraceSpans([...spans, other], 'agent')), undefined);
+  }
+});
+
+test('native Jiuwen service names identify a turn only in the absence of a conflicting framework', () => {
+  const request = { ...span('POST /chat', 'agent', 'span', 0), endTimeUnixNano: '8880000000' };
+  const views = (overrides: ObservationSpan['attributes']) => jiuwenTraceViews(indexTraceSpans([
+    { ...span('agent', undefined, 'agent', 2000, {
+      'agent_insight.source': 'otlp', 'service.name': 'jiuwenswarm-agent', 'openjiuwen.trace.root': true,
+      'openjiuwen.execution.subject.kind': 'main_agent', 'openjiuwen.trajectory.record.kind': 'turn', ...overrides,
+    }), endTimeUnixNano: '5580000000' },
+    request, span('fastapi.endpoint', 'POST /chat', 'span', 1), span('chat', 'agent', 'llm', 2300),
+  ], 'agent'));
+  for (const service of ['jiuwenswarm-agent', 'jiuwenswarm', 'openjiuwen', 'jiuwen']) {
+    const result = views({ 'service.name': service });
+    assert.ok(result, service);
+    assert.deepEqual(result.business.ordered.map(row => row.id), ['agent', 'chat']);
+    assert.equal(traceDurationMs(traceTimelineRange(result.full, result.full.byId.get('agent')!)), 3580);
+    assert.equal(traceDurationMs(result.full.byId.get('POST /chat')!), 8880);
+  }
+  for (const override of [
+    { 'service.name': 'another-jiuwenswarm-agent' }, { 'agent_insight.framework': 'opencode' },
+    { 'agent.framework': 'claude-code' }, { 'agent.insight.framework': 'codex' },
+    { 'openjiuwen.execution.subject.session_id': 'process_cli_me' }, { 'openjiuwen.trace.root': false },
+  ]) assert.equal(views(override), undefined);
+});
+
+test('Jiuwen defers the single-Agent view until indexing and pagination are complete', () => {
+  const first = [
+    span('agent', undefined, 'agent', 0, {
+      'agent_insight.source': 'otlp', 'agent_insight.framework': 'jiuwen', 'openjiuwen.trace.root': true,
+      'openjiuwen.execution.subject.kind': 'main_agent', 'openjiuwen.trajectory.record.kind': 'turn',
+    }),
+    span('step', 'agent', 'chain', 1),
+  ];
+  const index = indexTraceSpans(first);
+  assert.equal(jiuwenTraceViews(index, { nextSpanCursor: 'more' }), undefined);
+  assert.equal(jiuwenTraceViews(index, { indexing: true }), undefined);
+  const solo = [...first, span('chat', 'step', 'llm', 2)];
+  const complete = jiuwenTraceViews(indexTraceSpans(solo), { indexing: false });
+  assert.deepEqual(complete?.business.ordered.map(row => row.id), ['agent', 'chat']);
+  const multi = indexTraceSpans([...solo, span('child', 'step', 'agent', 3)]);
+  assert.equal(jiuwenTraceViews(multi, { indexing: false }), undefined);
+  assert.equal(multi.rowById.get('child')?.parentId, 'step');
 });
 
 test('keeps Agent timeline events and nesting scoped to explicit span ownership', () => {

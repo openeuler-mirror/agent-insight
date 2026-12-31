@@ -5,7 +5,8 @@ import { AlertTriangle, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDow
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { useI18n } from '@/i18n/provider';
-import { defaultTraceBranches, indexTraceSpans, projectLangfuseDisplayTree, spanPayloadText, traceAgentStatistics, traceChildAgent, traceDescendants, traceDisplayDurationMs, traceDurationMs as durationMs, traceOwningAgent,
+import { defaultTraceBranches, indexTraceSpans, jiuwenSkillLabel, type jiuwenTraceViews, projectLangfuseDisplayTree, spanPayloadText,
+  traceAgentStatistics, traceChildAgent, traceDescendants, traceDisplayDurationMs, traceDurationMs as durationMs, traceOwningAgent,
   traceSpanFailed, traceSpanIsUserMessage, traceSpanName, traceSpanPayload, traceTaskIteration, traceTimelinePercent, traceTimelineRange, traceUsage } from '@/lib/modules/observation/trace-detail';
 import { traceSpawnedChild } from '@/lib/modules/observation/trace-event-detail';
 import { traceAgentContextKind } from '@/lib/modules/observation/trace-agent-detail';
@@ -83,10 +84,11 @@ function matchesSearch(row: SpanRow, term: string) {
     payload.calls, payload.reasoning, payload.prompt].some(item => spanPayloadText(item).toLowerCase().includes(term));
 }
 
-export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, projectId, initialSpanId, spanHref, skillVerification, traceLatencyMs, summaryTokens,
+export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, jiuwenViews, projectId, initialSpanId, spanHref, skillVerification, traceLatencyMs, summaryTokens,
   revision, loadSpanPage, spanPageLoading, spanPageError, recoveryScopes = noRecoveryScopes, recoveryArchiveComplete = false, onAgentFocus }: {
   index: SpanIndex;
   fullIndex: SpanIndex;
+  jiuwenViews?: ReturnType<typeof jiuwenTraceViews>;
   projectId: string;
   initialSpanId?: string;
   skillVerification?: ReactNode;
@@ -115,11 +117,16 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
     const spans = [root, ...traceDescendants(fullIndex, root.span.spanId)].map(row => row.span);
     return { ...indexTraceSpans(spans, root.span.spanId), first: archivedIndex.first, duration: archivedIndex.duration };
   }, [archivedIndex, archivedFull, fullIndex]);
-  const collapsedIndex = useMemo(() => projectLangfuseDisplayTree(sourceIndex, initialSpanId), [sourceIndex, initialSpanId]);
-  const index = showFrameworkNodes ? sourceIndex : collapsedIndex;
-  const displayFullIndex = useMemo(() => showFrameworkNodes ? fullIndex : projectLangfuseDisplayTree(fullIndex, initialSpanId),
-    [fullIndex, initialSpanId, showFrameworkNodes]);
-  const [selectedId, setSelectedId] = useState(initialSpanId ?? index.rootId);
+  const [selectedId, setSelectedId] = useState(initialSpanId ?? sourceIndex.rootId);
+  const [showFull, setShowFull] = useState<boolean>();
+  const views = sourceIndex === archivedIndex ? jiuwenViews : undefined;
+  const compact = !!views && !(showFull ?? ((initialSpanId && !views.business.byId.has(initialSpanId)) ||
+    (selectedId && !views.business.byId.has(selectedId))));
+  const collapsedIndex = useMemo(() => views ? sourceIndex : projectLangfuseDisplayTree(sourceIndex, initialSpanId),
+    [views, sourceIndex, initialSpanId]);
+  const index = views ? (compact ? views.business : views.full) : (showFrameworkNodes ? sourceIndex : collapsedIndex);
+  const displayFullIndex = useMemo(() => views || showFrameworkNodes ? fullIndex : projectLangfuseDisplayTree(fullIndex, initialSpanId),
+    [views, fullIndex, initialSpanId, showFrameworkNodes]);
   const [agentTab, setAgentTab] = useState<TraceAgentTab>('overview');
   const [branchState, setBranchState] = useState<Record<string, boolean>>({});
   const [allExpanded, setAllExpanded] = useState<boolean>();
@@ -136,7 +143,8 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
   const viewport = useRef<TraceSpanViewportHandle>(null);
   const scope = useRef({ spanId: initialSpanId, rootId: index.rootId });
   const reveal = useRef(initialSpanId);
-  const selected = index.byId.get(selectedId ?? '') ?? index.byId.get(index.rootId ?? '');
+  const selectionIndex = views ? sourceIndex : index;
+  const selected = selectionIndex.byId.get(selectedId ?? '') ?? selectionIndex.byId.get(selectionIndex.rootId ?? '');
   const focusedAgent = traceOwningAgent(index, selected?.span.spanId);
   useEffect(() => { onAgentFocus?.(focusedAgent); }, [focusedAgent, onAgentFocus]);
   const modelEvent = useMemo(() => selected?.kind === 'model'
@@ -147,6 +155,7 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
   useEffect(() => {
     if (scope.current.spanId === initialSpanId && scope.current.rootId === index.rootId) return;
     scope.current = { spanId: initialSpanId, rootId: index.rootId };
+    setShowFull(undefined);
     setSelectedId(initialSpanId ?? index.rootId);
     setAgentTab('overview');
     setLimit(pageSize);
@@ -176,12 +185,14 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
   const defaultBranches = useMemo(() => defaultTraceBranches(index), [index]);
   const expandable = useMemo(() => spanRows.filter(row => parentIds.has(row.id)), [spanRows, parentIds]);
   const summaries = useMemo(() => new Map(index.items.flatMap(row => {
+    const skill = views && (row.kind === 'skill' || row.kind === 'tool') && jiuwenSkillLabel(row.span);
+    if (skill) return [[row.span.spanId, skill] as const];
     if (row.kind !== 'model') return [];
-    const children = (index.children.get(row.span.spanId) ?? []).map(id => index.byId.get(id)!.span);
+    const children = (selectionIndex.children.get(row.span.spanId) ?? []).map(id => selectionIndex.byId.get(id)!.span);
     const summary = traceModelSummary(row.span, children, names =>
       t('traceTree.modelCallingTools', { tools: new Intl.ListFormat(localeTag).format(names) }));
     return summary ? [[row.span.spanId, summary] as const] : [];
-  })), [index, t, localeTag]);
+  })), [index, views, selectionIndex, t, localeTag]);
   const totals = useMemo(() => traceUsage((statistics?.ownOnly ? statistics.rows : index.items).map(row => row.span),
     index.byId.get(index.rootId ?? '')?.span), [index, statistics]);
   const totalTokens = summaryTokens ?? totals.total;
@@ -335,18 +346,25 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
         <X className="size-3" aria-hidden />{t('traceTree.resetFilter')}
       </Button>}
     </div>
-    {initialSpanId && !index.byId.has(initialSpanId) && <p role="alert" className="rounded-md border border-error-border bg-error-subtle p-2 text-xs text-error">
+    {initialSpanId && !sourceIndex.byId.has(initialSpanId) && <p role="alert" className="rounded-md border border-error-border bg-error-subtle p-2 text-xs text-error">
       {t('observation.trace-timeline.step-not-found')}
     </p>}
     <div className="grid min-h-[520px] gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(400px,62%)_minmax(0,1fr)] lg:grid-rows-1">
       <section aria-label={t('observation.trace-timeline.call-tree')} className="@container/span-tree flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-card-border bg-card">
         <div className={cn('flex shrink-0 flex-wrap items-center gap-2 px-2.5 py-1.5', !(showFilters || criteria) && 'border-b border-border')}>
-          <Button size="sm" variant="ghost" className="h-7 shrink-0 gap-1 rounded-md border border-border px-2 text-xs" aria-pressed={allExpandable}
+          {views && <Button size="sm" variant="outline" className="h-7 shrink-0 px-2 text-xs" onClick={() => {
+            setShowFull(compact);
+            if (selectedId && !views.business.byId.has(selectedId)) setSelectedId(index.rootId);
+            setBranchState({}); setAllExpanded(undefined); setQuery(''); setMatchIndex(0); resetFilters();
+          }}>
+            {compact ? t('traceTree.fullTrace') : t('traceTree.businessSteps')}
+          </Button>}
+          {!compact && <Button size="sm" variant="ghost" className="h-7 shrink-0 gap-1 rounded-md border border-border px-2 text-xs" aria-pressed={allExpandable}
             title={t(allExpandable ? 'traceTree.collapseAllHint' : 'traceTree.expandAllHint')}
             onClick={() => { preservePosition(); setAllExpanded(!allExpandable); setBranchState({}); setLimit(pageSize); }}>
             {allExpandable ? <ChevronsDownUp className="size-3.5" aria-hidden /> : <ChevronsUpDown className="size-3.5" aria-hidden />}
             {t(allExpandable ? 'traceTree.collapseAll' : 'traceTree.expandAll')}
-          </Button>
+          </Button>}
           <div className="flex min-w-[120px] flex-1 items-center gap-1 rounded-md border border-border bg-background-secondary px-2 py-0.5 transition-colors focus-within:border-primary">
             <Search className="size-3.5 shrink-0 text-foreground-muted" aria-hidden />
             <input ref={search} type="text" value={query} aria-label={t('traceTree.searchPlaceholder')} placeholder={t('traceTree.searchPlaceholder')}
@@ -492,7 +510,7 @@ export function TraceTimeline({ index: archivedIndex, fullIndex: archivedFull, p
       </section>
       <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-card-border bg-card">
         {selected && (selected.kind === 'agent' || selected.span.spanId === index.rootId
-          ? <TraceAgentDetails key={selected.span.spanId} row={selected} index={index} fullIndex={displayFullIndex} projectId={projectId}
+          ? <TraceAgentDetails key={selected.span.spanId} row={selected} index={index} fullIndex={compact ? index : displayFullIndex} projectId={projectId}
               latencyMs={selected.span.spanId === index.rootId ? traceLatencyMs : undefined}
               onSelect={select} spanHref={spanHref} skillVerification={skillVerification} preferredTab={agentTab} onTabChange={setAgentTab} nodeMarkers={nodeMarkers} />
           : <TraceSpanDetails key={selected.span.spanId} span={selected.span} duration={formatDurationMs(durationMs(selected), localeTag)}

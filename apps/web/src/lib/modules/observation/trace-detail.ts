@@ -1,18 +1,27 @@
-import type { ObservationSpan } from '../../api/modules/observation/observation';
+import type { ObservationSpan, TraceDetail } from '../../api/modules/observation/observation';
 import { evaluationPublicText } from '../../shared/evaluation-public-text';
 
 export const traceKinds = ['agent', 'task', 'model', 'tool', 'skill', 'message', 'ras', 'span'] as const;
 export type TraceKind = typeof traceKinds[number];
 
-function toolArguments(fields: ObservationSpan['attributes']) {
-  const value = fields['gen_ai.tool.call.arguments'] ?? fields.input;
-  if (typeof value === 'string' && (value.length > 2_000_000 || !value.trimStart().startsWith('{'))) return {};
+function toolArguments(fields: ObservationSpan['attributes'], jiuwen = false) {
+  const value = fields['gen_ai.tool.call.arguments'] ?? (jiuwen ? fields['gen_ai.tool.input'] : undefined) ?? fields.input;
+  if (typeof value === 'string' && (value.length > 2_000_000 || (!jiuwen && !value.trimStart().startsWith('{')))) return {};
   try {
-    const parsed: unknown = typeof value === 'string' ? JSON.parse(value) : value;
+    let parsed: unknown = typeof value === 'string' ? JSON.parse(value) : value;
+    if (jiuwen && Array.isArray(parsed)) parsed = Array.isArray(parsed[0]) ? parsed[0][0] : parsed[0];
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
   } catch {
     return {};
   }
+}
+
+export function jiuwenSkillLabel(span: ObservationSpan) {
+  const fields = span.attributes;
+  if (fields['gen_ai.tool.name'] !== 'skill_tool') return;
+  const args = toolArguments(fields, true);
+  const name = spanText(fields['skill.name'], fields.skillName, args.skill_name, args.skillName, args.skill, args.name);
+  return name ? `skill_tool (${name})` : 'skill_tool';
 }
 
 export function traceSpanIsUserMessage(span: ObservationSpan) {
@@ -212,6 +221,60 @@ export function indexTraceSpans(spans: readonly ObservationSpan[], rootSpanId?: 
     }
   }
   return { items, byId, ordered, rowById, children, agentTimelineRanges, first, duration: last - first, rootId: primary ?? ordered[0]?.id };
+}
+
+function jiuwenWrapper(span: ObservationSpan, root: ObservationSpan) {
+  const fields = span.attributes;
+  if (traceSpanFailed(span) || fields['gen_ai.tool.name'] || fields['gen_ai.tool.call.id']) return false;
+  if (traceTaskIteration(span) !== undefined || fields.kind === 'chain' || fields.trace_kind === 'chain' ||
+    /^fastapi\./i.test(span.name) || spanText(fields['asgi.event.type'])?.startsWith('http.')) return true;
+  return span.parentSpanId === root.spanId && BigInt(span.startTimeUnixNano) <= BigInt(root.startTimeUnixNano) &&
+    (/^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE) +(?:\/|https?:\/\/)/i.test(span.name) ||
+      !!fields['http.request.method'] || !!fields['http.method']);
+}
+
+const jiuwenFrameworks = new Set(['jiuwen', 'jiuwenswarm', 'jiuwenswarm-agent', 'openjiuwen']);
+
+function declaredFramework(fields: ObservationSpan['attributes']) {
+  return spanText(fields['agent_insight.framework'], fields['agent.framework'], fields['agent.insight.framework'],
+    fields.framework, fields['gen_ai.framework'])?.trim().toLowerCase();
+}
+
+export function jiuwenTraceViews(index: ReturnType<typeof indexTraceSpans>, page?: Pick<TraceDetail, 'nextSpanCursor' | 'indexing'>) {
+  // A child Agent may first appear on a later page of the same revision.
+  if (page?.nextSpanCursor || page?.indexing) return;
+  const root = index.byId.get(index.rootId ?? '');
+  if (root?.kind !== 'agent' || root.span.parentSpanId) return;
+  const fields = root.span.attributes;
+  const framework = declaredFramework(fields) ?? spanText(fields['service.name'])?.trim().toLowerCase();
+  if (!framework || !jiuwenFrameworks.has(framework) || fields['agent_insight.source'] !== 'otlp' ||
+    fields[jiuwenSubjectKind] !== 'main_agent' || fields['openjiuwen.trace.root'] !== true ||
+    fields['openjiuwen.trajectory.record.kind'] !== 'turn' || fields['openjiuwen.agent.mode'] === 'team' ||
+    fields['agent_insight.session_root'] || fields['agent_insight.session_turn'] || fields['agent_insight.turn_count'] ||
+    fields['agent_insight.active_duration_ms'] != null ||
+    spanText(fields['openjiuwen.execution.subject.session_id'], fields['gen_ai.conversation.id'])?.startsWith('process_cli_')) return;
+
+  const spans = [root.span];
+  for (const item of index.items) {
+    if (item === root) continue;
+    const { span, kind } = item;
+    const a = span.attributes;
+    const role = a[jiuwenSubjectKind];
+    const childFramework = declaredFramework(a);
+    if (kind === 'agent' || kind === 'task' || (role && role !== 'main_agent') || span.traceId !== root.span.traceId ||
+      (childFramework && !jiuwenFrameworks.has(childFramework)) ||
+      !index.rowById.get(span.spanId)?.parentId || (a[jiuwenSubjectId] && fields[jiuwenSubjectId] &&
+        a[jiuwenSubjectId] !== fields[jiuwenSubjectId])) return;
+    if (kind === 'span' && jiuwenWrapper(span, root.span)) continue;
+    spans.push(span.parentSpanId === root.span.spanId ? span : { ...span, parentSpanId: root.span.spanId });
+  }
+  const business = indexTraceSpans(spans, root.span.spanId);
+  // A completed turn has its own clock even when the read projection puts the HTTP envelope below it.
+  if (root.end === undefined) return { business, full: index };
+  business.agentTimelineRanges.delete(root.span.spanId);
+  const full = { ...index, agentTimelineRanges: new Map(index.agentTimelineRanges) };
+  full.agentTimelineRanges.delete(root.span.spanId);
+  return { business, full, durationMs: traceDurationMs(root) };
 }
 
 export function traceTimelineRange(index: ReturnType<typeof indexTraceSpans>, row: ReturnType<typeof indexTraceSpans>['items'][number]) {

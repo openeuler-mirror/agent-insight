@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { ApplicationError, createErrorReporter, httpStatusForError } from '../../../../../packages/core/foundation/common/errors/runtime';
+import { loggingConfig } from '../../../../../packages/core/foundation/common/logging/config';
 import { createLogger } from '../../../../../packages/core/foundation/common/logging/runtime';
 
 function logFiles(directory: string) {
@@ -15,6 +16,25 @@ function readLogs(directory: string) {
 }
 
 const fields = { requestId: 'request-1', instanceId: 'platform-a', module: 'observation' };
+
+test('LOG_LEVEL ignores case and surrounding whitespace while rejecting unknown levels', (t) => {
+  const previous = process.env.LOG_LEVEL;
+  t.after(() => {
+    if (previous === undefined) delete process.env.LOG_LEVEL;
+    else process.env.LOG_LEVEL = previous;
+  });
+
+  delete process.env.LOG_LEVEL;
+  assert.equal(loggingConfig().minLevel, 'warn');
+  for (const [input, expected] of [['INFO', 'info'], [' Debug ', 'debug'], ['warn\t', 'warn'], ['error', 'error']]) {
+    process.env.LOG_LEVEL = input;
+    assert.equal(loggingConfig().minLevel, expected);
+  }
+  for (const input of ['', '   ', 'TRACE']) {
+    process.env.LOG_LEVEL = input;
+    assert.throws(loggingConfig, /Invalid LOG_LEVEL/);
+  }
+});
 
 test('an error response shares its identifiers with one redacted diagnostic record', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'agent-insight-errors-'));
