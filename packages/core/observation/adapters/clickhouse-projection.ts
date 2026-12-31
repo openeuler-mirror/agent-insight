@@ -13,7 +13,7 @@ import { benchmarkConversationFramework, benchmarkModelSpanSql, needsBenchmarkTr
 import { harborModelPromptSql, latestSpanSql } from './clickhouse-browser-facts';
 
 import { traceSummaryRevision } from './trace-summary-versions';
-import { isLangfuseSpan, normalizeLangfuseSpan } from './langfuse-otlp';
+import { hasLangfuseRootUser, isLangfuseSpan, normalizeLangfuseSpan } from './langfuse-otlp';
 
 const traceId = /^[0-9a-f]{32}$/;
 const receiptId = /^[0-9a-f-]{36}$/;
@@ -290,13 +290,21 @@ export function createObservationProjection(client: AnalyticalQueryClient, proje
           }
           let langfuseSummary;
           if (summary && benchmarkRoot && isLangfuseSpan(benchmarkRoot)) {
-            // The real user message may be on a later page. Check the same visible revisions
-            // as the cursor, including deletion masks, without loading the remaining payloads.
-            const hasUserSpan = !!summary.langfuse_has_query && spans.length > input.limit &&
-              !!(await client.execute(`SELECT 1 FROM (SELECT ${latestSpanSql} AS span ${visible} GROUP BY span_id)
-                WHERE JSONExtractString(span,'attributes','role')='user'
-                   OR JSONExtractString(span,'attributes','trace_kind')='user'
-                LIMIT 1`, scope)).trim();
+            // Read only visible parent links and ownership markers, never off-page message bodies.
+            let hasUserSpan = false;
+            if (summary.langfuse_has_query && spans.length > input.limit) {
+              const links = await client.execute(`SELECT toString(span_id) AS spanId,
+                  JSONExtractString(span,'parentSpanId') AS parentSpanId,
+                  map('kind',if(JSONType(fields,'executionId')='String','agent',JSONExtractString(fields,'kind')),
+                    'gen_ai.operation.name',JSONExtractString(fields,'gen_ai.operation.name'),
+                    'langfuse.observation.type',JSONExtractString(fields,'langfuse.observation.type'),
+                    'role',JSONExtractString(fields,'role'),'trace_kind',JSONExtractString(fields,'trace_kind')) AS attributes
+                FROM (SELECT span_id,${latestSpanSql} AS span, JSONExtractRaw(span,'attributes') AS fields
+                  ${visible} GROUP BY span_id)
+                QUALIFY countIf(attributes['role']='user' OR attributes['trace_kind']='user') OVER () > 0
+                FORMAT JSONEachRow`, scope);
+              if (links.trim()) hasUserSpan = hasLangfuseRootUser(links.trim().split('\n').map(line => JSON.parse(line)), summary.root);
+            }
             langfuseSummary = { input: summary.langfuse_has_query ? summary.input_text : null,
               output: summary.langfuse_has_answer ? summary.output_text : null, hasUserSpan };
           }

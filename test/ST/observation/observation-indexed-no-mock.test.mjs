@@ -1525,7 +1525,14 @@ test('real observation search, shared tags and measured fleet data work on Postg
     { input: question, output: { messages: [...messages, { role: 'assistant', content: answer }, emptyAssistant] }, model: true },
     { model: true, fallback: true, retry: true },
     { model: true, fallback: true, operation: 'execute_agent' },
-    { input: question, output: answer, model: true, reportedUser: true },
+    { input: question, output: answer, model: true, reportedUser: 'root' },
+    { input: question, output: answer, model: true, reportedUser: 'child' },
+    { input: { messages: priorMessages }, metadata: 'langfuse.observation.metadata.input', output: answer, model: true },
+    { input: { messages: [...priorMessages, ...messages] }, metadata: 'langfuse.observation.metadata.input',
+      metadataValue: 'stale question', output: answer, model: true },
+    ...['langfuse.observation.metadata.input', 'langfuse.trace.metadata.input'].map(modelMetadata =>
+      ({ modelMetadata, model: true, modelAnswer: true })),
+    { input: question, model: true, modelAnswer: true, roleless: true },
     { input: question, output: answer, model: true, child: true },
     { input: question, output: answer, model: true, breakdown: { input_cache_read: 10, output: 2 } },
     { input: question, output: answer, model: true, breakdown: { input: 10, output_reasoning: 2 } },
@@ -1548,15 +1555,18 @@ test('real observation search, shared tags and measured fleet data work on Postg
     const { id, input, output, model, metadata, bridge, earlier, delegated, operation, breakdown } = item;
     const spans = [span(rootSpanId, 'main', undefined, 5000, [attr('langfuse.observation.type', 'agent'),
       ...(operation ? [attr('gen_ai.operation.name', operation)] : []),
-      ...(metadata ? [attr(metadata, question)] : []),
+      ...(metadata ? [attr(metadata, item.metadataValue ?? question)] : []),
       ...(input ? [attr('langfuse.observation.input', JSON.stringify(input))] : []),
       ...(output ? [attr('langfuse.observation.output', JSON.stringify(output))] : [])])];
     if (item.retry) spans.push(span('b2'.repeat(8), 'failed', rootSpanId, 1000, [
       attr('langfuse.observation.type', 'generation'), attr('langfuse.observation.level', 'ERROR')]));
     if (item.reportedUser) {
-      // Span 101 is outside the default Web page. It must remain the only user message.
+      // The only reported user is outside the first page and may belong to another Agent.
+      const childUser = item.reportedUser === 'child';
+      if (childUser) spans.push(span('b4'.repeat(8), 'child', rootSpanId, 3500, [attr('langfuse.observation.type', 'agent')]));
       for (let i = 0; i < 98; i++) spans.push(span('c' + String(i).padStart(15, '0'), 'step', rootSpanId, 1000, []));
-      spans.push(span('d1'.repeat(8), 'user', rootSpanId, 1000, [attr('role', 'user'), attr('content', question)]));
+      spans.push(span('d1'.repeat(8), 'user', childUser ? 'b4'.repeat(8) : rootSpanId, 1000,
+        [attr('role', 'user'), attr('content', childUser ? 'child private subtask' : question)]));
     }
     if (item.child) spans.push(span('b4'.repeat(8), 'child', rootSpanId, 3500,
       [attr('langfuse.observation.type', 'agent'), attr('langfuse.trace.metadata.input', question)]));
@@ -1570,8 +1580,10 @@ test('real observation search, shared tags and measured fleet data work on Postg
     const parent = bridge || item.child ? spans.at(-1).spanId : rootSpanId;
     const modelMessages = item.continued ? [...priorMessages, ...messages] : [{ role: 'user', content: 'internal model prompt' }];
     spans.push(span('b5'.repeat(8), 'nested', parent, 3000, model ? [attr('langfuse.observation.type', 'generation'),
-      attr('langfuse.observation.input', JSON.stringify({ messages: modelMessages })),
-      attr('langfuse.observation.output', JSON.stringify({ role: 'assistant', content: 'model final' })),
+      ...(item.modelMetadata ? [attr(item.modelMetadata, question)] : []),
+      attr('langfuse.observation.input', JSON.stringify(item.modelMetadata ? 'internal model prompt' : { messages: modelMessages })),
+      attr('langfuse.observation.output', JSON.stringify(item.roleless ? { type: 'message', content: 'model final' }
+        : { role: 'assistant', content: 'model final' })),
       ...(breakdown ? [] : [attr('gen_ai.usage.input_tokens', 10)]),
       attr('langfuse.observation.usage_details', JSON.stringify(breakdown ?? { output: 2 }))]
       : [attr('langfuse.observation.type', 'tool')]));
@@ -1597,12 +1609,14 @@ test('real observation search, shared tags and measured fleet data work on Postg
         assert.equal(root.attributes['langfuse.observation.input'], JSON.stringify(input));
         assert.equal(root.attributes.query, expectedQuery);
         assert.equal(root.attributes.finalResult, expectedAnswer);
-        if (expectedQuery && !reportedUser) assert.equal(detail.displayUserSpan.attributes.content, expectedQuery);
+        if (expectedQuery && reportedUser !== 'root') assert.equal(detail.displayUserSpan?.attributes.content, expectedQuery);
         else assert.equal(detail.displayUserSpan, undefined);
         if (reportedUser && suffix === '?spanLimit=100') {
           const next = await read(second, '/traces/' + id + suffix + '&spanCursor=' + encodeURIComponent(detail.nextSpanCursor));
           assert.equal(next.displayUserSpan, undefined);
-          assert.deepEqual(next.spans.filter(row => row.attributes.role === 'user').map(row => row.attributes.content), [question]);
+          const users = next.spans.filter(row => row.attributes.role === 'user');
+          assert.deepEqual(users.map(row => [row.parentSpanId, row.attributes.content]),
+            [reportedUser === 'child' ? ['b4'.repeat(8), 'child private subtask'] : [rootSpanId, question]]);
         }
         if (child && !suffix) {
           assert.equal(detail.spans.find(row => row.name === 'child').attributes.query, undefined);

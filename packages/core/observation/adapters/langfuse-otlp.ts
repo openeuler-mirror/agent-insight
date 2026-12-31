@@ -26,6 +26,8 @@ function messageRole(fields: Fields) {
   const role = fields.role ?? fields.type;
   if (typeof role !== 'string') return;
   const normalized = role.toLowerCase();
+  // A Generation can report a message envelope without specifying its speaker.
+  if (fields.role == null && normalized === 'message') return;
   return normalized === 'human' ? 'user' : normalized === 'ai' ? 'assistant' : normalized;
 }
 
@@ -64,17 +66,18 @@ function messageText(content: ObservationValue | undefined): string {
   }).filter(Boolean).join('\n');
 }
 
-function nestedMessage(value: ObservationValue | undefined, role: 'user' | 'assistant', includeHistory = false, depth = 0): string | undefined {
+function nestedMessage(value: ObservationValue | undefined, search: 'user' | 'pending' | 'history' | 'assistant', depth = 0): string | undefined {
   if (value == null || depth > 8) return;
+  const role = search === 'assistant' ? 'assistant' : 'user';
   if (Array.isArray(value)) {
     for (let i = value.length - 1; i >= 0; i--) {
       // A reply from before the last user turn cannot answer the current question.
       const item = record(value[i]);
       const sender = messageRole(item);
       if (role === 'assistant' && sender === 'user') return;
-      // The history pass may supply a pending question, never one that already has a reply.
-      if (includeHistory && sender === 'assistant' && messageText(item.content)) return;
-      const hit = nestedMessage(value[i], role, includeHistory, depth + 1);
+      // Answered context must not override explicit metadata for the current turn.
+      if ((search === 'pending' || search === 'history') && sender === 'assistant' && messageText(item.content)) return;
+      const hit = nestedMessage(value[i], search, depth + 1);
       if (hit !== undefined) return hit;
     }
     return;
@@ -86,20 +89,23 @@ function nestedMessage(value: ObservationValue | undefined, role: 'user' | 'assi
     return role === 'assistant' ? text(content) : content;
   }
   if (fields.role != null || sender === 'tool' || sender === 'system') return;
-  const current = nestedMessage(fields.messages, role, includeHistory, depth + 1);
+  const current = nestedMessage(fields.messages, search, depth + 1);
   if (current !== undefined || role === 'assistant') return current;
   for (const [key, child] of Object.entries(fields)) {
     if (key === 'history' || key === 'messages') continue;
-    const hit = nestedMessage(child, role, includeHistory, depth + 1);
+    const hit = nestedMessage(child, search, depth + 1);
     if (hit !== undefined) return hit;
   }
-  if (includeHistory) return nestedMessage(fields.history, role, true, depth + 1);
+  if (search === 'history') return nestedMessage(fields.history, search, depth + 1);
 }
 
-function agentQuestion(input: ObservationValue | undefined, fields: Fields, allowTraceInput: boolean) {
-  return text(input) ?? text(record(input).query) ?? text(record(input).input) ?? nestedMessage(input, 'user') ??
-    text(fields['langfuse.observation.metadata.input']) ?? (allowTraceInput ? text(fields['langfuse.trace.metadata.input']) : undefined) ??
-    nestedMessage(input, 'user', true);
+function agentQuestion(input: ObservationValue | undefined, fields: Fields, source: 'root' | 'child' | 'generation') {
+  const metadata = text(fields['langfuse.observation.metadata.input']) ??
+    (source === 'child' ? undefined : text(fields['langfuse.trace.metadata.input']));
+  const direct = text(input) ?? text(record(input).query) ?? text(record(input).input);
+  // A model's raw prompt can be templated. Only the Agent's own explicit input takes precedence.
+  if (source !== 'generation' && direct) return direct;
+  return nestedMessage(input, metadata ? 'pending' : 'user') ?? metadata ?? direct ?? nestedMessage(input, 'history');
 }
 
 function rootAnswer(output: ObservationValue | undefined) {
@@ -178,7 +184,7 @@ export function normalizeLangfuseSpan(span: ObservationSpan): ObservationSpan {
     const operation = text(source['gen_ai.operation.name']);
     classify('agent', operation && agentOperations.has(operation) ? operation : 'invoke_agent');
     set('agent.name', span.name);
-    set('query', text(agentQuestion(input, source, !span.parentSpanId)));
+    set('query', text(agentQuestion(input, source, span.parentSpanId ? 'child' : 'root')));
     set('finalResult', text(rootAnswer(output)));
   } else if (type === 'chain' || type === 'span') {
     set('kind', type);
@@ -199,9 +205,11 @@ export function isLangfuseSpan(span: ObservationSpan) {
     fields['langfuse.internal.is_app_root'] === true || fields['langfuse.internal.is_app_root'] === 'true';
 }
 
-// Walk only this Agent's subtree. A delegated Agent owns its own model calls.
-function ownedGenerations(spans: readonly ObservationSpan[], root: ObservationSpan) {
-  const children = new Map<string, ObservationSpan[]>();
+type SpanLink = Pick<ObservationSpan, 'spanId' | 'parentSpanId' | 'attributes'>;
+
+// A delegated Agent owns both its own model calls and its user messages.
+function* ownedSpans<T extends SpanLink>(spans: readonly T[], rootId: string) {
+  const children = new Map<string, T[]>();
   for (const span of spans) {
     if (!span.parentSpanId || span.attributes.kind === 'agent' || typeof span.attributes.executionId === 'string' ||
       agentOperations.has(String(span.attributes['gen_ai.operation.name'])) ||
@@ -210,15 +218,28 @@ function ownedGenerations(spans: readonly ObservationSpan[], root: ObservationSp
     group.push(span);
     children.set(span.parentSpanId, group);
   }
-  const generations: ObservationSpan[] = [];
-  const pending = [root.spanId];
+  const pending = [rootId];
   while (pending.length) {
     const id = pending.pop()!;
     for (const span of children.get(id) ?? []) {
       pending.push(span.spanId);
-      if (text(span.attributes['langfuse.observation.type'])?.toLowerCase() === 'generation') generations.push(span);
+      yield span;
     }
     children.delete(id);
+  }
+}
+
+export function hasLangfuseRootUser(spans: readonly SpanLink[], rootId: string) {
+  for (const { attributes } of ownedSpans(spans, rootId)) {
+    if (attributes.role === 'user' || attributes.trace_kind === 'user') return true;
+  }
+  return false;
+}
+
+function ownedGenerations(spans: readonly ObservationSpan[], root: ObservationSpan) {
+  const generations: ObservationSpan[] = [];
+  for (const span of ownedSpans(spans, root.spanId)) {
+    if (text(span.attributes['langfuse.observation.type'])?.toLowerCase() === 'generation') generations.push(span);
   }
   return generations.sort((a, b) => {
     const change = BigInt(a.startTimeUnixNano) - BigInt(b.startTimeUnixNano);
@@ -230,7 +251,7 @@ export function projectLangfuseTrace(spans: readonly ObservationSpan[], indexed?
   const root = spans.find(span => !span.parentSpanId && isLangfuseSpan(span) && span.attributes.kind === 'agent');
   if (!root) return spans;
   const fields = root.attributes;
-  let query = text(fields.query) ?? agentQuestion(decode(fields['langfuse.observation.input']), fields, true);
+  let query = text(fields.query) ?? agentQuestion(decode(fields['langfuse.observation.input']), fields, 'root');
   let answer = text(fields.finalResult) ?? rootAnswer(decode(fields['langfuse.observation.output']));
   if (indexed) {
     // A page may contain only a subset of the model calls. Use the complete projection for fallback.
@@ -240,7 +261,7 @@ export function projectLangfuseTrace(spans: readonly ObservationSpan[], indexed?
     const generations = ownedGenerations(spans, root);
     for (const { attributes } of generations) {
       if (query !== undefined) break;
-      query = agentQuestion(decode(attributes['langfuse.observation.input']), attributes, true);
+      query = agentQuestion(decode(attributes['langfuse.observation.input']), attributes, 'generation');
     }
     const last = decode(generations.at(-1)?.attributes['langfuse.observation.output']);
     answer ??= rootAnswer(last) ?? (messageRole(record(last)) ? undefined : text(record(last).content));

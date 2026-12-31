@@ -5,7 +5,7 @@ import { observationError } from '../../../../packages/core/observation/validati
 import { createLangfuseTraceIntake, createOpenCodeSkillSync } from '../../../../packages/core/observation/adapters/collector-integration-mock';
 import { createCollectorReplay } from '../../../support/observation-collector';
 import { parseOtlp } from '../../../../packages/core/observation/application/trace-input';
-import { normalizeLangfuseSpan, projectLangfuseTrace } from '../../../../packages/core/observation/adapters/langfuse-otlp';
+import { hasLangfuseRootUser, normalizeLangfuseSpan, projectLangfuseTrace } from '../../../../packages/core/observation/adapters/langfuse-otlp';
 import { createIndexedExecutionArchive } from '../../../../packages/core/observation/application/indexed-execution-archive';
 
 const context = { projectId: 'fixture-project', workspaceId: 'fixture-project', principalId: 'fixture', requestId: 'fixture-request' };
@@ -242,6 +242,9 @@ test('Langfuse root questions and answers precede model calls and never come fro
   const current = [...history, ...messages];
   for (const key of ['langfuse.observation.metadata.input', 'langfuse.trace.metadata.input']) {
     for (const [input, expected] of [
+      [{ messages: history }, 'metadata question'],
+      [{ messages: current }, 'current question'],
+      [{ messages: [...history, user([{ type: 'image_url', url: 'image' }])] }, undefined],
       [{ request: { history } }, 'metadata question'],
       [{ request: { history, messages } }, 'current question'],
       [{ request: { history, messages: [user([{ type: 'image_url', url: 'image' }])] } }, undefined],
@@ -294,9 +297,47 @@ test('Langfuse ignores completed turns, failed attempts and empty replies within
   const blank = { ...assistant('  '), tool_calls: [{ id: 'search' }] };
   assert.equal(project(make('root', 'agent', 'current', { messages: [...messages, blank] })).finalResult, 'model answer');
   assert.equal(project(make('root', 'agent', 'current', { messages: [...messages, assistant('final'), blank] })).finalResult, 'final');
+  for (const key of ['langfuse.observation.metadata.input', 'langfuse.trace.metadata.input']) {
+    const model = make('model', 'generation', 'internal model prompt', assistant('final'), { [key]: 'metadata question' });
+    assert.equal(projectLangfuseTrace([make('root', 'agent'), model])[0].attributes.query, 'metadata question');
+    assert.equal(projectLangfuseTrace([make('root', 'agent', 'explicit'), model])[0].attributes.query, 'explicit');
+  }
   const shared = { 'langfuse.trace.metadata.input': 'parent question' };
   assert.equal(make('child', 'agent', undefined, undefined, shared).attributes.query, undefined);
   assert.equal(make('child', 'agent', undefined, undefined, { ...shared, 'langfuse.observation.metadata.input': 'local' }).attributes.query, 'local');
+});
+
+test('Langfuse accepts a roleless Generation message but excludes non-assistant speakers', () => {
+  const base = { traceId: 'a'.repeat(32), name: 'main', startTimeUnixNano: '1' };
+  const root = normalizeLangfuseSpan({ ...base, spanId: 'root', attributes: { 'langfuse.observation.type': 'agent' } });
+  const answer = (fields: Record<string, string>) => {
+    const model = normalizeLangfuseSpan({ ...base, spanId: 'model', parentSpanId: 'root', attributes: {
+      'langfuse.observation.type': 'generation', 'langfuse.observation.output': JSON.stringify({ ...fields, content: 'final' }),
+    } });
+    return projectLangfuseTrace([root, model])[0].attributes.finalResult;
+  };
+  assert.equal(answer({}), 'final');
+  assert.equal(answer({ type: 'message' }), 'final');
+  assert.equal(answer({ role: 'assistant', type: 'message' }), 'final');
+  for (const role of ['user', 'human', 'tool', 'system']) {
+    assert.equal(answer({ type: 'message', role }), undefined);
+    assert.equal(answer({ type: role }), undefined);
+  }
+});
+
+test('Langfuse user deduplication follows wrappers but stops at a delegated Agent', () => {
+  const user = { spanId: 'user', parentSpanId: 'bridge', attributes: { trace_kind: 'user' } };
+  const bridge = { spanId: 'bridge', parentSpanId: 'root', attributes: { kind: 'chain' } };
+  assert.equal(hasLangfuseRootUser([user, bridge], 'root'), true);
+  assert.equal(hasLangfuseRootUser([user], 'root'), false);
+  for (const attributes of [{ kind: 'agent' }, { 'gen_ai.operation.name': 'execute_agent' },
+    { 'langfuse.observation.type': 'agent' }, { executionId: 'child' }]) {
+    const child = { spanId: 'child', parentSpanId: 'root', attributes };
+    const spans = [child, { ...bridge, parentSpanId: 'child' }, user];
+    assert.equal(hasLangfuseRootUser(spans, 'root'), false);
+    assert.equal(hasLangfuseRootUser(spans, 'child'), true);
+    assert.equal(hasLangfuseRootUser([...spans, { ...user, spanId: 'another', parentSpanId: 'root' }], 'root'), true);
+  }
 });
 
 test('Langfuse computes missing totals from the retained OTLP and Langfuse counts, including zeros', () => {

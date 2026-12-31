@@ -24,7 +24,7 @@ import { canonicalObservationJson, parseNormalizedSpans, parseOtlp, parseTraceIm
 import { decodeOtlpWire } from '../adapters/otlp-wire';
 import { jiuwenSkillForSnapshot, jiuwenSkillProjection, jiuwenTeamCompletion, normalizeJiuwenTrajectorySpan, presentJiuwenProcessRoot, projectJiuwenAgents, projectJiuwenRoot } from '../adapters/jiuwen-otlp';
 import { benchmarkConversationFramework, benchmarkPromptFromSpans, normalizeLegacyBenchmarkSpans } from '../adapters/harbor-benchmark-otlp';
-import { isLangfuseSpan, projectLangfuseTrace } from '../adapters/langfuse-otlp';
+import { hasLangfuseRootUser, isLangfuseSpan, projectLangfuseTrace } from '../adapters/langfuse-otlp';
 import { observationError } from '../validation/observation-errors';
 import { traceRevision } from './trace-revision';
 import type { PrepareIndexedSummary, SummaryBasis } from '../interfaces/internal/trace-summary-projection';
@@ -97,8 +97,10 @@ function summarize(traceId: string, spans: readonly ObservationSpan[], revision:
 function displayUserSpan(spans: readonly ObservationSpan[], rootSpanId: string | undefined, indexedPrompt?: string | null) {
   const root = spans.find(span => span.spanId === rootSpanId);
   const framework = root && benchmarkConversationFramework(root);
-  if (!root || spans.some(span => span.attributes.role === 'user' || span.attributes.trace_kind === 'user')) return;
+  if (!root) return;
   const langfuse = isLangfuseSpan(root);
+  if (langfuse ? hasLangfuseRootUser(spans, root.spanId)
+    : spans.some(span => span.attributes.role === 'user' || span.attributes.trace_kind === 'user')) return;
   const prompt = langfuse ? root.attributes.query :
     framework ? indexedPrompt === undefined ? benchmarkPromptFromSpans(root, spans, framework) : indexedPrompt : undefined;
   if (typeof prompt !== 'string' || !prompt.trim()) return;
