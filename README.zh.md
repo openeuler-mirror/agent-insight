@@ -199,6 +199,7 @@ bash scripts/start-source.sh
 | [操作指南](docs/zh/how-to/README.md)                            | 部署、账号、模型、观测、实验、诊断、优化及可靠性 |
 | [参考文档](docs/zh/reference/README.md)                         | 配置、REST 契约、OTLP 和设备通信    |
 | [概念与原理](docs/zh/README.md)                                  | 执行身份、数据流和开发导航            |
+| [二次开发指南](docs/zh/develop-guide/README.md)                   | 接入新的 Agent 平台，开发数据库适配器、评估器和 RAS 组件 |
 | [内部需求与设计](design/README.md)                                 | 模块设计及演进记录                |
 
 ---

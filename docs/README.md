@@ -51,6 +51,7 @@ Already have an account? [Connect your first Agent](en/tutorial/README.md). For 
 
 | 中文 | English |
 | --- | --- |
+| [二次开发指南](zh/develop-guide/README.md) | [Development guides](en/develop-guide/README.md) |
 | [采集器开发与安装包检查](zh/how-to/observability/develop-collector.md) | [Collector development and packaging](en/how-to/observability/develop-collector.md) |
 | [OTLP 字段与多轮 Trace](zh/reference/otlp-attributes.md) | [OTLP fields and multi-turn Traces](en/reference/otlp-attributes.md) |
 | [MCTS 与跨会话协作](zh/how-to/observability/collaboration.md) | [MCTS and cross-session collaboration](en/how-to/observability/collaboration.md) |
