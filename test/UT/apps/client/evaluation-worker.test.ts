@@ -172,6 +172,18 @@ test('rejects a changed command and correlates a native parent/child Trace witho
   assert.throws(() => validateDeviceSocketCommand(command, 'foreign-project'), /DEVICE_COMMAND_INVALID/);
   const restricted = createEvaluationCommandHandler({ async execute() { assert.fail('unsupported input reached the agent'); } },
     { clientId: 'device-test' }, { skillSnapshot: false, multiTurn: false });
+  const team = createEvaluationCommandHandler({ async execute() { assert.fail('invalid team command reached the agent'); } },
+    { clientId: 'device-test' }, '6');
+  const cluster = { ...command, version: '6', input: { ...input, executionMode: undefined,
+    runtime: { platform: 'openjiuwen', agent: 'jiuwen-ee-' + 'a'.repeat(32) },
+    collaboration: { mode: 'team', assetRef: { kind: 'agent_group', name: 'audit' } } } };
+  for (const invalid of [command, { ...cluster, version: '5' }, { ...command, version: '6' },
+    { ...cluster, input: { ...cluster.input, executionMode: 'harbor' } },
+    { ...cluster, input: { ...cluster.input, skillExecution: { skill: null } } }]) {
+    const result = await team.execute(invalid) as DeviceEvaluationResult;
+    assert.equal(result.outcome, 'failed');
+    assert.equal(result.error.code, 'DEVICE_COMMAND_INVALID');
+  }
   const named = { ...input, runtime: { platform: 'opencode', agent: 'build' } };
   for (const [platform, agent, flag] of [['opencode', 'build', 'skillSnapshot'], ['xiaoo', 'xiaoo', 'xiaooSkillSnapshot'], ['openjiuwen', 'jiuwenswarm', 'jiuwenSkillSnapshot']]) {
     const device = { ...command, input: { ...input, runtime: { platform, agent }, skillExecution: { skill: null } } };
@@ -190,6 +202,8 @@ test('rejects a changed command and correlates a native parent/child Trace witho
   }
   for (const rejected of [
     ...['1', '2', '3', '4'].map(version => ({ ...command, version })),
+    cluster,
+    { ...command, input: { ...input, collaboration: cluster.input.collaboration } },
     { ...command, input: { ...named, executionMode: 'legacy' } },
     { ...command, input: { ...named, skillExecution: { skill: null } } },
     { ...command, input: { ...named, conversation: { version: 1, turns: [

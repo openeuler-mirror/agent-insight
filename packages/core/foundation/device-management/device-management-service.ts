@@ -18,7 +18,8 @@ export interface PlatformClient {
   lastSeenAt: string;
   agentVersion?: string;
   platforms: { id: RasPlatform; version?: string; models?: string[]; benchmarkAgents?: { id: string; models: string[] }[];
-    evaluationAgents?: { id: string; label: string; models: string[]; traceAgentName?: string }[] }[];
+    evaluationAgents?: { id: string; label: string; models: string[]; traceAgentName?: string;
+      teamSync?: import('../device-protocol/evaluation-execution').TeamCatalogSync; teamQuota?: import('../device-protocol/evaluation-execution').TeamQuota; teamAssets?: import('../device-protocol/evaluation-execution').TeamAsset[] }[] }[];
   commands?: readonly DeviceCommandCapability[];
 }
 

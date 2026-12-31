@@ -102,7 +102,7 @@ function OptimizationRecords({ records, open, close }: {
 }
 
 type OptimizationProps = {
-  projectId: string; initialTask?: string; initialDiagnosis?: string;
+  projectId: string; initialTask?: string; initialDiagnosis?: string; initialFinding?: number;
 };
 type Target = ReturnType<typeof optimizationTargets>[number];
 
@@ -166,7 +166,7 @@ function OptimizationPicker({ targets, name, version, busy }: {
   </div>;
 }
 
-function OptimizationFlow({ projectId, name, version, initialTask, initialDiagnosis, targets, catalogError, retry }: OptimizationProps & {
+function OptimizationFlow({ projectId, name, version, initialTask, initialDiagnosis, initialFinding, targets, catalogError, retry }: OptimizationProps & {
   name: string; version: number; targets: Target[]; catalogError?: string; retry(): void;
 }) {
   const { t, localeTag } = useI18n();
@@ -194,15 +194,19 @@ function OptimizationFlow({ projectId, name, version, initialTask, initialDiagno
   const retryKey = useRef<{payload:string; key:string} | undefined>(undefined);
   const path = '/skill-opt/' + encodeURIComponent(name) + '/' + version;
   const record = records?.find(row => row.id === id);
-  const pendingPlatform = record?.status === 'pending_retest' && record.verificationMode !== 'manual';
+  const pendingPlatform = record?.status === 'pending_retest' && !record.requiresTeamRetest && record.verificationMode !== 'manual';
   const reviewPlan = pendingPlatform && resume?.review ? resume.plan : undefined;
   // The initial proposal is synchronous. Show the result step while waiting for its task ID.
   const starting = busy && !record && !!draft;
   const status = starting ? 'optimizing' : record?.status;
   const { phase, availableThrough } = optimizationProgress(status, starting ? undefined : step, Boolean(draft) && step !== 1,
-    record?.verificationMode === 'manual' || !!reviewPlan);
+    record?.verificationMode === 'manual' || !!record?.requiresTeamRetest || !!reviewPlan);
   const history = records?.filter(row => !!row.workflow) ?? [];
   const ready = !!records && !!experiments && !!faults;
+  const incoming = initialDiagnosis && !fresh && !record;
+  const linked = incoming ? faults?.filter(point => point.diagnosisId === initialDiagnosis &&
+    (initialFinding === undefined || point.findingIndex === initialFinding)) : undefined;
+  const missingLink = incoming && initialFinding !== undefined && linked?.length !== 1;
   const running = history.some(row => row.status === 'retesting' || row.status === 'optimizing');
   const readTasks = useCallback((signal: AbortSignal) => candidates.list(projectId, name, version, {}, signal),
     [projectId, name, version]);
@@ -416,13 +420,15 @@ function OptimizationFlow({ projectId, name, version, initialTask, initialDiagno
           completedThrough={record?.status === 'published' ? 4 : availableThrough - 1}
           summaries={[]} labels={labels} onNavigate={jump} /></div>
         <div hidden={phase !== 1}>
-          <ExperimentFindings key={record?.id ?? fresh} faults={faults} choices={choices} choose={choose}
-            initial={previous ?? (initialDiagnosis && !fresh ? faults.filter(p => p.diagnosisId === initialDiagnosis).map(p => p.id) : undefined)}
+          {missingLink && <p role="alert" className={box}>{t('team.invalidSource')}</p>}
+          {!missingLink && <ExperimentFindings key={record?.id ?? fresh} faults={faults}
+            choices={choices} choose={choose}
+            initial={previous ?? linked?.map(p => p.id)}
             confirmed={record?.workflow?.points} next={() => jump(2)} busy={busy}
             onConfirm={(points, constraints) => {
               setDraft({ points, constraints }); jump(2);
               if (points.some(point => point.traceSource)) void refreshDevices(true);
-            }} />
+            }} />}
         </div>
         {!record && draft && <div hidden={phase !== 2} className="space-y-4">
           <h2 className="font-semibold">{name} · v{version}</h2>

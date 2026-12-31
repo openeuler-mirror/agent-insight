@@ -46,6 +46,8 @@ export type ReportBlock = {
     highlighted?: boolean;
 } | {
     kind: 'fix';
+    teamSuggestions?: { group: DiagnosisSkillGroup; actions: string[] }[];
+    needsTeamEvidence?: boolean;
     actions: {
         label?: string;
         dimension?: string;

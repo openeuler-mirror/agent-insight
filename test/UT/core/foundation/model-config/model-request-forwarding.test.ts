@@ -43,6 +43,21 @@ test('model forwarding relays SSE incrementally and captures actual usage while 
   assert.deepEqual(captured, { text: 'Yes', inputTokens: 5, outputTokens: 1, totalTokens: 6 });
 });
 
+test('server-designated diagnosis calls can forward larger multi-agent transcripts', async () => {
+  let sent = 0;
+  const probe = createModelConnectionProbe(async () => {
+    sent++;
+    return Response.json({ choices: [{ message: { content: 'ok' } }] });
+  });
+  const forward = (length: number, operation?: string) => probe.forward(config, 'v1/chat/completions',
+    parseModelForwardRequest({ operation: 'diagnosis', messages: [{ role: 'user', content: '诊'.repeat(length) }] }),
+    undefined, undefined, { operation });
+  await assert.rejects(() => forward(90_000), /exceeds/);
+  await forward(90_000, 'diagnosis');
+  await assert.rejects(() => forward(750_000, 'diagnosis'), /exceeds/);
+  assert.equal(sent, 1);
+});
+
 test('Anthropic forwarding preserves system input, provider usage and configured credentials', async () => {
   const request = parseModelForwardRequest({
     model: 'client-model', messages: [{ role: 'user', content: 'Check delivery.' }], system: 'Answer concisely.', max_tokens: 32,

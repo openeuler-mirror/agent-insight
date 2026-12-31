@@ -323,11 +323,11 @@ export function SkillCandidateRecords({ projectId, name, version, diagnosisId, r
             <Download className="size-3.5" aria-hidden />
             {t('optimization.skillCandidateRecords.downloadCandidateZip')}
           </Button>
-          {record.hasRetestableSource && <Button size="sm" variant="outline" disabled={!!pending}
+          {!record.requiresTeamRetest && record.hasRetestableSource && <Button size="sm" variant="outline" disabled={!!pending}
             onClick={() => void act(record, 'retest')}>{t(status === 'retesting'
               ? 'optimization.skillCandidateRecords.retestInProgress'
               : 'optimization.skillCandidateRecords.retest')}</Button>}
-          {status === 'retest_passed' && <Button size="sm" disabled={!!pending}
+          {!record.requiresTeamRetest && status === 'retest_passed' && <Button size="sm" disabled={!!pending}
             onClick={event => {
               setPublishFailure(undefined);
               setPublication({ record, trigger: event.currentTarget });
@@ -347,7 +347,8 @@ export function SkillCandidateRecords({ projectId, name, version, diagnosisId, r
         </time>}
       </div>
       <p className="whitespace-pre-wrap break-words">{record.summary}</p>
-      {actionable.has(status) && !record.hasRetestableSource && status !== 'retest_passed' &&
+      {record.requiresTeamRetest && actionable.has(status) && status !== 'retest_passed' && <p className="text-xs text-foreground-secondary">{t('team.installFirst')}</p>}
+      {!record.requiresTeamRetest && actionable.has(status) && !record.hasRetestableSource && status !== 'retest_passed' &&
         <p className="text-xs text-foreground-secondary">{t('optimization.skillCandidateRecords.manualEvaluationHint')}</p>}
       {record.verification && <DraftVerification verification={record.verification} />}
       {verification && <p role="status">{t(verificationStatusLabel[verification.status])}</p>}

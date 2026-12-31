@@ -6,7 +6,7 @@ import { requestResponse } from '../../api/shared/json-request';
 import { errorMessage, ApiRequestError } from '../../shared/errors/api-request';
 import type { DiagnosisRun } from '../../api/modules/diagnosis/diagnosis';
 import { signalNames, type RunActivity, type Artifacts, type RunSummary } from './presentation';
-import type { TraceBundleV1 } from './portable-trace';
+import { diagnosisTreeSnapshot, type TraceBundleV1 } from './portable-trace';
 import { buildTracePortrait } from './trace-portrait';
 const api=createDiagnosisClient();const observations=createFaultHistoryClient();
 const reply=(data: unknown)=>new Response(JSON.stringify(data),{status:200,headers:{'Content-Type':'application/json'}});
@@ -71,8 +71,7 @@ export async function apiFetch(input: string, init?: RequestInit): Promise<Respo
    if(q.has('activity')){const run=await(await requestResponse(fetch,`/v1/projects/${encodeURIComponent(projectId)}/diagnosis/runs/${encodeURIComponent(runId)}`,signal)).json();return reply(run.protocol?structuredDiagnosisRunView(run).diagnosisDetails?.activities??[]:(await api.artifact<RunActivity[]>(projectId,runId,'activity',signal)).map(activityView));}
    if(q.has('tree')||q.has('portrait')){
     const bundle=await api.artifact<TraceBundleV1>(projectId,runId,'source',signal);
-    if(q.has('tree'))return reply({executionId:bundle.rootExecutionId,source:{timestamp:bundle.executions[0]?.execution.timestamp},
-      sourceExecutionIds:bundle.executions.map(n=>n.execution.id),interactions:bundle.executions.flatMap(n=>(n.session?.interactions??[]).map(raw=>({...raw as object,...(n.execution.id!==bundle.rootExecutionId&&{subagent_session_id:n.execution.taskId})})))});
+    if(q.has('tree'))return reply(diagnosisTreeSnapshot(bundle));
     const trajectory=await api.artifact<NonNullable<Artifacts['trajectory']>>(projectId,runId,'trajectory',signal);
     const nodes=await api.artifact<{steps: Parameters<typeof buildTracePortrait>[2]}>(projectId,runId,'nodes',signal).catch(()=>null);
     return reply({...buildTracePortrait(bundle,trajectory.events,nodes?.steps??null),signalNames});

@@ -7,7 +7,7 @@ import { Button } from '@/components/shared/ui/button';
 import { Pagination } from '@/components/modules/diagnosis/pagination';
 import type { SourceFinding } from '@/lib/api/modules/optimization/skill-candidates';
 import { FindingSource } from './FindingSource';
-import { findingSelection, groupFindings, optimizationFindings } from '@/lib/modules/optimization/experiment-optimization';
+import { findingSelection, findingTitle, groupFindings, optimizationFindings } from '@/lib/modules/optimization/experiment-optimization';
 
 const k = 'optimization.experiments.';
 const pageSize = 6;
@@ -37,7 +37,7 @@ export function ExperimentFindings({ faults, busy, onConfirm, initial, confirmed
 }) {
   const { t } = useI18n();
   const items = optimizationFindings(faults, confirmed);
-  const { groups, points } = findingSelection(items, confirmed ? undefined : initial, choices);
+  const { groups, points } = findingSelection(items, confirmed ? items.map(item => item.id) : initial, confirmed ? new Map() : choices);
   const selected = new Set(points.map(p => p.id));
   const [page, setPage] = useState(1);
   const [constraints, setConstraints] = useState('');
@@ -57,17 +57,18 @@ export function ExperimentFindings({ faults, busy, onConfirm, initial, confirmed
       <div className="mt-4 divide-y divide-border border-y border-border">
         {groups.slice((page - 1) * pageSize, page * pageSize).map(({ key, points: sources }) => {
           const point = sources[0];
+          const title = findingTitle(point);
           const checked = sources.some(row => selected.has(row.id));
           const partial = checked && sources.some(row => !selected.has(row.id));
           const showSources = partial || sources.length > 30 || (initial && sources.length > 1 &&
             sources.some(row => initial.includes(row.id)) && sources.some(row => !initial.includes(row.id)));
           return <div key={key} className="flex min-w-0 flex-col gap-3 py-4 md:flex-row md:items-center md:gap-8">
             <label className={'flex min-w-0 flex-1 items-start gap-3' + (confirmed ? '' : ' cursor-pointer')}>
-              {!confirmed && <input type="checkbox" aria-label={point.title} className={check + ' mt-1'} checked={checked}
+              {!confirmed && <input type="checkbox" aria-label={title} className={check + ' mt-1'} checked={checked}
                 ref={input => { if (input) input.indeterminate = partial; }}
                 onChange={e => choose(sources, e.target.checked)} />}
               <span className="min-w-0 break-words">
-                <span className="flex flex-wrap items-center gap-2"><strong>{point.title}</strong>
+                <span className="flex flex-wrap items-center gap-2"><strong>{title}</strong>
                   {!point.diagnosisId && <span className={tag}>{t(k + point.category)}</span>}</span>
                 {point.change !== point.title && <span className="mt-1 block whitespace-pre-wrap text-foreground-secondary">{point.change}</span>}
               </span>

@@ -1092,6 +1092,11 @@ input, textarea, select {
   font-size: 0.8125rem;
   line-height: 1.5;
 }
+.experiment-form select {
+  appearance: auto;
+  background-image: none;
+}
+
 input:focus, textarea:focus, select:focus {
   outline: none;
   border-color: var(--primary);

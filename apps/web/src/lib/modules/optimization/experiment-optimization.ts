@@ -37,6 +37,12 @@ export function replayablePoint<T extends Finding>(point: T): point is T & { exp
   return !!point.experimentId && (!point.diagnosisId || !!point.traceSource);
 }
 
+// Older rule checks embedded the role label in the title. Keep the stored finding intact.
+export function findingTitle({ title, team }: Pick<Finding, 'title' | 'team'>) {
+  const prefix = team?.member && team.member + ' · ';
+  return prefix && title.startsWith(prefix) ? title.slice(prefix.length).trim() || title : title;
+}
+
 export function findingExperimentHref({ experimentId, caseIds }: Finding) {
   if (!experimentId) return;
   return caseIds[0] ? experimentCaseHref(experimentId, caseIds[0]) : '/experiments/' + encodeURIComponent(experimentId);

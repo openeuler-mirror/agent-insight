@@ -1,3 +1,4 @@
+import type { TeamEvidenceService } from '../../../../../packages/core/observation/interfaces/observation-relationships-service';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { observationError } from '../../../../../packages/core/observation/validation/observation-errors';
 import type { ObservationService } from '../../../../../packages/core/observation/interfaces/trace-service';
@@ -5,7 +6,7 @@ import { json, readJsonPayload, type ProjectRequest } from '../../http/shared/pr
 import { readOtlpPayload } from '../../http/modules/observation/otlp-json';
 import type { ObservedIpResolver } from '../../http/modules/observation/observation-observed-ip';
 
-type Options = { authorize: ProjectRequest; maxBodyBytes: number; observedIp?: ObservedIpResolver };
+type Options = { teamEvidence?: TeamEvidenceService; authorize: ProjectRequest; maxBodyBytes: number; observedIp?: ObservedIpResolver };
 
 const payload = (req: IncomingMessage, maxBytes: number) => readJsonPayload(req, maxBytes, {
   unsupportedMedia: () => observationError('TRACE_UNSUPPORTED_MEDIA', 'unsupported-media', '请提交未压缩的 JSON 数据。'),
@@ -30,6 +31,15 @@ export function createObservationController(app: ObservationService, config: Opt
     if (!match) throw observationError('ROUTE_NOT_FOUND', 'not-found', '请求的接口不存在。');
     const [, projectId, route] = match;
     const context = await config.authorize(req, projectId, requestId);
+    const team = /^team-runs\/([a-f0-9]{32})(?:\/(executions|handoffs))?$/.exec(route);
+    if (req.method === 'GET' && team && config.teamEvidence) {
+      const q = url.searchParams;
+      const view = team[2] as 'executions' | 'handoffs' | undefined;
+      return json(res, 200, await config.teamEvidence.read(context, team[1], {
+        view, subject: q.get('subject') ?? undefined, revision: q.get('revision') ?? undefined,
+        limit: Number(q.get('limit') ?? 100), cursor: Number(q.get('cursor') ?? 0),
+      }));
+    }
     if (req.method === 'POST' && route === 'traces') {
       const key = req.headers['idempotency-key'];
       if (key !== undefined && (typeof key !== 'string' || !/^[!-~]{1,512}$/.test(key))) {
@@ -91,6 +101,9 @@ export function createObservationController(app: ObservationService, config: Opt
             return json(res, 200, await app.getTraceSpanPage(context, id, { limit, ...(cursor && { cursor }), ...(focus && { focus }) }));
           }
           return json(res, 200, await app.getTraceDetail(context, id));
+        }
+        if (parts.length === 3 && suffix === 'team-view') {
+          return json(res, 200, await app.getTeamTraceView(context, id));
         }
         if (parts.length === 3 && suffix === 'collaboration') {
           return json(res, 200, await app.getNativeCollaboration(context, id, nativeGraphPage(url.searchParams)));

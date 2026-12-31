@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import { createExperimentManagementReader, managedExperimentResultId } from '../../../../packages/core/evaluation/application/experiment-management';
 import { pinnedCustomEvaluator } from '../../../../packages/core/evaluation/application/experiment-custom-evaluators';
 import { createEvaluatorTraceRecorder } from '../../../../packages/core/evaluation/adapters/evaluator-trace';
+import { createExperimentEvidence } from '../../../../packages/core/evaluation/adapters/trace-outputs';
 import type { ObservationSpan } from '../../../../packages/core/observation/interfaces/trace-service';
 import { createExperimentRetries } from '../../../../packages/core/evaluation/application/experiment-retries';
 import { createExperimentFeedbackPostgresql } from '../../../../packages/core/evaluation/adapters/experiment-feedback-postgresql';
@@ -26,7 +27,7 @@ import { createSqliteRunner } from '../../../../packages/core/foundation/storage
 import { readSchemaPlan } from '../../../../packages/core/foundation/storage/schema/schema-plan';
 import { createExperimentDeviceTargets } from '../../../../packages/core/evaluation/application/experiment-device-targets';
 import { createExperimentService, evaluateExperimentCase } from '../../../../packages/core/evaluation/application/experiments';
-import { parseExperimentDraft } from '../../../../packages/core/evaluation/validation/experiment-input';
+import { parseExperimentDraft, validateExperimentTarget } from '../../../../packages/core/evaluation/validation/experiment-input';
 import { createManagedExperimentMutations } from '../../../../packages/core/evaluation/application/managed-experiment-mutations';
 import type { ExperimentServiceDependencies } from '../../../../packages/core/evaluation/interfaces/internal/experiments';
 import type { GradingSandbox } from '../../../../packages/core/evaluation/interfaces/internal/grading-sandbox';
@@ -116,11 +117,133 @@ test('passes the frozen Tool and Skill catalog and matching settings on each eva
   assert.equal(results[0].evidence?.attempts, 2);
 });
 
+test('invalid team delivery references fail before dispatch, missing evidence preserves output grading', async () => {
+  const context = { projectId: 'project', workspaceId: 'project', principalId: 'member', requestId: 'request' };
+  const collaboration = { mode: 'team' as const, assetRef: { kind: 'swarm_skill' as const, name: 'dispatch' } };
+  const member = { key: 'preset-team-checks', version: '1.0.0', required: ['trajectory'] as const,
+    async evaluate() { return assert.fail('Missing evidence cannot grade a handoff'); } };
+  const trajectory = JSON.stringify({ teamChecks: [
+    { member: 'worker', skill: 'collect', label: 'load' },
+    { member: 'leader', tool: 'delivery', label: 'merge', validIds: { mergeFrom: [1], exclude: [] } },
+  ] });
+  const service = createExperimentService({
+    records: { async findCreate() {} }, evaluators: { get: () => member }, evidence: { readTrajectory: assert.fail },
+    datasets: { get: async () => ({ ...dataset, cases: [{ id: 'case-1', input: 'send', trajectory }] }) },
+  } as unknown as ExperimentServiceDependencies);
+  await assert.rejects(service.create(context, { name: 'Team', plan: { mode: 'device_execute_then_score', dataset,
+    evaluators: [{ key: member.key, version: member.version }], executionTarget: 'registered-device',
+    deviceSelection: { clientId: 'device-123', platform: 'openjiuwen', agent: 'jiuwen-ee-' + 'a'.repeat(32) },
+    collaboration } }, 'reference-validation'), (e: any) =>
+    e.definition?.code === 'EXPERIMENT_TEAM_CHECKS_INVALID' && /case-1.*2.*1/.test(e.message));
+  const answer = '长'.repeat(18000);
+  const saved = { actualOutput: answer, traceUnavailable: true };
+  let calls = 0;
+  const resultOnly: Evaluator = {
+    ...evaluators[0], required: ['output'], async evaluate(_, input) {
+      calls++;
+      assert.equal(input.output, answer);
+      return { caseId: 'case', evaluator: evaluators[0], status: 'scored', score: 100, minimum: 0, maximum: 100 };
+    },
+  };
+  for (const resume of [true, false]) {
+    const results = await evaluateExperimentCase(context, 'run', { id: 'case', input: 'send', reference: answer }, [resultOnly, member],
+      { key: 'device', version: '6', async executeCase() {
+        assert.equal(resume, false);
+        return { text: answer, traceUnavailable: true, artifacts: [] };
+      } }, undefined, undefined, undefined, undefined, { collaboration }, undefined, resume ? saved : undefined);
+    assert.equal(results.find(r => r.evaluator.key === member.key)?.status, 'unscored');
+    assert.equal(results.find(r => r.evaluator.key === evaluators[0].key)?.score, 100);
+  }
+  // The device has delivered a valid answer and indexed the trace. Subsequent reads can still fail.
+  const unavailable = (code: string) => new ApplicationError({ code, category: 'unavailable', retryable: true, safeMessage: 'outage' });
+  const traceId = selection.traceId;
+  const item = { id: 'case', input: 'send', reference: answer };
+  const runtime: ExperimentExecutor = { key: 'device', version: '6',
+    async executeCase() { return { text: answer, traceId, artifacts: [] }; } };
+  const snapshot = { traceId, revision: selection.revision, artifact: { ...dataset, projectId: context.projectId, sizeBytes: 1 } };
+  const ioError = (code: string) => Object.assign(new Error('read failed'), { code, syscall: 'read' });
+  for (const stage of ['detail', 'freeze', 'artifact', 'file-timeout', 'indexing'] as const) {
+    const evidence = createExperimentEvidence({
+      async getTraceDetail() {
+        if (stage === 'detail') throw unavailable('TRACE_STORAGE_UNAVAILABLE');
+        return { revision: snapshot.revision, spans: [{}], indexing: stage === 'indexing' };
+      },
+      async freeze() {
+        if (stage === 'freeze') throw unavailable('TRACE_ARTIFACT_UNAVAILABLE');
+        return snapshot;
+      },
+    } as unknown as Parameters<typeof createExperimentEvidence>[0], {
+      async read() {
+        if (stage === 'file-timeout') throw ioError('ETIMEDOUT');
+        throw unavailable('TRACE_ARTIFACT_UNAVAILABLE');
+      },
+    } as unknown as Parameters<typeof createExperimentEvidence>[1]);
+    for (const resume of [true, false]) {
+      const scorers = resume || stage === 'artifact' || stage === 'file-timeout' ? [member, resultOnly] : [resultOnly];
+      calls = 0;
+      let missing = false;
+      const results = await evaluateExperimentCase(context, 'run', item, scorers, runtime, undefined,
+        evidence.readTrajectory, undefined, undefined, { collaboration }, async progress => {
+          missing ||= !!progress.traceUnavailable;
+        }, resume ? { actualOutput: answer, traceId } : undefined);
+      assert.equal(calls, 1, stage);
+      assert.equal(missing, true, stage);
+      assert.equal(results[0].actualOutput, answer);
+      assert.equal(results.at(-1)?.score, 100);
+      assert.equal(results[0].teamSnapshot, undefined);
+      if (scorers.length > 1) {
+        assert.equal(results[0].status, 'unscored');
+        assert.equal(results[0].reason, 'EXPERIMENT_TEAM_EVIDENCE_UNAVAILABLE');
+      }
+    }
+  }
+  const fail = (error: Error) => async () => { throw error; };
+  for (const error of [
+    new ApplicationError({ code: 'DENIED', category: 'forbidden', retryable: false, safeMessage: 'denied' }),
+    new ApplicationError({ code: 'DAMAGED', category: 'unavailable', retryable: false, safeMessage: 'damaged' }),
+    new ApplicationError({ code: 'TRACE_REVISION_CHANGED', category: 'conflict', retryable: true, safeMessage: 'changed' }),
+    new ApplicationError(unavailable('EXPERIMENT_EVIDENCE_UNAVAILABLE').definition, { cause: new SyntaxError('invalid bundle') }),
+    new ApplicationError(unavailable('EXPERIMENT_EVIDENCE_UNAVAILABLE').definition, { cause: ioError('EACCES') }),
+    new Error('unexpected'),
+  ]) {
+    await assert.rejects(evaluateExperimentCase(context, 'run', item, [resultOnly], runtime, undefined,
+      fail(error), undefined, undefined, { collaboration }), e => e === error);
+  }
+  const failure = unavailable('TRACE_ANALYTICAL_UNAVAILABLE');
+  const abort = new AbortController();
+  await assert.rejects(evaluateExperimentCase({ ...context, signal: abort.signal }, 'run', item, [resultOnly], runtime,
+    undefined, async () => { abort.abort(); throw failure; }, undefined, undefined, { collaboration }), { name: 'AbortError' });
+  for (const execution of [undefined, { collaboration, teamReplay: {} as NonNullable<FrozenExperimentPlan['teamReplay']> }]) {
+    await assert.rejects(evaluateExperimentCase(context, 'run', item, [resultOnly, member], runtime,
+      undefined, fail(failure), undefined, undefined, execution), e => e === failure);
+  }
+  let attempts = 0;
+  const recovered = await evaluateExperimentCase(context, 'run', item, [resultOnly], runtime, undefined,
+    async () => {
+      if (++attempts === 1) throw failure;
+      return { snapshot, trajectory: snapshot, reader: { async read() { return { items: [] }; } } };
+    }, undefined, undefined, { collaboration });
+  assert.equal(attempts, 2);
+  assert.equal(recovered[0].teamSnapshot, snapshot);
+});
+
 test('preserves a selected device and model in a validated experiment plan', () => {
   const deviceSelection = { clientId: 'device-123', platform: 'opencode', agent: 'opencode', model: 'company/model-2' };
   const draft = { name: 'Device experiment', plan: { mode: 'device_execute_then_score', dataset, evaluators,
     executionTarget: 'registered-device', deviceSelection } };
   assert.deepEqual(parseExperimentDraft(draft), draft);
+  for (const kind of ['agent_group', 'swarm_skill']) {
+    const assetRef = { kind, name: 'test-team', version: 'v1' };
+    const collaboration = { mode: 'team', assetRef };
+    const plan = { ...draft.plan, collaboration, deviceSelection: { ...deviceSelection,
+      platform: 'openjiuwen', agent: 'jiuwen-ee-' + 'a'.repeat(32) } };
+    assert.deepEqual(parseExperimentDraft({ ...draft, plan }).plan, plan);
+    assert.throws(() => parseExperimentDraft({ ...draft, plan: { ...plan, deviceSelection } }));
+    for (const change of [{ kind: 'skill' }, { name: '../unsafe' }, { path: '/local' }, { version: 2 }]) {
+      assert.throws(() => parseExperimentDraft({ ...draft, plan: { ...plan,
+        collaboration: { ...collaboration, assetRef: { ...assetRef, ...change } } } }));
+    }
+  }
   assert.throws(() => parseExperimentDraft({ ...draft, plan: { ...draft.plan, deviceSelection: { ...deviceSelection, clientId: '../other' } } }));
 });
 
@@ -249,7 +372,8 @@ test('recovers enterprise Trace mappings from the owned device directory without
   const context = { projectId: 'project', workspaceId: 'project', principalId: 'member', requestId: 'request' };
   const active = 'jiuwen-ee-' + 'a'.repeat(32);
   const offline = 'jiuwen-ee-' + 'b'.repeat(32);
-  const known = (id: string, traceAgentName?: string) => ({ id, label: traceAgentName ?? id, models: ['model'], traceAgentName });
+  const teamAssets = [{ kind: 'swarm_skill' as const, name: 'mail' }];
+  const known = (id: string, traceAgentName?: string) => ({ id, label: traceAgentName ?? id, models: ['model'], traceAgentName, teamAssets });
   const inventory = createExperimentDeviceTargets({
     async listRegistered(subject) {
       assert.deepEqual(subject, context);
@@ -258,7 +382,7 @@ test('recovers enterprise Trace mappings from the owned device directory without
           platforms: [{ id: 'openjiuwen', evaluationAgents: [known(offline, 'Old offline name')] }] },
         { id: 'offline-recent', hostname: 'offline-recent', name: 'recent', status: 'offline', lastSeenAt: '2026-12-08T00:00:00Z',
           platforms: [{ id: 'openjiuwen', evaluationAgents: [known(active, 'Stale online name'), known(offline, 'History name')] }] },
-        { id: 'online-one', hostname: 'online-one', commands: [{ type: 'evaluation.execute', version: '5' }], name: 'current', status: 'online', lastSeenAt: '2026-12-03T00:00:00Z',
+        { id: 'online-one', hostname: 'online-one', commands: [{ type: 'evaluation.execute', version: '5' }, { type: 'evaluation.execute', version: '6' }], name: 'current', status: 'online', lastSeenAt: '2026-12-03T00:00:00Z',
           platforms: [{ id: 'openjiuwen', evaluationAgents: [known(active, 'Current name')] }] },
       ];
     },
@@ -267,10 +391,44 @@ test('recovers enterprise Trace mappings from the owned device directory without
   const online = agents.find(row => row.name === active);
   const history = agents.find(row => row.name === offline);
   assert.equal(online?.traceAgentName, 'Current name');
+  assert.deepEqual(online?.targets[0].teamAssets, teamAssets);
   assert.deepEqual(online?.targets.map(row => row.clientId), ['online-one']);
   assert.equal(history?.traceAgentName, 'History name');
   assert.equal(history?.executable, false);
   assert.deepEqual(history?.targets, []);
+});
+
+test('team catalog entries expire independently and cached choices cannot be submitted', async () => {
+  const agent = 'jiuwen-ee-' + '5'.repeat(32);
+  const teamAssets = [{ kind: 'swarm_skill' as const, name: 'dispatch' }, { kind: 'agent_group' as const, name: 'quality' }];
+  const teamSync = { swarm_skill: { state: 'ready' as const, observedAt: Date.now() },
+    agent_group: { state: 'cached' as const, observedAt: Date.now() - 1000 } };
+  const teamQuota = { used: 2, limit: 5, observedAt: Date.now() };
+  const context = { projectId: 'p', workspaceId: 'p', principalId: 'owner', requestId: 'r' };
+  const inventory = createExperimentDeviceTargets({
+    async listRegistered() {
+      return [{ id: 'client', hostname: 'device', name: 'client', status: 'online', lastSeenAt: new Date().toISOString(),
+        commands: ['5', '6'].map(version => ({ type: 'evaluation.execute', version })),
+        platforms: [{ id: 'openjiuwen', evaluationAgents: [{ id: agent, label: 'bot', models: [], teamAssets, teamQuota, teamSync }] }] }];
+    },
+  });
+  const { agents } = await inventory(context);
+  const target = agents[0].targets[0];
+  assert.deepEqual(target.teamAssets, teamAssets);
+  assert.deepEqual(target.teamSync, teamSync);
+  assert.deepEqual(target.teamQuota, teamQuota);
+  const check = (index: number, count = 1) => validateExperimentTarget({
+    mode: 'device_execute_then_score', executionTarget: 'registered-device', deviceSelection: { clientId: 'client', platform: 'openjiuwen', agent },
+    collaboration: { mode: 'team', assetRef: teamAssets[index] },
+  } as Parameters<typeof validateExperimentTarget>[0], agents, count);
+  assert.equal(check(0).target, target);
+  assert.throws(() => check(0, 4), (e: any) => e.definition.code === 'EXPERIMENT_TEAM_CAPACITY');
+  assert.throws(() => check(1), (e: any) => e.definition.code === 'EXPERIMENT_TEAM_CATALOG_PENDING');
+  teamSync.agent_group.observedAt -= 300_000;
+  const updated = (await inventory(context)).agents[0].targets[0];
+  assert.deepEqual(updated.teamAssets, [teamAssets[0]]);
+  assert.equal(updated.teamSync?.agent_group.state, 'failed');
+  assert.equal(updated.teamSync?.swarm_skill.state, 'ready');
 });
 
 test('checks the pinned enterprise Agent when adding a Trace to an existing experiment', async () => {

@@ -58,3 +58,15 @@ test('entity matching preserves one-to-one F1 and distinguishes bad output from 
   assert.equal((await evaluate('preset-text-entity-f1', '["北京"]', 'not JSON')).status, 'unscored');
   assert.equal((await evaluate('preset-text-entity-f1', [], [])).score, 100);
 });
+
+test('team delivery F1 uses the leader output alone across six invoice cases', async () => {
+  const ids = (n: number) => ({ validIds: Array.from({ length: n }, (_, i) => 'INV-' + (101 + i)) });
+  for (const [actual, expected, score] of [
+    [ids(4), ids(10), 57.1], [ids(5), ids(10), 66.7], [ids(6), ids(10), 75],
+    [ids(0), ids(0), 100], [{ validIds: ['INV-101', 'INV-101'] }, ids(1), 0],
+    [{ validIds: ['INV-999'] }, ids(1), 0],
+  ] as const) {
+    assert.equal((await evaluate('preset-team-valid-ids', JSON.stringify(actual), JSON.stringify(expected))).score, score);
+  }
+  assert.equal((await evaluate('preset-team-valid-ids', ids(1), 'invalid')).status, 'unscored');
+});

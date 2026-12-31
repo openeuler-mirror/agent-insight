@@ -270,6 +270,7 @@ export function flatToTree(nodes: TraceNodeItem[]): { roots: TreeTraceNode[]; no
 }
 
 export interface RunTreeSnapshot {
+  team?: { agents: number; models: number; coverage?: string; nativeTraceId?: string };
   executionId: string;
   sourceExecutionIds?: string[];
   source: FaultTraceSource;

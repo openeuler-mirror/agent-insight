@@ -104,6 +104,8 @@ export interface RawInteraction {
     agent?: string;
     subagent_name?: string;
     subagent_session_id?: string;
+    teamRoot?: string;
+    teamChild?: boolean;
     tool_calls?: ToolCall[];
     requestMessages?: Array<{
         role?: string;
@@ -357,7 +359,7 @@ export function buildAgentCallTree(interactions: RawInteraction[], rootSessionId
     let nodeIdCounter = 0;
     const nextId = () => `n${++nodeIdCounter}`;
 
-    const rootAgentName = interactions.find(i => i.agent)?.agent || '';
+    const rootAgentName = interactions[0]?.teamRoot || interactions.find(i => i.agent)?.agent || '';
     const root: AgentNode = makeNode({
         id: nextId(),
         agentName: rootAgentName,
@@ -514,13 +516,23 @@ export function buildAgentCallTree(interactions: RawInteraction[], rootSessionId
         }
 
         const isProjectedSubUser = it.role === 'user' && !!it.trace_relation;
-        const isSub = (isProjectedSubUser || it.trace_kind === 'user' || it.role === 'opencode' || it.role === 'subagent' || it.role === 'trace' || it.role === 'skill') && !!it.subagent_session_id;
+        const isSub = (it.teamChild || isProjectedSubUser || it.trace_kind === 'user' || it.role === 'opencode' || it.role === 'subagent' || it.role === 'trace' || it.role === 'skill') && !!it.subagent_session_id;
         const sid = isSub ? (it.subagent_session_id as string) : 'TOP';
         const agentName = it.agent || (isSub ? (it.subagent_name || '') : rootAgentName);
 
         let host: AgentNode | undefined;
 
-        if (isSub) {
+        if (isSub && it.teamChild) {
+            // The frozen parent is authoritative even without an OpenCode task() event.
+            host = sessionToNode.get(sid);
+            if (!host) {
+                host = makeNode({ id: nextId(), agentName, subagentType: null, sessionId: sid,
+                    parentId: root.id, depth: 1 });
+                root.children.push(host);
+                sessionToNode.set(sid, host);
+                attachSystemPrompts(host, sid);
+            }
+        } else if (isSub) {
             const sType = inferSubagentType(it);
             const claim = takePendingTask(sid, sType);
 

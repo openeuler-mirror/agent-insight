@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import {
-  harborDeviceEvaluationVersion, type EvaluationCapabilities, supportsDeviceSkill, isExecutionConversation, deviceEvaluationKind, isDeviceSkillExecution, isNativeEvaluationAgent, maximumDeviceEvaluationResultBytes, maximumDeviceEvaluationTraceSpans,
+  teamDeviceEvaluationVersion, isTeamCommand, isEnterpriseEvaluationAgent,
+  harborDeviceEvaluationVersion, type EvaluationCapabilities, supportsDeviceSkill, isExecutionConversation, deviceEvaluationKind, isDeviceSkillExecution, isNativeEvaluationAgent, maximumTeamAnswerBytes, maximumDeviceEvaluationResultBytes, maximumDeviceEvaluationTraceSpans,
   type DeviceSourceTrial, type DeviceEvaluationCommand, type DeviceEvaluationInput, type DeviceEvaluationResult, type NativeEvaluationTrace,
 } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import type { encodeOpenCodeRun } from '../../../../extensions/observation/agent-runtimes/opencode/otlp';
@@ -13,20 +14,23 @@ const maximumJsonOutputBytes = 512 * 1024;
 
 type EvaluationTrace = ReturnType<typeof encodeOpenCodeRun>;
 interface EvaluationRuntime {
-  execute(input: DeviceEvaluationInput, signal?: AbortSignal): Promise<({ text: string; trace: EvaluationTrace } | { nativeTrace: NativeEvaluationTrace }) & { sourceTrial: DeviceSourceTrial }>;
+  execute(input: DeviceEvaluationInput, signal?: AbortSignal): Promise<({ text: string; trace: EvaluationTrace } | { nativeTrace: NativeEvaluationTrace; teamTrace?: EvaluationTrace }) & { sourceTrial?: DeviceSourceTrial }>;
 }
 
-function validateEvaluationCommand(value: DeviceSocketCommand, capabilities: EvaluationCapabilities): DeviceEvaluationCommand {
+function validateEvaluationCommand(value: DeviceSocketCommand, capabilities: EvaluationCapabilities | typeof teamDeviceEvaluationVersion): DeviceEvaluationCommand {
   const command = value as DeviceEvaluationCommand;
   const input = command?.input;
+  const team = capabilities === teamDeviceEvaluationVersion;
   const multi = input?.conversation !== undefined;
   const skill = input?.skillExecution !== undefined;
-  if (!input || command.type !== deviceEvaluationKind || command.version !== harborDeviceEvaluationVersion ||
-      input.executionMode !== 'harbor' || (multi && skill) ||
+  if (!input || command.type !== deviceEvaluationKind || command.version !== (team ? teamDeviceEvaluationVersion : harborDeviceEvaluationVersion) ||
+      (team ? input.executionMode !== undefined || !isTeamCommand(input.collaboration) ||
+        input.runtime?.platform !== 'openjiuwen' || !isEnterpriseEvaluationAgent(input.runtime.agent) ||
+        input.reportAnswerSaved !== undefined : input.executionMode !== 'harbor' || input.collaboration !== undefined) || (multi && skill) ||
       (input.runtime !== undefined && !isNativeEvaluationAgent(input.runtime)) ||
-      (multi && (!capabilities.multiTurn || input.runtime?.platform !== 'opencode' ||
+      (multi && (team || !capabilities.multiTurn || input.runtime?.platform !== 'opencode' ||
         !isExecutionConversation(input.conversation) || input.conversation.turns[0].input !== input.prompt)) ||
-      (skill && (!supportsDeviceSkill(capabilities, input.runtime?.platform) || !isDeviceSkillExecution(input.skillExecution))) ||
+      (skill && (team || !supportsDeviceSkill(capabilities, input.runtime?.platform) || !isDeviceSkillExecution(input.skillExecution))) ||
       typeof input.runId !== 'string' || !idPattern.test(input.runId) || command.correlationId !== input.runId ||
       typeof input.caseId !== 'string' || !input.caseId || input.caseId.length > 128 ||
       typeof input.traceId !== 'string' || !/^[a-f0-9]{32}$/.test(input.traceId) || /^0+$/.test(input.traceId) ||
@@ -76,17 +80,33 @@ export function createEvaluationHandler(runtime: EvaluationRuntime, identity: { 
     const requestId = randomUUID();
     try {
       const execution = await runtime.execute(input, signal);
-      if (!execution.sourceTrial) throw new Error('Missing source Trial');
-      const archive = { sourceTrial: execution.sourceTrial };
-      if ('nativeTrace' in execution) return { messageId, attempt, outcome: 'processed', nativeTrace: execution.nativeTrace, ...archive };
-      const { text, trace } = execution;
+      if (input.collaboration ? execution.sourceTrial || !('nativeTrace' in execution) :
+        !execution.sourceTrial || ('nativeTrace' in execution && execution.teamTrace)) throw new Error('Invalid evaluation result');
+      const archive = execution.sourceTrial ? { sourceTrial: execution.sourceTrial } : {};
+      if (input.collaboration && 'nativeTrace' in execution && Buffer.byteLength(JSON.stringify(execution.nativeTrace.text)) > maximumTeamAnswerBytes) {
+        throw new ApplicationError({ code: 'DEVICE_JIUWEN_OUTPUT_TOO_LARGE', category: 'payload-too-large',
+          safeMessage: '集群交付超过 512 KiB，无法完整回传。请缩小单个用例的输出。', retryable: false });
+      }
+      if ('nativeTrace' in execution && !execution.teamTrace) {
+        const result = { messageId, attempt, outcome: 'processed' as const, nativeTrace: execution.nativeTrace, ...archive };
+        if (Buffer.byteLength(JSON.stringify(result)) > maximumDeviceEvaluationResultBytes) throw traceTooLarge();
+        return result;
+      }
+      const { text, trace } = 'nativeTrace' in execution ?
+        { text: execution.nativeTrace.text, trace: execution.teamTrace! } : execution;
       if (!text.trim() || Buffer.byteLength(JSON.stringify(text)) > maximumJsonOutputBytes) {
         throw new ApplicationError({ code: 'DEVICE_EVALUATION_OUTPUT_INVALID', category: 'invalid-content',
           safeMessage: '设备执行结果为空或超出大小限制。', retryable: false });
       }
-      const result = { messageId, attempt, outcome: 'processed' as const, ...archive, trace: deviceTrace(trace, input, identity.clientId, text) };
-      if (Buffer.byteLength(JSON.stringify(result)) > maximumDeviceEvaluationResultBytes) throw traceTooLarge();
-      return result;
+      try {
+        const result = { messageId, attempt, outcome: 'processed' as const, ...archive, trace: deviceTrace(trace, input, identity.clientId, text) };
+        if (Buffer.byteLength(JSON.stringify(result)) > maximumDeviceEvaluationResultBytes) throw traceTooLarge();
+        return result;
+      } catch (error) {
+        if (!input.collaboration || input.collaboration.trial || !('nativeTrace' in execution) ||
+            !(error instanceof ApplicationError) || error.definition.code !== 'DEVICE_EVALUATION_TRACE_TOO_LARGE') throw error;
+        return { messageId, attempt, outcome: 'processed', nativeTrace: { ...execution.nativeTrace, teamEvidence: 'unavailable' } };
+      }
     } catch (error) {
       signal?.throwIfAborted();
       const definition = error instanceof ApplicationError ? error.definition : undefined;
@@ -105,10 +125,11 @@ export function failedEvaluationCommand(command: Pick<DeviceEvaluationCommand, '
   } };
 }
 
-export function createEvaluationCommandHandler(runtime: EvaluationRuntime, identity: { clientId: string }, capabilities: EvaluationCapabilities): DeviceCommandHandler {
+export function createEvaluationCommandHandler(runtime: EvaluationRuntime, identity: { clientId: string }, capabilities: EvaluationCapabilities | typeof teamDeviceEvaluationVersion): DeviceCommandHandler {
   const execute = createEvaluationHandler(runtime, identity);
   return {
-    capability: { type: deviceEvaluationKind, version: harborDeviceEvaluationVersion, inventory: { ...capabilities, parallelSkillCases: true } },
+    capability: capabilities === teamDeviceEvaluationVersion ? { type: deviceEvaluationKind, version: teamDeviceEvaluationVersion } :
+      { type: deviceEvaluationKind, version: harborDeviceEvaluationVersion, inventory: { ...capabilities, parallelSkillCases: true } },
     async execute(command, signal) {
       let validated: DeviceEvaluationCommand;
       try { validated = validateEvaluationCommand(command, capabilities); } catch {

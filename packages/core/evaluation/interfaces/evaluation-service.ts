@@ -1,8 +1,78 @@
+import type { TeamTraceProjection } from '../../observation/interfaces/observation-relationships-service';
 import type { CallContext } from '../../foundation/common/context/call-context';
 
 export type EvaluationValue =
   null | boolean | number | string | readonly EvaluationValue[] | { readonly [key: string]: EvaluationValue };
 export type EvaluationEvidenceKind = 'output' | 'reference' | 'trajectory';
+
+export interface TeamCheck {
+  weight?: number;
+  /** One-based reference to a preceding check in the same case. */
+  when?: { check: number; passed: boolean };
+  member: string;
+  /** Exact agentteam.task.id of the execution, never a call ID or a fallback hint. */
+  taskId?: string;
+  label: string;
+  skill?: string;
+  tool?: string;
+  /** A structured member handoff, or the final union of earlier handoffs minus exclusions. */
+  validIds?: { expected: string[] } | { mergeFrom: number[]; exclude: string[] };
+  /** A verbatim policy line from the executed Skill, for corroborating a failed check. */
+  rule?: string;
+  field?: string;
+  equals?: string | boolean | number | null;
+}
+
+function isCheck(raw: unknown, index: number): raw is TeamCheck {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const check = raw as Record<string, unknown>;
+  const text = (v: unknown) => typeof v === 'string' && v.trim().length > 0 && v.length <= 160;
+  const condition = check.when as TeamCheck['when'];
+  const ids = (v: unknown) => Array.isArray(v) && v.length <= 100 && v.every(text) && new Set(v).size === v.length;
+  if (check.validIds !== undefined) {
+    const spec = check.validIds as Record<string, unknown>;
+    if (!spec || typeof spec !== 'object' || check.skill !== undefined || check.field !== undefined ||
+        check.equals !== undefined || (check.rule !== undefined && !text(check.rule))) return false;
+    if (check.tool === 'send_message') {
+      if (Object.keys(spec).length !== 1 || !ids(spec.expected)) return false;
+    } else if (check.tool !== 'delivery' || Object.keys(spec).length !== 2 || !ids(spec.exclude) ||
+        !Array.isArray(spec.mergeFrom) || !spec.mergeFrom.length || new Set(spec.mergeFrom).size !== spec.mergeFrom.length ||
+        !spec.mergeFrom.every(n => Number.isInteger(n) && n > 0 && n <= index)) return false;
+  } else if (check.rule !== undefined) return false;
+  return Object.keys(check).every(k => ['member', 'taskId', 'label', 'skill', 'tool', 'field', 'equals', 'weight', 'when', 'validIds', 'rule'].includes(k)) &&
+    (check.taskId === undefined || typeof check.taskId === 'string' && text(check.taskId) && check.taskId === check.taskId.trim()) &&
+    (check.weight === undefined || typeof check.weight === 'number' && Number.isFinite(check.weight) &&
+      check.weight >= 0.001 && check.weight <= 10000) &&
+    (condition === undefined || !!condition && typeof condition === 'object' && Object.keys(condition).length === 2 &&
+      Number.isInteger(condition.check) && condition.check > 0 && condition.check <= index && typeof condition.passed === 'boolean') &&
+    text(check.member) && text(check.label) && (text(check.tool) && check.skill === undefined ||
+      text(check.skill) && check.tool === undefined) &&
+    (check.field === undefined ? check.equals === undefined : text(check.field) &&
+      (check.equals === null || ['boolean', 'number', 'string'].includes(typeof check.equals)));
+}
+
+export function validateTeamChecks(trajectory: unknown): { checks?: TeamCheck[]; check?: number; reference?: number } {
+  try {
+    const checks = (typeof trajectory === 'string' ? JSON.parse(trajectory) : trajectory)?.teamChecks;
+    if (Array.isArray(checks) && checks.length && checks.length <= 100) {
+      for (const [index, item] of checks.entries()) {
+        if (!isCheck(item, index)) return { check: index + 1 };
+        if (item.validIds && 'mergeFrom' in item.validIds) {
+          for (const reference of item.validIds.mergeFrom) {
+            const source = checks[reference - 1];
+            if (source.tool !== 'send_message' || !source.validIds?.expected) return { check: index + 1, reference };
+          }
+        }
+      }
+      return { checks };
+    }
+  } catch { /* Other reference formats remain valid for other evaluators. */ }
+  return {};
+}
+
+export function teamCheckList(trajectory: unknown): TeamCheck[] | undefined {
+  return validateTeamChecks(trajectory).checks;
+}
 
 export interface EvaluationAsset {
   readonly id: string;
@@ -16,6 +86,7 @@ export interface EvaluationEvidence {
 }
 
 export interface EvaluationEvidenceReader {
+  readTeam?(context: CallContext, evidence: EvaluationEvidence): Promise<TeamTraceProjection | undefined>;
   read(context: CallContext, evidence: EvaluationEvidence, cursor?: string): Promise<{
     readonly items: readonly EvaluationValue[];
     readonly nextCursor?: string;

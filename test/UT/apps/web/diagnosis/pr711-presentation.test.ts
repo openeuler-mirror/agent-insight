@@ -62,3 +62,17 @@ test('native span-only source references retain original user data without dupli
   assert.equal(portrait.context.filter(entry=>entry.kind==='user').length,0);
   assert.equal(readTraceSource(bundle.executions[0].session,{executionId:'execution',spanId:'missing'}).interaction,undefined);
 });
+
+test('Jiuwen team members keep their assistant, tool and Skill calls under the frozen parent', () => {
+  const interactions = ['team-leader', 'auditor', 'collector'].flatMap((agent, i) => {
+    const owner = { agent, teamRoot: 'team-leader', teamChild: !!i, subagent_session_id: i ? agent : undefined };
+    return [{ ...owner, role: 'assistant', trace_kind: 'llm', content: 'answer' },
+      { ...owner, role: 'assistant', trace_kind: 'tool', tool_calls: [{
+        id: agent, function: { name: i ? 'skill_tool' : 'view_task', arguments: '{}' }, output: 'ok' }] }];
+  });
+  const nodes = buildRunTraceNodes({ executionId: 'run', source: { timestamp: '' }, interactions }, 'zh');
+  assert.deepEqual(nodes.filter(n => n.kind === 'agent').map(n => n.depth), [0, 1, 1]);
+  assert.deepEqual(nodes.filter(n => n.kind === 'llm').map(n => n.depth), [1, 2, 2]);
+  assert.deepEqual(nodes.filter(n => n.kind === 'skill').map(n => n.depth), [2, 2]);
+  assert.match(createTranslator('zh')('diagnosis.team.counts', { agents: 3, models: 21 }), /3 .*21/);
+});

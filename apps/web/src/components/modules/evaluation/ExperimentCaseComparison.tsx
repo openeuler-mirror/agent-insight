@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { useI18n } from '@/i18n/provider';
 import { createObservationClient } from '@/lib/api/modules/observation/observation';
 import { scoringSummary } from '@/lib/modules/evaluation/evaluation-scoring-evidence';
+import { evaluatorFailureMessage } from '@/lib/modules/evaluation/experiment-case-progress';
 import { experimentCaseHref } from '@/lib/modules/evaluation/experiment-case-page';
 import {
   comparisonIssue, comparisonLetter, comparisonWarning, outputDifference, roundRecovery, scoreLabel,
@@ -117,7 +118,7 @@ export default function ExperimentCaseComparison({ projectId, row, metric, table
             if (active !== undefined && active !== i) return null;
             const item = row.items[i];
             const result = item?.results.get(metric.id);
-            const reason = result?.status === 'unscored' ? result.reason : scoringSummary(result?.evidence);
+            const reason = result?.status === 'unscored' ? evaluatorFailureMessage(t, result.failureCode, result.reason) : scoringSummary(result?.evidence);
             return <section key={experiment.id} className={'flex min-w-[min(300px,85%)] flex-1 flex-col gap-3 rounded-lg border bg-card p-4 wrap-anywhere ' +
               (i === 0 ? 'z-10 border-primary-border sm:sticky sm:left-0' : 'border-border')}>
               <h3 className="font-semibold">{comparisonLetter(i)} · {experiment.name} {i === 0 && <span className="text-primary">{t(k + 'base')}</span>}</h3>
@@ -146,7 +147,7 @@ export default function ExperimentCaseComparison({ projectId, row, metric, table
           <table className="w-full text-left"><tbody>
             {table.metrics.map(m => {
               const result = selected.results.get(m.id);
-              const reason = result?.status === 'unscored' ? result.reason : scoringSummary(result?.evidence);
+              const reason = result?.status === 'unscored' ? evaluatorFailureMessage(t, result.failureCode, result.reason) : scoringSummary(result?.evidence);
               return <tr key={m.id} className={'border-t border-border ' + (m.id === metric.id ? 'bg-background-secondary' : '')}>
                 <th className="p-3 font-medium" scope="row">{label(m)}</th><td className="p-3">{scoreLabel(selected, m)}</td>
                 <td className="p-3 wrap-anywhere">{reason || '-'}</td>

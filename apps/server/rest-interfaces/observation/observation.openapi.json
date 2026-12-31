@@ -13,6 +13,243 @@
     }
   ],
   "paths": {
+    "/v1/projects/{projectId}/observation/team-runs/{traceId}": {
+      "get": {
+        "operationId": "Observation_getTeamRunEvidence",
+        "summary": "按授权 Trace 查询团队执行证据，续页须指定修订",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          {
+            "name": "traceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          },
+          {
+            "name": "subject",
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "in": "query"
+          },
+          {
+            "name": "revision",
+            "schema": {
+              "type": "string"
+            },
+            "in": "query"
+          },
+          {
+            "name": "cursor",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "in": "query"
+          },
+          {
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "授权范围内的团队证据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamRunEvidence"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "分页参数不合法"
+          },
+          "404": {
+            "description": "未找到 Trace"
+          },
+          "409": {
+            "description": "团队证据发生变化"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/observation/team-runs/{traceId}/executions": {
+      "get": {
+        "operationId": "Observation_getTeamExecutions",
+        "summary": "按授权 Trace 查询团队执行证据，续页须指定修订",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          {
+            "name": "traceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          },
+          {
+            "name": "subject",
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "in": "query"
+          },
+          {
+            "name": "revision",
+            "schema": {
+              "type": "string"
+            },
+            "in": "query"
+          },
+          {
+            "name": "cursor",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "in": "query"
+          },
+          {
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "授权范围内的团队证据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamRunEvidence"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "分页参数不合法"
+          },
+          "404": {
+            "description": "未找到 Trace"
+          },
+          "409": {
+            "description": "团队证据发生变化"
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/observation/team-runs/{traceId}/handoffs": {
+      "get": {
+        "operationId": "Observation_getTeamHandoffs",
+        "summary": "按授权 Trace 查询团队执行证据，续页须指定修订",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          {
+            "name": "traceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          },
+          {
+            "name": "subject",
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "in": "query"
+          },
+          {
+            "name": "revision",
+            "schema": {
+              "type": "string"
+            },
+            "in": "query"
+          },
+          {
+            "name": "cursor",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "in": "query"
+          },
+          {
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "授权范围内的团队证据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamRunEvidence"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "分页参数不合法"
+          },
+          "404": {
+            "description": "未找到 Trace"
+          },
+          "409": {
+            "description": "团队证据发生变化"
+          }
+        }
+      }
+    },
     "/ready": {
       "get": {
         "operationId": "getPlatformReadiness",
@@ -1036,6 +1273,53 @@
         }
       }
     },
+    "/v1/projects/{projectId}/observation/traces/{traceId}/team-view": {
+      "get": {
+        "operationId": "Observation_getTeamTraceView",
+        "summary": "查询团队历史链路对应的只读执行视图",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,128}$"
+            }
+          },
+          {
+            "name": "traceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "仅 native 返回核验后的原生节点及来源。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamTraceView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "未找到 Trace"
+          },
+          "413": {
+            "description": "超出视图读取限制"
+          },
+          "503": {
+            "description": "观测存储暂时不可用"
+          }
+        }
+      }
+    },
     "/v1/projects/{projectId}/observation/traces/{traceId}/collaboration": {
       "get": {
         "operationId": "Observation_getNativeCollaboration",
@@ -1156,6 +1440,217 @@
   },
   "components": {
     "schemas": {
+      "TeamExecutionRef": {
+        "type": "object",
+        "required": [
+          "traceId",
+          "revision",
+          "spanId",
+          "subject",
+          "kind",
+          "startedAt",
+          "events",
+          "skills",
+          "failed"
+        ],
+        "properties": {
+          "traceId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "spanId": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "startedAt": {
+            "type": "string"
+          },
+          "events": {
+            "type": "integer"
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "failed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "TeamHandoffRef": {
+        "type": "object",
+        "required": [
+          "traceId",
+          "revision",
+          "spanId",
+          "subject",
+          "executionSpanId",
+          "messageId",
+          "direction"
+        ],
+        "properties": {
+          "traceId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "spanId": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "executionSpanId": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "messageId": {
+            "type": "string"
+          },
+          "direction": {
+            "type": "string"
+          },
+          "peer": {
+            "type": "object",
+            "required": [
+              "traceId",
+              "revision",
+              "spanId",
+              "subject"
+            ],
+            "properties": {
+              "traceId": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "string"
+              },
+              "spanId": {
+                "type": "string"
+              },
+              "subject": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "TeamTraceView": {
+        "type": "object",
+        "required": [
+          "traceId",
+          "traceRevision",
+          "state"
+        ],
+        "properties": {
+          "traceId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "traceRevision": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "native",
+              "history",
+              "pending",
+              "conflict",
+              "unavailable"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "limit",
+              "multiple",
+              "mismatch"
+            ]
+          },
+          "revision": {
+            "type": "string"
+          },
+          "sourceTraceId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "spans": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "$ref": "#/components/schemas/Span"
+            }
+          }
+        }
+      },
+      "TeamRunEvidence": {
+        "type": "object",
+        "required": [
+          "traceId",
+          "traceRevision",
+          "revision",
+          "incomplete",
+          "conflicts",
+          "executionsTotal",
+          "handoffsTotal",
+          "executions",
+          "handoffs"
+        ],
+        "properties": {
+          "traceId": {
+            "type": "string"
+          },
+          "traceRevision": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "incomplete": {
+            "type": "boolean"
+          },
+          "conflicts": {
+            "type": "integer"
+          },
+          "nextCursor": {
+            "type": "integer"
+          },
+          "executionsTotal": {
+            "type": "integer"
+          },
+          "handoffsTotal": {
+            "type": "integer"
+          },
+          "executions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamExecutionRef"
+            }
+          },
+          "handoffs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamHandoffRef"
+            }
+          }
+        }
+      },
       "ApiError": {
         "type": "object",
         "properties": {

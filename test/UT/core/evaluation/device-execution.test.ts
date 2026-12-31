@@ -1,10 +1,13 @@
+import { encodeTeamHistory } from '../../../../extensions/observation/agent-runtimes/jiuwen/team-history';
+import { createEvaluationHandler } from '../../../../apps/client/src/handlers/evaluation-execution';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { createDeviceEvaluation, matchesJiuwenExecution } from '../../../../packages/core/evaluation/adapters/device-execution';
+import { evaluateExperimentCase } from '../../../../packages/core/evaluation/application/experiments';
 import { ApplicationError } from '../../../../packages/core/foundation/common/errors/runtime';
 import type { Delivery } from '../../../../packages/core/foundation/device-commands/device-command-service';
-import { deviceEvaluationKind, jiuwenNoExecutionNodeCode, type DeviceSourceTrial, type DeviceSkillExecution, type NativeEvaluationAgent, type NativeEvaluationTrace } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { deviceEvaluationKind, jiuwenNoExecutionNodeCode, type TeamExecution, type DeviceSourceTrial, type DeviceSkillExecution, type NativeEvaluationAgent, type NativeEvaluationTrace } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 
 const context = { projectId: 'default', workspaceId: 'default', principalId: 'evaluation-worker', requestId: 'request' };
 const deviceId = 'device-1';
@@ -40,7 +43,7 @@ const source: DeviceSourceTrial = {
   } },
 };
 
-function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillExecution?: DeviceSkillExecution, storedVersion = '5', onAnswered?: () => void, dispatchFailed = false) {
+function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillExecution?: DeviceSkillExecution, storedVersion = '5', onAnswered?: () => void, collaboration?: TeamExecution, dispatchFailed = false, traceWaitMs?: number) {
   const harbor = storedVersion === '5';
   const stored = new Map<string, Buffer>();
   const archived: unknown[] = [];
@@ -49,6 +52,7 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
   let unavailable = false;
   let cancelled = false;
   let raw: Uint8Array | undefined;
+  let beforeRead: ((method: 'getReceipt' | 'getRaw') => void) | undefined;
   const create = async (body: AsyncIterable<Uint8Array>) => {
     const chunks: Uint8Array[] = [];
     for await (const chunk of body) chunks.push(chunk);
@@ -58,10 +62,10 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
     return { id, projectId: context.projectId, revision: '1', digest: 'sha256:' + id, sizeBytes: bytes.length };
   };
   const commandInput = { ...(onAnswered && { reportAnswerSaved: true }), ...(harbor && { executionMode: 'harbor' }), runId: input.runId, caseId: input.caseId, prompt: input.prompt, timeoutMs: input.timeoutMs,
-    traceId, spanId: rootId, model: selection.model, ...(runtime && { runtime }), ...(skillExecution && { skillExecution }) };
+    traceId, spanId: rootId, model: selection.model, ...(runtime && { runtime }), ...(collaboration && { collaboration }), ...(skillExecution && { skillExecution }) };
   const subject = createDeviceEvaluation({
-    traceWaitMs: harbor ? 0 : undefined,
-    resumeDispatched: !harbor,
+    traceWaitMs: traceWaitMs ?? (harbor || collaboration ? 0 : undefined),
+    resumeDispatched: !harbor && !collaboration,
     async isRunCancelled(ctx, runId) {
       assert.equal(ctx.principalId, device.principalId);
       assert.equal(runId, input.runId);
@@ -81,7 +85,7 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
         if (dispatchFailed) throw new Error('delivery');
         assert.equal(target, deviceId);
         assert.equal(command.messageId, messageId);
-        assert.equal(command.version, '5');
+        assert.equal(command.version, storedVersion);
         assert.deepEqual(JSON.parse(stored.get(command.payload.id)!.toString()), commandInput);
         return { id: messageId };
       },
@@ -105,6 +109,10 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
         assert.equal(commandId, messageId);
         assert.equal(result.attempt, attempt);
         assert.equal(result.outcome, 'processed');
+        if (delivery.state === 'processed' && delivery.result?.digest !== result.result?.digest) {
+          throw new ApplicationError({ code: 'DEVICE_COMMAND_RESULT_CONFLICT', category: 'conflict',
+            safeMessage: 'A different result is already stored.', retryable: false });
+        }
         delivery = { messageId, state: 'processed', result: result.result };
         return delivery;
       },
@@ -121,16 +129,20 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
       async getReceipt(owner, id) {
         assert.equal(owner.principalId, 'experiment-owner');
         assert.equal(id, receipt.receiptId);
-        return indexed ? receipt : { ...receipt, state: 'accepted' as const };
+        beforeRead?.('getReceipt');
+        const sha256 = raw ? createHash('sha256').update(raw).digest('hex') : receipt.sha256;
+        return { ...receipt, sha256, state: indexed ? receipt.state : 'accepted' as const };
       },
       async getRaw(owner, id) {
         assert.equal(owner.principalId, 'experiment-owner');
         assert.equal(id, receipt.receiptId);
+        beforeRead?.('getRaw');
         assert.ok(raw);
         return raw;
       },
     },
-    async validateTarget(_, runId, picked, needsSkillSnapshot) {
+    async validateTarget(_, runId, picked, needsSkillSnapshot, _conversation, _parallel, selectedTeam) {
+      assert.deepEqual(selectedTeam, collaboration);
       assert.equal(needsSkillSnapshot, Boolean(skillExecution));
       assert.equal(runId, input.runId);
       assert.deepEqual(picked, { ...selection, ...runtime });
@@ -144,7 +156,8 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
       assert.equal(owner.principalId, 'experiment-owner');
       return 'experiment-user';
     },
-    async resolveNativeTrace(owner, reference, enterprise) {
+    async resolveNativeTrace(owner, reference, enterprise, team) {
+      assert.equal(team, !!collaboration);
       assert.equal(owner.principalId, 'experiment-owner');
       assert.equal(enterprise, true);
       if (unavailable) throw new ApplicationError({ code: 'TRACE_ANALYTICAL_UNAVAILABLE',
@@ -157,6 +170,8 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
   });
 
   return {
+    executor: subject.executor,
+    onTraceRead: (callback: typeof beforeRead) => { beforeRead = callback; },
     saved: (progress: string) => subject.gateway.answerSaved(device, deviceId, messageId, attempt, progress),
     deferIndex: () => { indexed = false; },
     cancel: () => { cancelled = true; },
@@ -176,7 +191,7 @@ function fixture(runtime?: NativeEvaluationAgent, targetAvailable = true, skillE
     },
     execute: (needsTrace = true) => subject.executor.executeCase(context, {
       needsTrace, onAnswered,
-      ...input, deviceSelection: { ...selection, ...runtime }, skillExecution,
+      ...input, deviceSelection: { ...selection, ...runtime }, skillExecution, collaboration,
     }),
     archived,
   };
@@ -211,6 +226,15 @@ test('restores a v2 Jiuwen enterprise run and scores the answer only when its ow
       'openjiuwen.trajectory.record.kind': 'turn', 'agent_insight.session_turn': true,
       'openjiuwen.trace.root': false, 'openjiuwen.trace.complete': true } };
   assert.ok(matchesJiuwenExecution(invocation, ref, true));
+  const leader = { ...invocation, attributes: { ...invocation.attributes, 'openjiuwen.execution.subject.kind': 'team_leader' } };
+  assert.equal(matchesJiuwenExecution(leader, ref, true), false);
+  assert.equal(matchesJiuwenExecution(invocation, ref, true, undefined, true), false);
+  assert.equal(matchesJiuwenExecution(leader, ref, true, undefined, true), true);
+  assert.equal(matchesJiuwenExecution({ ...leader, attributes: { ...leader.attributes,
+    'agentteam.session.id': ref.sessionId, 'gen_ai.conversation.id': 'other' } }, ref, true, undefined, true), false);
+  assert.equal(matchesJiuwenExecution(leader, { ...ref, requestId: 'unrelated' }, true, undefined, true), false);
+  assert.equal(matchesJiuwenExecution({ ...leader, attributes: { ...leader.attributes,
+    'openjiuwen.execution.subject.kind': 'team_member' } }, ref, true, undefined, true), false);
   assert.equal(matchesJiuwenExecution(invocation, { ...ref, requestId: 'different' }, true), false);
   for (const change of [{ 'gen_ai.conversation.id': 'other' }, { 'openjiuwen.execution.subject.kind': 'subagent' },
     { 'openjiuwen.trace.complete': false }, { 'openjiuwen.trajectory.record.kind': 'agent' }]) {
@@ -222,6 +246,190 @@ test('restores a v2 Jiuwen enterprise run and scores the answer only when its ow
   assert.equal(executed.traceId, 'c'.repeat(32));
   assert.equal(executed.text, nativeTrace.text);
   assert.deepEqual(subject.archived, []);
+});
+
+const resultConflict = (error: ApplicationError) => error.definition.code === 'DEVICE_COMMAND_RESULT_CONFLICT';
+
+test('dispatches both types of team assets as v6 and refuses missing or substituted leader output', async () => {
+  const runtime = { platform: 'openjiuwen' as const, agent: 'jiuwen-ee-' + 'a'.repeat(32) };
+  for (const kind of ['swarm_skill', 'agent_group'] as const) {
+    const collaboration = { mode: 'team' as const, assetRef: { kind, name: 'audit', version: '1' } };
+    const subject = fixture(runtime, true, undefined, '6', undefined, collaboration);
+    const ref = { sessionId: 'web_session', requestId: 'request-identifier', text: 'team answer' };
+    await assert.rejects(subject.completeNative({ ...ref, text: ' ' }));
+    await assert.rejects(subject.complete({ resourceSpans: [scope(root)] }));
+    const original = await subject.completeNative(ref);
+    assert.equal(original.state, 'processed');
+    assert.deepEqual(await subject.completeNative({ ...ref }), original);
+    await assert.rejects(subject.completeNative({ ...ref, teamEvidence: 'unavailable' }), resultConflict);
+    const race = fixture(runtime, true, undefined, '6', undefined, collaboration);
+    const replies = await Promise.allSettled([race.completeNative(ref), race.completeNative({ ...ref, text: 'changed' })]);
+    assert.equal(replies.filter(r => r.status === 'fulfilled').length, 1);
+    assert.ok(replies.some(r => r.status === 'rejected' && resultConflict(r.reason)));
+    assert.equal((await subject.execute()).text, ref.text);
+    for (const issue of ['deferIndex', 'failIndex'] as const) {
+      const delayed = fixture(runtime, true, undefined, '6', undefined, collaboration);
+      delayed[issue]();
+      const text = '交付'.repeat(20_000);
+      await delayed.completeNative({ ...ref, text, teamEvidence: 'unavailable' });
+      const preserved = await delayed.execute();
+      assert.equal(preserved.text, text);
+      assert.equal(preserved.traceUnavailable, true);
+      assert.equal(preserved.traceId, undefined);
+    }
+    await assert.rejects(fixture({ ...runtime, agent: 'jiuwenswarm' }, true, undefined, '6', undefined, collaboration).execute());
+    await assert.rejects(fixture(runtime, false, undefined, '6', undefined, collaboration).execute());
+  }
+});
+
+test('indexes deferred leader and member history through the device and returns the leader output', async t => {
+  const runtime = { platform: 'openjiuwen' as const, agent: 'jiuwen-ee-' + 'b'.repeat(32) };
+  const collaboration = { mode: 'team' as const, assetRef: { kind: 'swarm_skill' as const, name: 'mail' } };
+  const target = fixture(runtime, true, undefined, '6', undefined, collaboration);
+  const run = { session: 'test', request: 'req', team: 'outer', traceId, rootId, prompt: input.prompt,
+    asset: 'mail', source: 'swarm_skill', leaderTime: 5 };
+  const member = { team_id: 'outer', role: 'teammate', member_name: 'collector' };
+  const teamTrace = encodeTeamHistory([
+    { ...member, timestamp: 1, event_type: 'chat.tool_call', tool_call: {
+      tool_call_id: 'call', name: 'skill_tool', arguments: '{"skill_name":"read"}' } },
+    { ...member, timestamp: 2, event_type: 'chat.tool_result', tool_call_id: 'call', success: true },
+    { ...member, team_id: 'other', member_name: 'foreign', timestamp: 3 },
+  ], run);
+  assert.ok(teamTrace);
+  const handler = createEvaluationHandler({ execute: async () =>
+    ({ nativeTrace: { sessionId: run.session, requestId: run.request, text: 'leader output' }, teamTrace }) }, { clientId: deviceId });
+  const result = await handler({ messageId, attempt, type: deviceEvaluationKind, version: '6', correlationId: input.runId,
+    input: { ...input, model: selection.model, traceId, spanId: rootId, runtime, collaboration } });
+  assert.ok('trace' in result);
+  let now = Date.now();
+  const clock = t.mock.method(Date, 'now', () => ++now);
+  try {
+    const race = fixture(runtime, true, undefined, '6', undefined, collaboration);
+    const [a, b] = await Promise.all([race.complete(result.trace), race.complete(structuredClone(result.trace))]);
+    assert.deepEqual(a, b);
+    const first = await target.complete(result.trace);
+    now += 60_000;
+    assert.deepEqual(await target.complete(structuredClone(result.trace)), first);
+    const changed = JSON.parse(JSON.stringify(result.trace).replace('leader output', 'different output'));
+    await assert.rejects(target.complete(changed), resultConflict);
+    const modified = JSON.parse(JSON.stringify(result.trace));
+    modified.resourceSpans[0].scopeSpans[0].spans[1].name = 'other member';
+    await assert.rejects(target.complete(modified), resultConflict);
+    await assert.rejects(target.complete(result.trace, attempt - 1),
+      (error: ApplicationError) => error.definition.code === 'DEVICE_COMMAND_ATTEMPT_STALE');
+    await assert.rejects(target.completeNative({ sessionId: run.session, requestId: run.request, text: 'leader output' }), resultConflict);
+    assert.equal(target.archived.length, 1);
+  } finally { clock.mock.restore(); }
+  const executed = await target.execute();
+  assert.equal(executed.text, 'leader output');
+  assert.equal(executed.traceId, traceId);
+  const conflict = structuredClone(result.trace) as typeof teamTrace;
+  conflict.resourceSpans[0].scopeSpans[0].spans[0].attributes.push(...attributes({ 'agentteam.session.id': 'other' }));
+  await assert.rejects(fixture(runtime, true, undefined, '6', undefined, collaboration).complete(conflict), /设备提交的 Trace/);
+  const outage = (method: 'getReceipt' | 'getRaw') => new ApplicationError({
+    code: method === 'getReceipt' ? 'TRACE_STORAGE_UNAVAILABLE' : 'TRACE_ARTIFACT_UNAVAILABLE',
+    category: 'unavailable', safeMessage: 'temporary outage', retryable: true,
+  });
+  for (const method of ['native', 'getReceipt', 'getRaw'] as const) {
+    const recorded = fixture(runtime, true, undefined, '6', undefined, collaboration);
+    const ack: Delivery = method === 'native'
+      ? await recorded.completeNative({ sessionId: 'web_session', requestId: 'request-identifier', text: 'leader output' })
+      : await recorded.complete(result.trace);
+    assert.equal(ack.state, 'processed');
+    if (method === 'native') recorded.failIndex();
+    else recorded.onTraceRead(read => { if (read === method) throw outage(read); });
+    let calls = 0;
+    const evaluator = { key: 'answer', version: '1.0.0' };
+    const item = { id: input.caseId, input: input.prompt, reference: 'leader output' };
+    const [answer, team] = await evaluateExperimentCase(context, input.runId, item, [{
+      ...evaluator, required: ['output'], async evaluate(_, row) {
+        calls++;
+        assert.equal(row.output, 'leader output');
+        return { caseId: row.caseId, evaluator, status: 'scored', score: 100, minimum: 0, maximum: 100 };
+      },
+    }, {
+      key: 'preset-team-checks', version: '1.0.0', required: ['trajectory'],
+      async evaluate() { return assert.fail('Missing evidence cannot grade a handoff'); },
+    }], recorded.executor, { ...selection, ...runtime }, async () => assert.fail('Unavailable history must not be frozen'),
+    undefined, undefined, { collaboration, agentTimeoutSeconds: 1 });
+    assert.equal(calls, 1, method);
+    assert.equal(answer.score, 100);
+    assert.equal(answer.actualOutput, 'leader output');
+    assert.equal(team.status, 'unscored');
+    assert.equal(team.reason, 'EXPERIMENT_TEAM_EVIDENCE_UNAVAILABLE');
+  }
+  const retry = fixture(runtime, true, undefined, '6', undefined, collaboration, false, 120_000);
+  await retry.complete(result.trace);
+  const reads: string[] = [];
+  retry.onTraceRead(method => {
+    if (!reads.includes(method)) { reads.push(method); throw outage(method); }
+  });
+  assert.equal((await retry.execute()).traceUnavailable, undefined);
+  assert.deepEqual(reads, ['getReceipt', 'getRaw']);
+  assert.equal(retry.archived.length, 1);
+  for (const error of [
+    new ApplicationError({ code: 'TRACE_ACCESS_DENIED', category: 'forbidden', safeMessage: 'denied', retryable: false }),
+    new ApplicationError({ code: 'TRACE_ARTIFACT_DAMAGED', category: 'internal', safeMessage: 'damaged', retryable: false }),
+    new ApplicationError({ code: 'TRACE_INVALID', category: 'unavailable', safeMessage: 'fatal', retryable: false }),
+  ]) {
+    target.onTraceRead(() => { throw error; });
+    await assert.rejects(target.execute(), e => e === error);
+  }
+  const abort = new AbortController();
+  target.onTraceRead(method => { abort.abort(); throw outage(method); });
+  await assert.rejects(target.executor.executeCase({ ...context, signal: abort.signal }, {
+    ...input, deviceSelection: { ...selection, ...runtime }, collaboration,
+  }), { name: 'AbortError' });
+  assert.equal(teamTrace.resourceSpans[0].scopeSpans[0].spans.length, 3);
+  // A complete receipt can still be queued after 10s. Only the configured deadline may stop polling.
+  const delayed = fixture(runtime, true, undefined, '6', undefined, collaboration, false, 120_000);
+  delayed.deferIndex();
+  await delayed.complete(result.trace);
+  const receivedAt = Date.now();
+  const time = t.mock.method(Date, 'now', () => receivedAt + 11_000);
+  const timer = setTimeout(delayed.restoreIndex, 50);
+  try {
+    const ready = await delayed.execute();
+    assert.equal(ready.traceUnavailable, undefined);
+    assert.equal(ready.text, 'leader output');
+    assert.equal(ready.traceId, traceId);
+    delayed.deferIndex();
+    time.mock.mockImplementation(() => receivedAt + 121_000);
+    const expired = await delayed.execute();
+    assert.equal(expired.traceUnavailable, true);
+    assert.equal(expired.text, 'leader output');
+  } finally {
+    time.mock.restore();
+    clearTimeout(timer);
+  }
+  const trial = { member: 'collector', skill: { name: 'read', version: 1, files: { 'SKILL.md': 'candidate' } } };
+  const trialRun = { ...run, trial: { ...trial, directory: '/session' } };
+  const call = { ...member, timestamp: 1, event_type: 'chat.tool_call', tool_call: {
+    tool_call_id: 'read', name: 'read_file', arguments: { file_path: '/session/SKILL.md' } } };
+  const read = { ...member, timestamp: 2, event_type: 'chat.tool_result', tool_call_id: 'read',
+    tool_name: 'read_file', success: true, truncated: true, rendered_result: '     1\tcandidate',
+    result: "success=True data={'content': '     1\\tcandidate', 'file_path': '/sess" };
+  for (const row of [{ member_name: 'other' }, { success: false }, { rendered_result: '     1\tcand' },
+    { result: 'unrelated' }, { timestamp: 0.5 }]) {
+    assert.equal(encodeTeamHistory([call, { ...read, ...row }], trialRun), undefined);
+  }
+  assert.equal(encodeTeamHistory([call, read, { ...call, tool_call: {
+    tool_call_id: 'old', name: 'skill_tool', arguments: { skill_name: 'read' } } }], trialRun), undefined);
+  const trialTrace = encodeTeamHistory([call, read], trialRun);
+  assert.ok(trialTrace);
+  const replay = { ...collaboration, trial };
+  const gateway = fixture(runtime, true, undefined, '6', undefined, replay);
+  await assert.rejects(gateway.completeNative({ sessionId: 'web_session', requestId: 'request-identifier', text: 'unverified' }));
+  await assert.rejects(gateway.complete(result.trace));
+  const trialHandler = createEvaluationHandler({ execute: async () =>
+    ({ nativeTrace: { sessionId: run.session, requestId: run.request, text: 'verified' }, teamTrace: trialTrace }) }, { clientId: deviceId });
+  const answer = await trialHandler({ messageId, attempt, type: deviceEvaluationKind, version: '6', correlationId: input.runId,
+    input: { ...input, model: selection.model, traceId, spanId: rootId, runtime, collaboration: replay } });
+  assert.ok('trace' in answer);
+  await gateway.complete(answer.trace);
+  assert.equal((await gateway.execute()).text, 'verified');
+  gateway.onTraceRead(method => { throw outage(method); });
+  await assert.rejects(gateway.execute(), (error: ApplicationError) => error.definition.code === 'TRACE_STORAGE_UNAVAILABLE');
 });
 
 test('preserves the Jiuwen capacity failure for an enterprise ordinary experiment', async () => {
@@ -256,7 +464,7 @@ test('dispatches the chosen OpenCode Agent and rejects replay when the pinned ta
   assert.equal((await ready.execute()).traceId, traceId);
   await assert.rejects(fixture(selected, false).execute(), /所选设备或 Agent 当前不可用于实验执行/);
   const skill = { name: 'order-status', version: 2, files: { 'SKILL.md': 'Skill content', 'scripts/status.sh': 'echo Shipped' } };
-  await assert.rejects(fixture(selected, true, { skill }, '5', undefined, true).execute(),
+  await assert.rejects(fixture(selected, true, { skill }, '5', undefined, undefined, true).execute(),
     (error: ApplicationError) => error.definition.code === 'EXPERIMENT_SKILL_DISPATCH_FAILED');
   for (const code of ['DEVICE_SKILL_ISOLATION_UNAVAILABLE', 'DEVICE_SKILL_NOT_VERIFIED']) {
     const failed = fixture(selected, true, { skill });

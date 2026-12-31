@@ -199,7 +199,7 @@ import { createExperimentFeedback } from '../../../../packages/core/evaluation/a
 import { createExperimentFeedbackPostgresql } from '../../../../packages/core/evaluation/adapters/experiment-feedback-postgresql';
 import { createExperimentListIndex } from '../../../../packages/core/evaluation/adapters/experiment-list-postgresql';
 import { createExperimentRecords, createOrdinaryExperimentTraceSourceReader } from '../../../../packages/core/evaluation/adapters/experiment-records';
-import { createExperimentEvidence, readTraceSnapshotSpans } from '../../../../packages/core/evaluation/adapters/trace-outputs';
+import { createExperimentEvidence, readTraceSnapshot, readTraceSnapshotSpans } from '../../../../packages/core/evaluation/adapters/trace-outputs';
 import { createEvaluatorTraceRecorder } from '../../../../packages/core/evaluation/adapters/evaluator-trace';
 import { createEvaluationJobs, nativeEvaluationJobPrefix } from '../../../../packages/core/evaluation/application/evaluation-jobs';
 import { createDatasetService } from '../../../../packages/core/evaluation/application/datasets';
@@ -222,7 +222,7 @@ import { createTraceTagRecords } from '../../../../packages/core/observation/ada
 import { createExecutionResultUpdater } from '../../../../packages/core/observation/application/execution-annotations';
 import { createExecutionAnnotationRecords } from '../../../../packages/core/observation/adapters/execution-annotation-records';
 import { appendRasEvents, createRasEventRecords } from '../../../../packages/core/observation/adapters/ras-event-records';
-import type { ObservationValue, TraceEvidence } from '../../../../packages/core/observation/interfaces/trace-service';
+import { traceInteractionCount, type ObservationValue, type TraceEvidence } from '../../../../packages/core/observation/interfaces/trace-service';
 import { createObservationTelemetryArchive } from '../../../../packages/core/observation/adapters/telemetry-archive';
 import { createTelemetryIngestion } from '../../../../packages/core/observation/application/telemetry-ingestion';
 import { createClickHouseTraceBrowserIndex } from '../../../../packages/core/observation/adapters/clickhouse-browser-index';
@@ -262,7 +262,7 @@ import { createHarborBenchmark } from '../../../../extensions/evaluation/benchma
 import { createHarborImports } from '../../../../extensions/evaluation/benchmarks/harbor/import-catalog';
 import { createConcurrentWorkTrigger, createWorkTrigger } from '../runtime/work-trigger';
 import { deviceBenchmarkKind } from '../../../../packages/core/foundation/device-protocol/benchmark-execution';
-import { harborDeviceEvaluationVersion, deviceEvaluationKind, evaluationCapabilities } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
+import { teamDeviceEvaluationVersion, matchesTeamAsset, harborDeviceEvaluationVersion, deviceEvaluationKind, evaluationCapabilities } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { bearerOf, createProjectAccess, json } from '../http/shared/project-request';
 import { createObservedIpResolver } from '../http/modules/observation/observation-observed-ip';
 import { databaseConfig, loggingConfig, positiveInt, required, storageAdapters } from './config';
@@ -362,7 +362,8 @@ const traceSummaries = createTraceSummaryProjection(runner, projector);
 const traceVisibility = createTraceVisibilityProjection(runner, projector);
 const service = createObservation(createObservationTransactions(runner, projectId, traceReadPrincipal), createObservationProjection(projector, projectId),
   artifacts, reporter, logger, instanceId, leaseMs, traceSummaries.prepare,
-  (context, names, verify) => skillRecords.activeSkillVersions(context, names, verify));
+  (context, names, verify) => skillRecords.activeSkillVersions(context, names, verify),
+  { listExecutions: (context, query) => indexedBrowser.listExecutions(context, query) });
 const membership = localAccount?.membership ?? (process.env.PLATFORM_PROJECT_MEMBERS_MOCK === '1'
   ? createProjectMembershipMock(principal => projectAdmin(principal) ? 'admin' : 'member')
   : undefined);
@@ -515,7 +516,7 @@ const registeredCommands = createDeviceCommands(registeredCommandRecords, async 
     throw commandError('DEVICE_COMMAND_FORBIDDEN', 'forbidden', '没有该设备命令的访问权限。');
   }
 }, 30_000);
-async function resolveJiuwenTrace(context: WorkspaceContext, reference: { sessionId: string; requestId?: string }, enterprise: boolean) {
+async function resolveJiuwenTrace(context: WorkspaceContext, reference: { sessionId: string; requestId?: string }, enterprise: boolean, team = false) {
   const { sessionId, requestId } = reference;
   if (enterprise && !requestId) return;
   const page = await indexedBrowser.listExecutions(context, { taskId: sessionId, scope: 'main', limit: 20 });
@@ -524,7 +525,7 @@ async function resolveJiuwenTrace(context: WorkspaceContext, reference: { sessio
   for (const candidate of page.items) {
     if (!candidate.traceId) continue;
     const { spans } = await service.getTraceDetail(context, candidate.traceId);
-    if (spans.some(span => matchesJiuwenExecution(span, reference, enterprise, candidate.framework))) matches.add(candidate.traceId);
+    if (spans.some(span => matchesJiuwenExecution(span, reference, enterprise, candidate.framework, team))) matches.add(candidate.traceId);
   }
   if (matches.size === 1) return [...matches][0];
 }
@@ -538,7 +539,7 @@ const registeredDevice = createDeviceEvaluation({
   artifacts, commands: registeredCommands, observation: service,
   traceOwner: deviceTraceOwner,
   traceUsername: experimentTraceUsername,
-  async validateTarget(context, runId, selection, requireSkillSnapshot, requireConversation, requireParallelSkill) {
+  async validateTarget(context, runId, selection, requireSkillSnapshot, requireConversation, requireParallelSkill, collaboration) {
     const owner = await deviceTraceOwner(context, runId);
     if (requireSkillSnapshot && !owner) return false;
     const { agents } = await listExperimentTargets({ ...context, principalId: owner ?? context.principalId });
@@ -546,11 +547,12 @@ const registeredDevice = createDeviceEvaluation({
       target.platform === selection.platform && target.agent === selection.agent && target.supportsGenericTrace &&
       (!requireSkillSnapshot || target.supportsSkillSnapshot) && (!requireParallelSkill || target.supportsParallelSkillCases) &&
       (!requireConversation || target.supportsMultiTurn) &&
+      (!collaboration || matchesTeamAsset(target.teamAssets, collaboration.assetRef)) &&
       (!selection.model || target.models.some(model => model.id === selection.model)));
     return Boolean(selected);
   },
-  async resolveNativeTrace(context, reference, enterprise) {
-    const traceId = await resolveJiuwenTrace(context, reference, enterprise);
+  async resolveNativeTrace(context, reference, enterprise, team) {
+    const traceId = await resolveJiuwenTrace(context, reference, enterprise, team);
     if (!traceId) return;
     if (reference.text.trim()) return { traceId, text: reference.text };
     const detail = await service.getTraceDetail(context, traceId);
@@ -588,8 +590,9 @@ const customExperimentEvaluators = {
 };
 const readTraceSources = (context: WorkspaceContext, traceIds: readonly string[]) =>
   traceBrowserIndex.find(context, { traceIds, scope: 'main', fields: 'light' });
+const ordinaryRecords = createExperimentRecords(runner, projectId);
 const experiments = createExperimentService({
-  records: createExperimentRecords(runner, projectId), datasets, evaluators,
+  records: ordinaryRecords, datasets, evaluators,
   customEvaluators: customExperimentEvaluators,
   evidence: experimentEvidence, runtimes: experimentRuntimes, reporter, instanceId, leaseMs,
   readTraceSources,
@@ -837,9 +840,10 @@ const managedExperimentMutations = createManagedExperimentMutations({
 });
 async function readCaseSnapshot(context: WorkspaceContext, source: TraceEvidence) {
   const saved = await service.getFrozenSnapshot(context, source.traceId, source.artifact);
-  const spans = await readTraceSnapshotSpans(context, artifacts, saved.artifact, saved.traceId);
+  const { spans, team } = await readTraceSnapshot(context, artifacts, saved.artifact, saved.traceId);
   // Identical subtrees in different Trace revisions share one content-addressed artifact.
-  return { ...source, interactionCount: spans.filter(span => typeof span.attributes.role === 'string').length };
+  return { ...source, interactionCount: traceInteractionCount(spans) +
+    (team?.members.reduce((sum, member) => sum + traceInteractionCount(member.spans), 0) ?? 0) };
 }
 const ordinaryExperimentManagement = createExperimentManagementReader({
   experiments, datasets, readTrace: service.getTraceDetail, readPlan: managedExperimentMutations.readPlan,
@@ -892,6 +896,25 @@ const diagnosisServices = composeDiagnosis({
   registryPath: process.env.DIAGNOSIS_ANALYZER_REGISTRY || undefined,
   defaultAnalyzerKey: process.env.DIAGNOSIS_DEFAULT_ANALYZER_KEY || undefined,
   readSkillDigest: readDiagnosisSkillDigest, logger, instanceId,
+  async resolveTeamSkill(context, name, loadedAt, files) {
+    // Only a unique, pre-existing revision matching every observed file can be pinned.
+    // Active version and semantic front matter are not evidence of the executed revision.
+    try {
+      const catalog = await nativeSkillCatalog.getSkill(context, name);
+      const revisions = catalog.versions.filter(v => Date.parse(v.createdAt) <= loadedAt);
+      if (!revisions.length || revisions.length > 32 || !files.has('SKILL.md')) return;
+      let match;
+      for (const { version } of revisions) {
+        const candidate = await nativeSkillCatalog.getVersion(context, name, version, true);
+        if (![...files].every(([path, content]) => candidate.fileContents?.[path] === content)) continue;
+        if (match) return;
+        match = { name, version, digest: candidate.skill.digest };
+      }
+      return match;
+    } catch (error) {
+      if (!(error instanceof ApplicationError) || !['not-found', 'forbidden', 'invalid-input'].includes(error.definition.category)) throw error;
+    }
+  },
   reportError: (error, context, jobId) => reporter.capture(error, { requestId: context.requestId, module: 'diagnosis', instanceId, jobId }).response,
 });
 const diagnosisRunController = createDiagnosisRunController(diagnosisServices.runs, authorize, maxEvaluationBodyBytes);
@@ -912,9 +935,9 @@ async function skillTargets(context: WorkspaceContext) {
 }
 const candidateComposition = composeOptimizationCandidates({
   datasets, skillTargets,
-  records: nativeCandidateRecords, tasks: evaluationTaskRecords,
+  plans: optimizationSessionRecords, records: nativeCandidateRecords, tasks: evaluationTaskRecords,
   workbench: nativeWorkbenchRecords,
-  experiments, readExperimentPlan: managedExperimentMutations.readPlan, readTrace: service.getTraceDetail,
+  experiments, ordinaryRecords, readExperimentPlan: managedExperimentMutations.readPlan, readTrace: service.getTraceDetail,
   catalog: nativeSkillCatalog, complete: completeWorkspaceText, runtime,
   instructions: optimizationInstructions,
   diagnose: readDiagnosisOptimizationSource, diagnosisRuns: diagnosisServices.runs,
@@ -1295,6 +1318,7 @@ const collectorIntegrationController = createCollectorIntegrationController({
   },
 });
 const observationController = createObservationController(service, {
+  teamEvidence: service.teamEvidence(indexedBrowser),
   authorize,
   maxBodyBytes: maxObservationBodyBytes,
   observedIp,
@@ -1403,13 +1427,12 @@ const server = createServer((req, res) => {
   });
 });
 const workFallbackMs = positiveInt('WORKER_FALLBACK_MS', 10_000, 100, 60_000);
-const ordinaryDeviceCapability = { type: deviceEvaluationKind, version: harborDeviceEvaluationVersion };
-const deviceHandlers: DeviceSocketHandler[] = [{
-  ...ordinaryDeviceCapability,
-  publicInventory: evaluationCapabilities,
+const deviceHandlers: DeviceSocketHandler[] = [harborDeviceEvaluationVersion, teamDeviceEvaluationVersion].map(version => ({
+  type: deviceEvaluationKind, version,
+  ...(version === harborDeviceEvaluationVersion && { publicInventory: evaluationCapabilities }),
   readyClients: (context, candidates) => registeredCommandRecords.readyClients(
-    context, candidates.map(({ clientId }) => clientId), ordinaryDeviceCapability),
-  claim: (context, clientId) => registeredDevice.gateway.claim(context, clientId),
+    context, candidates.map(({ clientId }) => clientId), { type: deviceEvaluationKind, version }),
+  claim: (context, clientId) => registeredDevice.gateway.claim(context, clientId, version),
   stops: registeredDevice.gateway.stops,
   independentResults: true,
   async progress(context, clientId, { messageId, attempt, progress }) {
@@ -1428,7 +1451,7 @@ const deviceHandlers: DeviceSocketHandler[] = [{
     const receipt = await registeredDevice.gateway.complete(context, clientId, result);
     return receipt.state === 'failed' ? 'failed' : 'processed';
   },
-}];
+}));
 function requireRegisteredDevice(context: WorkspaceContext & { ownerId?: string }): void {
   if (!context.ownerId) throw commandError('DEVICE_SCOPE_FORBIDDEN', 'forbidden', '此命令需要已注册设备。');
 }

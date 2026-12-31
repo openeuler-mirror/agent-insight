@@ -20,6 +20,7 @@ const defaultPath = resolve(__dirname, '../../../../extensions/diagnosis/analyze
 interface Dependencies { runtime: AgentTaskRuntime; logger: Logger; instanceId: string }
 interface PluginDependencies extends Dependencies {
   identify: ObservationExecutionProjection['identify'];
+  resolveTeamSkill?: import('../../../../packages/core/diagnosis/interfaces/case-diagnosis-context').ResolveTeamSkill;
   resolveSkills?: (context: WorkspaceContext, spans: readonly ObservationSpan[]) => Promise<DiagnosisSkillBaseline[]>;
 }
 interface Registration { key: string; entry: string; factory: string; default?: boolean }
@@ -45,6 +46,7 @@ function loadPlugins(options: PluginDependencies, registry: RegistrySnapshot, re
     return {
       descriptor: plugin.descriptor,
       supportsSavedScan: plugin.supportsSavedScan,
+      restoreLinks: plugin.restoreLinks?.bind(plugin),
       analyze(context, input, host) {
         const selected = usesRegisteredDiagnosisModel(input.modelKey) ? registered : plugin;
         return selected.analyze(context, input, host);
@@ -66,6 +68,7 @@ export function selectDefaultDiagnosisAnalyzer(registry: DiagnosisPluginRegistry
 
 /** Select concrete host implementations; diagnosis execution rules remain in E2. */
 export function composeDiagnosis(options: Omit<Parameters<typeof createDiagnosisServices>[0], 'model' | 'plugins' | 'defaultAnalyzer'> & {
+  resolveTeamSkill?: PluginDependencies['resolveTeamSkill'];
   runtime?: AgentTaskRuntime;
   models?: RegisteredModels;
   registeredRuntime?: AgentTaskRuntime;
@@ -84,6 +87,7 @@ export function composeDiagnosis(options: Omit<Parameters<typeof createDiagnosis
   const plugins = loadPlugins({
     ...analyzerOptions,
     identify: options.projection.identify,
+    resolveTeamSkill: options.resolveTeamSkill,
     resolveSkills: async (context, spans) => (await Promise.all(collectDiagnosisSkills(spans)
       .map(skill => resolveDiagnosisSkill(context, skill, options.readSkillDigest)))).filter(skill => skill !== undefined),
   }, registry, options.registeredRuntime);

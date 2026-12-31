@@ -21,7 +21,7 @@ function interruptedDispatch(entry: CandidateView) {
 }
 
 function canConfirmManually(entry: CandidateView) {
-  return !!entry.workflow?.points.length && !entry.retest && !entry.workflow.stop &&
+  return !entry.requiresTeamRetest && !!entry.workflow?.points.length && !entry.retest && !entry.workflow.stop &&
     ((entry.status === 'pending_retest' && !entry.retestProofId && !entry.workflow.rounds.length) || interruptedDispatch(entry));
 }
 
@@ -119,9 +119,10 @@ export function createSkillCandidates(options: SkillCandidateOptions): SkillCand
     const diff = paths.filter(path => entry.original[path] !== entry.files[path]).map(path =>
       ({ path, before: entry.original[path], after: entry.files[path] }));
     return { id, baseVersion, candidateVersionLabel, summary, status, hasRetestableSource, sourceExperimentId, publishedVersion, createdAt,
+      ...(entry.requiresTeamRetest && { requiresTeamRetest: true }),
       ...(entry.workflow && { workflow: entry.workflow, verificationMode: entry.verificationMode ?? 'platform',
         manuallyVerifiedAt: entry.manuallyVerifiedAt, canConfirmManually: canConfirmManually(entry),
-        canRetryVerification: interruptedDispatch(entry) }),
+        canRetryVerification: !entry.requiresTeamRetest && interruptedDispatch(entry) }),
       ...(diagnosisId && { sourceDiagnosisId: diagnosisId }), ...(retest && { retest }),
       ...(verification && { verification }), error: entry.retestError, diff };
   }
@@ -133,6 +134,11 @@ export function createSkillCandidates(options: SkillCandidateOptions): SkillCand
     if (!entry.retest?.passed || entry.status !== 'retest_passed') throw conflict('The candidate must pass retest before publication.');
   }
   return {
+    async listTeamPlans(input, diagnosisId) {
+      const context = scope(input);
+      if (!options.plans || !(await options.diagnose(context, diagnosisId)).teamDiagnosis) throw missing();
+      return options.plans.listTeamPlans(context, diagnosisId);
+    },
     async proposeFromDiagnosis(input, diagnosisId, asset, key, selection) {
       const context = scope(input);
       const id = candidatePrefix + fingerprint(['diagnosis-proposal', key]).slice(0, 48);
@@ -143,13 +149,21 @@ export function createSkillCandidates(options: SkillCandidateOptions): SkillCand
         return { id };
       }
       const [diagnosis, base] = await Promise.all([options.diagnose(context, diagnosisId), catalog.resolveVersion(context, asset)]);
+      // Older clients submit a selection rather than sourcePoints. Use the same version-bound workflow.
+      if (diagnosis.teamDiagnosis) {
+        if (!selection || !options.proposeFromExperiments) throw invalid('selection');
+        const selected = recordedDiagnosisFindings(diagnosis, { name: base.name, version: base.version, digest: asset.digest }, selection);
+        return options.proposeFromExperiments(context, asset, selected.map(({ index }) => ({ diagnosisId, findingIndex: index })),
+          selection.constraints, key);
+      }
       const findings = selectedDiagnosisFindings(diagnosis, { name: base.name, version: base.version, digest: asset.digest }, selection);
       if (!findings.length) throw conflict('The diagnosis has no findings to address.');
       const proposal = await options.generate(context, { original: base.files, findings, ...(selection?.constraints && { constraints: selection.constraints }) });
       const verification = verifyDraftFiles(proposal.files, options.inspect(proposal.files).highIssueCount, proposal.restoredPaths);
       const stored = await records.put(context, newCandidate({ id, name: base.name, base: asset, baseVersion: base.version,
         original: base.files, files: proposal.files, summary: proposal.summary, fingerprint: expected, verification,
-        hasRetestableSource: !!diagnosis.sourceExperimentId, diagnosisId, sourceExperimentId: diagnosis.sourceExperimentId }));
+        hasRetestableSource: !!diagnosis.sourceExperimentId,
+        diagnosisId, sourceExperimentId: diagnosis.sourceExperimentId }));
       assertFingerprint(stored, expected);
       return { id: stored.id };
     },
@@ -157,6 +171,7 @@ export function createSkillCandidates(options: SkillCandidateOptions): SkillCand
       const context = scope(input);
       const entry = await candidate(context, id);
       if (entry.workflow) throw conflict('Use the source experiments for this candidate.');
+      await options.assertSingleAgentSource(context, entry);
       const lease = randomUUID();
       await records.update(context, id, row => {
         if (closed(row) || row.status === 'optimization_failed' || (row.lease?.expiresAt ?? 0) > Date.now()) {
@@ -195,6 +210,7 @@ export function createSkillCandidates(options: SkillCandidateOptions): SkillCand
       const context = scope(input);
       const entry = await candidate(context, id, name);
       if (entry.workflow) throw conflict('Use the source experiments for this candidate.');
+      await options.assertSingleAgentSource(context, entry);
       const active = await queue.latest(context, id);
       if (active && ['running', 'queued'].includes(active.state)) throw conflict('A retest is already running for this candidate.');
       const lease = randomUUID();
@@ -253,6 +269,12 @@ export function createSkillCandidates(options: SkillCandidateOptions): SkillCand
       const entry = await effective(context, await candidate(context, id, name));
       if (entry.publication) return entry.publication;
       publishable(entry);
+      if (!entry.workflow) await options.assertSingleAgentSource(context, entry);
+      if (entry.requiresTeamRetest && (!entry.workflow?.stop || !entry.workflow.bestRound ||
+          entry.verificationMode !== 'platform' || !entry.retestProofId?.startsWith('source-retest-') ||
+          !entry.workflow.points.every(point => point.team && point.traceSource === 'generate'))) {
+        throw conflict('A completed full-team verification is required.');
+      }
       return records.update(context, id, async (row, publish) => {
         if (row.publication) return row.publication;
         if (row.status === 'abandoned' || row.retestProofId !== entry.retestProofId || (row.lease?.expiresAt ?? 0) > Date.now()) {

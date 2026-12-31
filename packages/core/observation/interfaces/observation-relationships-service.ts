@@ -1,4 +1,110 @@
+import type { ObservationSpan } from './trace-service';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
+
+/** A failed or unfinished dispatch cannot bind an independent execution to a team.
+ * Recheck at scoring time as well, since historical projections may contain unverified members. */
+export function teamCallOutcome(span: ObservationSpan): 'success' | 'failure' | 'unknown' | 'conflict' {
+  const a = span.attributes;
+  const raw = a['gen_ai.tool.call.result'] ?? a['gen_ai.tool.output'] ?? a.output;
+  let value: unknown = raw;
+  if (typeof raw === 'string') {
+    try { value = JSON.parse(raw); } catch { /* plain text output */ }
+  }
+  const result = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+  const states = [a['tool.status'], a.executionStatus, a.status, a['otel.status_code'], result.status]
+    .map(s => String(s ?? '').toLowerCase());
+  const failure = !!a['error.type'] || !!result.error || result.is_error === true ||
+    states.some(s => ['2', 'error', 'failed', 'failure', 'status_code_error', 'interrupted', 'timeout', 'timed_out', 'cancelled', 'canceled'].includes(s));
+  if (failure && result.success === true) return 'conflict';
+  if (failure || value === false || result.success === false || result.ok === false) return 'failure';
+  if (!span.endTimeUnixNano || states.some(s => ['pending', 'running', 'started'].includes(s))) return 'unknown';
+  if (result.success === true || states.some(s => ['1', 'ok', 'success', 'completed', 'succeeded'].includes(s))) return 'success';
+  return 'unknown';
+}
+
+/** Projection and scoring share the same session identity. A missing ID can be
+ * inherited on the dispatch path (undefined), but contradictory IDs cannot (null). */
+export function teamSessionId(span?: ObservationSpan): string | undefined | null {
+  const field = (key: string) => {
+    const value = span?.attributes[key];
+    if (value == null || typeof value === 'string' && !value.trim()) return undefined;
+    return typeof value === 'string' && value.length <= 256 ? value : null;
+  };
+  const conversation = field('gen_ai.conversation.id');
+  const session = field('agentteam.session.id');
+  if (conversation === null || session === null || conversation && session && conversation !== session) return null;
+  // Only legacy traces use task.id for the session. agentteam.task.id identifies the assignment.
+  return conversation ?? session ?? field('task.id');
+}
+
+/** Only a descendant within a trace may inherit a missing session. */
+export function inTeamSession(session: ReturnType<typeof teamSessionId>, span: ObservationSpan) {
+  const current = teamSessionId(span);
+  return session !== null && (current === undefined || current === session);
+}
+
+/** Only a unique, verified leader dispatch can select one of several executions.
+ * Keep invalid and duplicate assignments distinct from tasks with no dispatch. */
+export function teamDispatches(anchor: ObservationSpan, spans: readonly ObservationSpan[]): ReadonlyMap<string, string | null> {
+  const subject = 'openjiuwen.execution.subject.id';
+  const owner = anchor.attributes[subject];
+  const session = teamSessionId(anchor);
+  const assignments = new Map<string, string | null>();
+  if (session === null || !owner || anchor.attributes['openjiuwen.execution.subject.kind'] !== 'team_leader') return assignments;
+  const index = new Map<string, ObservationSpan>();
+  for (const entry of spans) {
+    if (entry.traceId !== anchor.traceId) continue;
+    if (index.has(entry.spanId)) return assignments;
+    index.set(entry.spanId, entry);
+  }
+  const verified = new Set<string>();
+  function reachesLeader(span: ObservationSpan) {
+    const seen = new Set<string>();
+    let cursor: ObservationSpan | undefined = span;
+    while (cursor && cursor !== anchor && !verified.has(cursor.spanId)) {
+      const row = cursor.attributes;
+      if (seen.has(cursor.spanId) || row['gen_ai.operation.name'] === 'invoke_agent' ||
+          !inTeamSession(session, cursor) ||
+          row[subject] && row[subject] !== owner ||
+          ['device.id', 'evaluation.run_id', 'evaluation.case_id', 'agentteam.team.id', 'openjiuwen.request.id']
+            .some(key => row[key] && anchor.attributes[key] && row[key] !== anchor.attributes[key])) return false;
+      seen.add(cursor.spanId);
+      cursor = cursor.parentSpanId ? index.get(cursor.parentSpanId) : undefined;
+    }
+    if (!cursor) return false;
+    for (const id of seen) verified.add(id);
+    return true;
+  }
+  for (const span of index.values()) {
+    const a = span.attributes;
+    const task = a['agentteam.task.id'];
+    const target = a['agentteam.task.assignee'];
+    if (a['agentteam.task.action'] !== 'dispatch' || typeof task !== 'string' || !task.trim() ||
+        a[subject] !== owner || a['agent_insight.skill.owner_unresolved'] || teamCallOutcome(span) !== 'success') continue;
+    assignments.set(task, !assignments.has(task) && typeof target === 'string' && target.trim() && reachesLeader(span)
+      ? target : null);
+  }
+  return assignments;
+}
+
+export function confirmedTeamDispatch(anchor: ObservationSpan, child: ObservationSpan, spans: readonly ObservationSpan[]) {
+  const task = child.attributes['agentteam.task.id'];
+  const target = child.attributes['openjiuwen.execution.subject.id'];
+  return typeof task === 'string' && typeof target === 'string' && teamSessionId(child) === teamSessionId(anchor) &&
+    child.attributes['openjiuwen.execution.subject.parent_id'] === anchor.attributes['openjiuwen.execution.subject.id'] &&
+    teamDispatches(anchor, spans).get(task) === target;
+}
+
+export interface TeamTraceProjection {
+  readonly revision: string;
+  readonly traceRevision: string;
+  readonly incomplete: boolean;
+  readonly members: readonly {
+    readonly traceId: string;
+    readonly revision: string;
+    readonly spans: readonly ObservationSpan[];
+  }[];
+}
 
 export interface GoalPlusCompleteness {
   status: 'collecting' | 'complete' | 'partial' | 'unsupported';
@@ -132,6 +238,47 @@ export interface CollaborationPage {
   total: number;
   nextOffset: number | null;
   resolutionComplete: boolean;
+}
+
+export interface TeamExecutionRef {
+  traceId: string;
+  revision: string;
+  spanId: string;
+  subject: string;
+  kind: 'team_member' | 'team_leader' | 'subagent';
+  taskId?: string;
+  startedAt: string;
+  events: number;
+  skills: string[];
+  failed: boolean;
+}
+export interface TeamHandoffRef {
+  traceId: string;
+  revision: string;
+  spanId: string;
+  executionSpanId: string;
+  subject: string;
+  taskId?: string;
+  messageId: string;
+  direction: 'send' | 'receive' | 'unknown';
+  peer?: { traceId: string; spanId: string; subject: string; revision: string };
+}
+export interface TeamRunEvidence {
+  traceId: string;
+  traceRevision: string;
+  revision: string;
+  executions: TeamExecutionRef[];
+  handoffs: TeamHandoffRef[];
+  executionsTotal: number;
+  handoffsTotal: number;
+  incomplete: boolean;
+  conflicts: number;
+  nextCursor?: number;
+}
+export interface TeamEvidenceService {
+  read(context: WorkspaceContext, traceId: string, query: {
+    view?: 'executions' | 'handoffs'; subject?: string; cursor?: number; limit?: number; revision?: string;
+  }): Promise<TeamRunEvidence>;
 }
 
 export interface NativeTraceCollaborationService {

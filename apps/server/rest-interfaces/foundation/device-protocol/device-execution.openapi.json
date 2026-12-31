@@ -162,12 +162,12 @@
         "oneOf": [
           {
             "type": "object",
-            "required": ["messageId", "attempt", "outcome", "sourceTrial", "trace"],
+            "required": ["messageId", "attempt", "outcome", "trace"],
             "properties": {
               "messageId": { "$ref": "#/components/schemas/Identifier" },
               "attempt": { "$ref": "#/components/schemas/Attempt" },
               "outcome": { "type": "string", "enum": ["processed"] },
-              "sourceTrial": { "$ref": "#/components/schemas/SourceTrial" },
+              "sourceTrial": { "description": "版本 5 必填，版本 6 集群回执不携带。", "allOf": [{ "$ref": "#/components/schemas/SourceTrial" }] },
               "trace": {
                 "type": "object",
                 "required": ["resourceSpans"],
@@ -177,12 +177,12 @@
           },
           {
             "type": "object",
-            "required": ["messageId", "attempt", "outcome", "sourceTrial", "nativeTrace"],
+            "required": ["messageId", "attempt", "outcome", "nativeTrace"],
             "properties": {
               "messageId": { "$ref": "#/components/schemas/Identifier" },
               "attempt": { "$ref": "#/components/schemas/Attempt" },
               "outcome": { "type": "string", "enum": ["processed"] },
-              "sourceTrial": { "$ref": "#/components/schemas/SourceTrial" },
+              "sourceTrial": { "description": "版本 5 必填，版本 6 集群回执不携带。", "allOf": [{ "$ref": "#/components/schemas/SourceTrial" }] },
               "nativeTrace": {
                 "type": "object",
                 "description": "JiuwenSwarm 企业版必须提供 requestId。平台核对回答摘要与原生会话。",
@@ -190,6 +190,7 @@
                 "properties": {
                   "sessionId": { "$ref": "#/components/schemas/Identifier" },
                   "requestId": { "$ref": "#/components/schemas/Identifier" },
+                  "teamEvidence": { "type": "string", "enum": ["native", "unavailable"], "description": "仅限版本 6 普通集群作答，必须提供 requestId。原生索引或团队补证不可用，回答 JSON 编码后最大 512 KiB。" },
                   "skillEvidence": {
                     "description": "Jiuwen 指定版本评测在验证本会话 read_file 的完整 SKILL.md 内容后上报。对照组为 null，普通实验省略。",
                     "type": "object", "nullable": true,

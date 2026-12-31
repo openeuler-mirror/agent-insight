@@ -1,4 +1,6 @@
 [
+  {"key": "preset-team-valid-ids", "version": "1.0.0", "required": ["output", "reference"], "entry": "entity-f1"},
+  {"key": "preset-team-checks", "version": "1.0.0", "required": ["trajectory"], "entry": "trajectory-judges"},
   {"key": "preset-conversation-rules", "version": "1.0.0", "required": ["trajectory"], "entry": "conversation-rules"},
   {"key": "skill-trigger-analyzer", "version": "1.0.0", "required": ["trajectory"], "entry": "skill-trigger"},
   {"key": "preset-agent-task-completion", "version": "1.0.0", "required": ["output", "reference"], "entry": "task-completion", "requiresJudge": true},

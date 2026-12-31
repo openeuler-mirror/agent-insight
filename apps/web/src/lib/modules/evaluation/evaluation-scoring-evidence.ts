@@ -10,6 +10,7 @@ export interface ScoringPoint {
   readonly justification?: string;
   readonly suggestion?: string;
   readonly status?: 'covered' | 'partial' | 'missing';
+  readonly teamState?: 'unknown' | 'not_applicable';
   readonly skillAttributable?: boolean;
   readonly anchors?: string[];
   readonly evidence?: unknown;
@@ -41,7 +42,13 @@ export function scoringPointEvidence(point: Pick<ScoringPoint, 'evidence' | 'jus
   const markdown = text(envelope?.md)?.trim() ?? (preset && object(value) ? presetEvidenceMarkdown(preset.id, value, preset.t) : undefined);
   const plainText = typeof value === 'string' ? value : Array.isArray(value) && value.every(item => typeof item === 'string')
     ? value.join('\n') : undefined;
-  const paragraphs = [point.justification?.trim(), markdown ?? plainText?.trim()]
+  const proof = preset?.id === 'preset-team-checks' ? object(value) : undefined;
+  const count = number(proof?.matchedExecutions);
+  const explanation = preset && proof?.resolution === 'ambiguous_execution' && count && count > 1
+    ? preset.t('team.ambiguousExecution', { count })
+    : preset && proof?.resolution === 'incomplete_evidence' ? preset.t('team.incompleteEvidence')
+    : preset && proof?.resolution === 'task_not_found' ? preset.t('team.taskNotFound') : undefined;
+  const paragraphs = [point.justification?.trim(), explanation, markdown ?? plainText?.trim()]
     .filter((item): item is string => Boolean(item));
   const suggestion = point.suggestion?.trim() || '';
   const suggestionOnly = Boolean(preset && suggestion && !paragraphs.length && value == null);
@@ -106,6 +113,16 @@ export function supplementaryScoringEvidence(evidence: Record<string, unknown>, 
   };
 }
 
+// A member link must carry the scored root and both frozen revisions.
+export function teamPointLink(point: ScoringPoint, traceId?: string) {
+  const record = object(object(point.evidence)?.json);
+  if (!traceId || !/^[a-f0-9]{32}$/.test(traceId) || typeof record?.traceId !== 'string' ||
+      typeof record.spanId !== 'string' || !/^[a-f0-9]{16}$/.test(record.spanId)) return;
+  if (record.traceId !== traceId && (record.rootTraceId !== traceId || !/^[a-f0-9]{32}$/.test(record.traceId) ||
+      ![record.traceRevision, record.teamRevision].every(v => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)))) return;
+  return '/trace/' + record.traceId + '?spanId=' + record.spanId;
+}
+
 function recordedPoints(entries: unknown[]): ScoringPoint[] {
   return entries.flatMap(entry => {
     const row = object(entry);
@@ -121,6 +138,7 @@ function recordedPoints(entries: unknown[]): ScoringPoint[] {
     return [{
       label, ...(score !== undefined && { score }), ...(maximum !== undefined && { maximum }),
       ...(deduction !== undefined && { deduction }), ...(justification && { justification }), ...(suggestion && { suggestion }),
+      ...(row.status === 'unknown' || row.status === 'not_applicable' ? { teamState: row.status } : {}),
       ...(status && { status }), ...(row.skillAttributable === true && { skillAttributable: true }),
       ...(anchors.length > 0 && { anchors }), ...(row.evidence !== undefined && { evidence: row.evidence }),
     }];

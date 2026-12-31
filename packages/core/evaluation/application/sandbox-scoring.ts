@@ -58,9 +58,11 @@ export async function scoreCaseItems(context: WorkspaceContext, entries: CaseIte
     for (const [i, result] of results.entries()) await completed?.(result, i);
     return results;
   }
+  const ordinaryReader = reader.readTeam ? { read: reader.read.bind(reader) } : reader;
   const results: EvaluatorResult[] = [];
   for (const { evaluator, input, settings, defaults } of entries) {
-    const result = await evaluateWithSettings(context, evaluator, input, reader, settings, defaults);
+    const result = await evaluateWithSettings(context, evaluator, input,
+      evaluator.key === 'preset-team-checks' ? reader : ordinaryReader, settings, defaults);
     await completed?.(result, results.length);
     results.push(result);
   }

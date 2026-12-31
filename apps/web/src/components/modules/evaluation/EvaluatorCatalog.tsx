@@ -17,6 +17,8 @@ const api = createEvaluationClient();
 const models = createModelConfigClient();
 export const evaluatorLabels = (t: Translate): Record<string, { name: string; description: string }> => ({
   ...presetLabels(t),
+  'preset-team-valid-ids': { name: t('team.f1'), description: t('team.f1Desc') },
+  'preset-team-checks': { name: t('team.checks'), description: t('team.checkDesc') },
   'preset-text-rouge': { name: t('evaluation.evaluatorCatalog.rouge'), description: t('evaluation.evaluatorCatalog.measureWordAndSequenceOverlapBetween') },
   'preset-text-exact-match': { name: t('evaluation.evaluatorCatalog.exactMatch'), description: t('evaluation.evaluatorCatalog.checkWhetherTheFinalOutputMatches') },
   'preset-text-entity-f1': { name: t('evaluation.evaluatorCatalog.entityF1Match'), description: t('evaluation.evaluatorCatalog.matchEntitiesOneToOneBetween') },

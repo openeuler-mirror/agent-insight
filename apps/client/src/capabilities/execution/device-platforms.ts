@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { isOpenCodeAgentId } from '../../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { access, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -6,6 +7,7 @@ import { WebSocket } from 'ws';
 import type { DevicePlatformReport } from '../../../../../packages/core/foundation/device-management/device-lifecycle-service';
 import { findExecutable, findPython, probeCommand } from './environment-probe';
 import { personalJiuwenEndpoint } from './native-jiuwen-evaluation';
+import { teamCatalog, unavailableTeamCatalog } from './jiuwen-team-catalog';
 
 function maskedOpenCodeConfiguration(value: unknown, key = '', headers = false): boolean {
   if (typeof value === 'string') return value === '***' && (headers || !['prompt', 'description', 'name', 'system'].includes(key));
@@ -456,7 +458,7 @@ export async function checkHarborEnterpriseSelection(script: string, agent: stri
   throw new Error(selectionUnavailable);
 }
 
-async function enterpriseJiuwenAgents(script?: string) {
+async function enterpriseJiuwenAgents(script: string | undefined, previous: DevicePlatformReport, signal?: AbortSignal) {
   if (!script) return [];
   const config = process.env.AGENT_INSIGHT_JIUWEN_ENTERPRISE_CONFIG ??
     join(process.env.AGENT_INSIGHT_HOME || join(homedir(), '.agent-insight'), 'client', 'jiuwen-enterprise.json');
@@ -466,11 +468,11 @@ async function enterpriseJiuwenAgents(script?: string) {
     enterpriseWs.refresh().then(catalog => {
       process.stdout.write(JSON.stringify(catalog?.agentCatalog.filter(row => row.ready) ?? []));
     }).catch(() => { process.exitCode = 1; });
-  `, join(dirname(script), 'enterprise-control.cjs')], { timeout: 8000 });
+  `, join(dirname(script), 'enterprise-control.cjs')], { signal, timeout: 15_000 });
   if (!output) return [];
   try {
     const entries = JSON.parse(output) as { id: string; label?: string; models: unknown[]; traceAgentName?: string }[];
-    return entries.filter(row => /^jiuwen-ee-[0-9a-f]{32}$/.test(row.id))
+    const authorized = entries.filter(row => /^jiuwen-ee-[0-9a-f]{32}$/.test(row.id))
       .slice(0, 32).map(row => ({
         id: row.id,
         label: row.label?.replace(/ · JiuwenSwarm Enterprise$/, '').replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 256) || row.id,
@@ -478,6 +480,40 @@ async function enterpriseJiuwenAgents(script?: string) {
         ...(row.traceAgentName && row.traceAgentName.length <= 128 && !/[\x00-\x1f\x7f]/.test(row.traceAgentName) &&
           { traceAgentName: row.traceAgentName }),
       }));
+    const load = createRequire(resolve(script));
+    let enterpriseWs;
+    try { ({ enterpriseWs } = load(resolve(dirname(script), 'enterprise-control.cjs'))); }
+    catch { return authorized; }
+    // The ID binds origin, user, cluster, group and bot. Only the immediately preceding
+    // authorized report can supply cached rows, so disappearing identities lose their cache.
+    const prior = previous.find(p => p.id === 'openjiuwen')?.evaluationAgents;
+    let available = 24000;
+    const result: NonNullable<DevicePlatformReport[number]['evaluationAgents']> = [];
+    for (let start = 0; start < authorized.length; start += 4) {
+      const batch = authorized.slice(start, start + 4);
+      const catalogs = await Promise.all(batch.map(async row => {
+        try {
+          const destination = await enterpriseWs.resolve(row.id);
+          const timeout = AbortSignal.timeout(15_000);
+          return await teamCatalog(destination, signal ? AbortSignal.any([signal, timeout]) : timeout,
+            { previous: prior?.find(agent => agent.id === row.id) });
+        } catch {
+          // A failed authorization lookup must not reuse a previously authorized directory.
+          process.stderr.write('JIUWEN_TEAM_CATALOG resolve=failed\n');
+          return unavailableTeamCatalog();
+        }
+      }));
+      for (const [i, catalog] of catalogs.entries()) {
+        const bytes = Buffer.byteLength(JSON.stringify(catalog));
+        if (bytes <= available) {
+          available -= bytes;
+          result.push({ ...batch[i], ...catalog });
+        } else {
+          result.push({ ...batch[i], ...unavailableTeamCatalog() });
+        }
+      }
+    }
+    return result;
   } catch { return []; }
 }
 
@@ -525,10 +561,11 @@ async function openCodePlatform(binary: string, configuredModel?: string): Promi
   return platform;
 }
 
-export async function detectDevicePlatforms(openCode: string | undefined, configuredModel: string | undefined, script?: string): Promise<DevicePlatformReport> {
+export async function detectDevicePlatforms(openCode: string | undefined, configuredModel: string | undefined, script?: string,
+  previous: DevicePlatformReport = [], signal?: AbortSignal): Promise<DevicePlatformReport> {
   const [opencode, xiaoO, personal, enterprise] = await Promise.all([
     openCode ? openCodePlatform(openCode, configuredModel) : undefined,
-    xiaoOPlatform(script), personalJiuwenModels(), enterpriseJiuwenAgents(script),
+    xiaoOPlatform(script), personalJiuwenModels(), enterpriseJiuwenAgents(script, previous, signal),
   ]);
   // A device that still needs to bootstrap Python can defer the check to Harbor preparation.
   const python = personal.length && script ? await findPython(11, process.env.DEVICE_HARBOR_PYTHON) : undefined;

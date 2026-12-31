@@ -16,7 +16,8 @@ export function selectSources(points: readonly PointSource[], selected: string[]
 }
 
 export function evaluateRound(settings: VerificationSettings, previous: VerificationRound[],
-  experiments: VerificationRound['experiments'], summary: string) {
+  experiments: VerificationRound['experiments'], summary: string,
+  required: readonly Pick<SourceFinding, 'experimentId' | 'caseIds'>[] = []) {
   const sources = new Set(experiments.map(item => item.sourceExperimentId));
   if (sources.size !== experiments.length || sources.size !== settings.sources.length ||
       settings.sources.some(item => !sources.has(item))) throw invalid('incomplete experiments');
@@ -36,7 +37,11 @@ export function evaluateRound(settings: VerificationSettings, previous: Verifica
     }
   }
   const eligible = [...previous, current].filter(item =>
-    item.passed > item.initial && (!settings.protect || (!item.regressed && !item.protectedDrops)));
+    item.passed > item.initial && (!settings.protect || (!item.regressed && !item.protectedDrops)) &&
+    required.every(point => {
+      const score = item.experiments.find(run => run.sourceExperimentId === point.experimentId);
+      return score?.failedCaseIds && point.caseIds.every(id => !score.failedCaseIds!.includes(id));
+    }));
   const best = eligible.sort((a, b) => b.passed - a.passed || a.round - b.round)[0];
   let stop: ExperimentOptimization['stop'];
   if (settings.maxRounds === 1) stop = 'limit';

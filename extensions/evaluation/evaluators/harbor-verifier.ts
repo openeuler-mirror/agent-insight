@@ -122,6 +122,9 @@ async function grade(items: GradingItem[]) {
       if (!evaluator || evaluator.key !== ref.key || evaluator.version !== ref.version) throw new Error('Invalid grader');
       const result = await evaluateWithSettings(context, evaluator, input, {
         read: (_, _evidence, cursor) => request(index, 'evidence', cursor),
+        ...(!custom && ref.key === 'preset-team-checks' && {
+          readTeam: () => request(index, 'teamEvidence'),
+        }),
       }, settings, defaults);
       results.push({ ...result, gradingTime: { startedAt, endedAt: Date.now() } });
     } catch {

@@ -518,6 +518,9 @@
             "minimum": 0,
             "nullable": true
           },
+          "requiresTeamRetest": {
+            "type": "boolean"
+          },
           "verificationMode": {"type": "string", "enum": ["manual", "platform"]},
           "manuallyVerifiedAt": {"type": "string", "format": "date-time"},
           "canConfirmManually": {"type": "boolean"},

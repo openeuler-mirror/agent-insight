@@ -39,9 +39,10 @@ export interface CandidateProofQueue {
   latest(context: WorkspaceContext, candidateId: string): Promise<CandidateProof | undefined>;
 }
 export type SkillCandidateService = Pick<SkillOptimizationService,
-  'proposeFromDiagnosis' | 'retestWithPlan' | 'downloadCandidate' | 'listCandidates' | 'retestCandidate' | 'confirmManualVerification' | 'publishCandidate' | 'abandonCandidate'>;
+  'listTeamPlans' | 'proposeFromDiagnosis' | 'retestWithPlan' | 'downloadCandidate' | 'listCandidates' | 'retestCandidate' | 'confirmManualVerification' | 'publishCandidate' | 'abandonCandidate'>;
 
 export interface OptimizationDiagnosis {
+  readonly teamDiagnosis?: true;
   readonly findings: readonly string[];
   readonly recordedFindings?: readonly (DiagnosisOptimizationFinding & {
     readonly explanation: string;
@@ -51,6 +52,8 @@ export interface OptimizationDiagnosis {
 }
 
 export interface SkillCandidateOptions {
+  proposeFromExperiments?: SkillOptimizationService['proposeFromExperiments'];
+  plans?: Pick<import('./skill-optimization-sessions').OptimizationSessionTransactionalRecords, 'listTeamPlans'>;
   records: CandidateStore;
   queue: CandidateProofQueue;
   catalog: Pick<SkillCatalogService, 'getVersion'> & {
@@ -59,6 +62,7 @@ export interface SkillCandidateOptions {
   diagnose(context: WorkspaceContext, id: string): Promise<OptimizationDiagnosis>;
   generate(context: WorkspaceContext, input: { original: SkillFiles; findings: readonly string[]; constraints?: string }): Promise<{ files: SkillFiles; summary: string; restoredPaths: string[] }>;
   inspect(files: SkillFiles): { highIssueCount: number };
+  assertSingleAgentSource(context: WorkspaceContext, candidate: Pick<StoredCandidate, 'sourceExperimentId' | 'requiresTeamRetest'>): Promise<void>;
   retest(context: WorkspaceContext, candidate: StoredCandidate): Promise<CandidateRetest>;
 }
 
@@ -70,10 +74,13 @@ export interface CandidateTransactionalRecords extends CandidateStore {
 export interface DiagnosisVerificationSource {
   id: string; name: string; skill: string; version: number; digest: string;
   traceSource: 'existing' | 'generate';
+  caseCount?: number;
   failedCases: ReadonlyMap<string, string | undefined>;
   skillFiles?: SkillFiles;
 }
 export interface VerificationRuntime {
+  team?(asset: DiagnosisPointTarget, owner: NonNullable<SourceFinding['team']>):
+    Pick<VerificationRuntime, 'diagnosisSource' | 'start' | 'result' | 'cancel'>;
   diagnosisSource?(context: WorkspaceContext, id: string, asset: { name: string; version: number }): Promise<DiagnosisVerificationSource>;
   source(context: WorkspaceContext, id: string, asset?: { name: string; version: number }): Promise<{
     id: string; name: string; skill: string; version: number; digest: string;

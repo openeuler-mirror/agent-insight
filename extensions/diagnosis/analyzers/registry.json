@@ -9,5 +9,10 @@
     "key": "artifact-diagnosis",
     "entry": "artifact-diagnosis/index.ts",
     "factory": "createArtifactDiagnosisPlugin"
+  },
+  {
+    "key": "team-evidence",
+    "entry": "diagnosis/index.ts",
+    "factory": "createTeamEvidencePlugin"
   }
 ]

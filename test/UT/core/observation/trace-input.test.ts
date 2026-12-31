@@ -557,6 +557,19 @@ test('Jiuwen skill_tool survives indexing as a named Skill without requiring tea
   ];
   const root = { ...span, name: 'main', spanId: span.parentSpanId, parentSpanId: undefined,
     attributes: otlpTextAttributes({ 'service.name': 'jiuwenswarm-agent', 'gen_ai.operation.name': 'invoke_agent' }) };
+  await t.test('team history requires the complete package digest, not a matching name', async () => {
+    const history = { 'evaluation.team.evidence': 'team.history.get', 'tool.status': 'completed',
+      'gen_ai.tool.call.result': '' };
+    const team = createCollectorReplay(undefined, async () => [{ name: 'xlsx', version: 7, digest }]);
+    await team.ingest('traces', packet([root, tool('1', args, history),
+      tool('2', args, { ...history, 'evaluation.team.package_digest': digest }),
+      tool('5', args, { ...history, 'evaluation.team.package_digest': 'sha256:' + 'b'.repeat(64) }),
+      tool('4', args, { ...history, 'tool.status': 'failed', 'evaluation.team.package_digest': digest }),
+    ]));
+    const [{ detail }] = await team.read();
+    assert.deepEqual(detail.spans.filter(s => s.attributes['skill.version'] === 7).map(s => s.spanId), ['2'.repeat(16)]);
+    assert.equal(detail.spans.find(s => s.spanId === '5'.repeat(16))?.attributes['agent_insight.skill.binding_unverified'], true);
+  });
   const input = packet([...calls, ...others, root]);
   assert.deepEqual(collectDiagnosisSkills(parseOtlp(packet([tool('e', args, { 'skill.version': '77' })]))), []);
   const pin = { 'skill.name': 'xlsx', 'skill.version': '7', 'skill.digest': digest };
@@ -986,6 +999,9 @@ test('JiuwenSwarm team spans follow their declared subject across OTLP batches',
   const toolOnlyAgent = byId.get(byId.get(toolOnly)!.parentSpanId!);
   assert.equal(toolOnlyAgent?.attributes.kind, 'agent');
   assert.equal(toolOnlyAgent?.parentSpanId, leader);
+  const focusPage = await replay.readSpanPage(detail.traceId, 1, toolOnlyAgent!.spanId);
+  assert.equal(focusPage.rootSpanId, detail.rootSpanId);
+  assert.equal(focusPage.spans.find(item => item.spanId === toolOnlyAgent!.spanId)?.parentSpanId, leader);
   assert.equal(detail.spans.filter(item => item.attributes.kind === 'task').length, 3);
   const graph = buildNativeCollaboration(detail, 0, 50);
   assert.equal(graph.nodes.filter(node => node.name === 'browser_agent').length, 2);

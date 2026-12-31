@@ -1,4 +1,5 @@
-import type { ObservationSpan, TraceDetail } from '../../api/modules/observation/observation';
+import type { ObservationSpan, TeamRunEvidence, TraceDetail } from '../../api/modules/observation/observation';
+import { createdTasks, projectTeamEvents } from './trace-team-events';
 import { evaluationPublicText } from '../../shared/evaluation-public-text';
 
 export const traceKinds = ['agent', 'task', 'model', 'tool', 'skill', 'message', 'ras', 'span'] as const;
@@ -78,7 +79,11 @@ export function traceSpanName(span: ObservationSpan) {
   }
   if (kind === 'agent') {
     const role = fields[jiuwenSubjectKind];
-    const displayName = role === 'subagent' || role === 'team_member' ? fields['openjiuwen.execution.subject.display_name'] : undefined;
+    if (role === 'team_leader' || role === 'team_member') {
+      const label = spanText(fields['openjiuwen.execution.subject.display_name'], fields['gen_ai.agent.name'], fields['agent.name'], fields[jiuwenSubjectId]);
+      if (label) return evaluationPublicText(label.startsWith('team-member:') ? label.split(':').at(-1)! : label);
+    }
+    const displayName = role === 'subagent' ? fields['openjiuwen.execution.subject.display_name'] : undefined;
     const name = spanText(displayName, fields['agent.name'], fields['gen_ai.agent.name'], fields.agentName, span.name);
     return name && evaluationPublicText(name);
   }
@@ -337,4 +342,167 @@ export function defaultTraceBranches(index: ReturnType<typeof indexTraceSpans>) 
     if (index.children.get(row.id)?.length && (isAgent || parentDepth <= 2)) expanded.add(row.id);
   }
   return expanded;
+}
+
+type TraceIndex = ReturnType<typeof indexTraceSpans>;
+
+export function isTeamAgent(span?: ObservationSpan) {
+  const role = span?.attributes[jiuwenSubjectKind];
+  return !!span && (role === 'team_leader' || role === 'team_member') && traceSpanKind(span) === 'agent';
+}
+
+// Ownership ends at the next Agent. Use this for node statistics and scoped exports.
+export function teamAgentRows(index: TraceIndex, agentId: string) {
+  const root = index.byId.get(agentId);
+  if (!root || root.kind !== 'agent') return [];
+  const subject = spanText(root.span.attributes[jiuwenSubjectId]);
+  const rows = [root];
+  const seen = new Set([agentId]);
+  const pending = [...(index.children.get(agentId) ?? [])].reverse();
+  while (pending.length) {
+    const id = pending.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const row = index.byId.get(id)!;
+    const { span, kind } = row;
+    if (kind === 'agent' || span.traceId !== root.span.traceId) continue;
+    const owner = spanText(span.attributes[jiuwenSubjectId]);
+    if (owner && subject && owner !== subject) continue;
+    rows.push(row);
+    const children = index.children.get(id) ?? [];
+    for (let i = children.length - 1; i >= 0; i--) pending.push(children[i]);
+  }
+  return rows;
+}
+
+export function teamAgentView(index: TraceIndex, agentId: string, focus?: string) {
+  const [root, ...rows] = teamAgentRows(index, agentId);
+  if (!root) return indexTraceSpans([]);
+  const parents = new Map<string, string>([[agentId, agentId]]);
+  const roundModels = new Map<string, string>();
+  const calls = [root.span];
+  let start = root.start;
+  let end = root.end ?? start;
+  const owned = new Set(rows.map(row => row.span.spanId));
+  for (const row of rows) {
+    const { span, kind } = row;
+    const parent = parents.get(span.parentSpanId!)!;
+    if (row.start < start) start = row.start;
+    if ((row.end ?? row.start) > end) end = row.end ?? row.start;
+    const internal = kind === 'span' && !traceSpanFailed(span) && span.spanId !== focus &&
+      (/^agent\..+\.(task|react)_iteration\.\d+$/.test(span.name) ||
+       span.name === 'context.window.commit' || span.name === 'llm.reasoning');
+    if (internal) {
+      // Jiuwen reports tools and the model as siblings in a reaction. Only
+      // group them when the round contains exactly one model call.
+      const models = span.name.includes('.react_iteration.')
+        ? (index.children.get(span.spanId) ?? []).filter(id => owned.has(id) && index.byId.get(id)?.kind === 'model') : [];
+      if (models.length === 1) roundModels.set(span.spanId, models[0]);
+      parents.set(span.spanId, parent);
+      continue;
+    }
+    parents.set(span.spanId, span.spanId);
+    const model = roundModels.get(span.parentSpanId ?? '');
+    const target = model && (kind === 'tool' || kind === 'skill' || kind === 'task') ? model : parent;
+    calls.push(target === span.parentSpanId ? span : { ...span, parentSpanId: target });
+  }
+  const view = indexTraceSpans(calls, agentId);
+  if (end > start) view.agentTimelineRanges.set(agentId, { start, end });
+  return { ...view, first: start, duration: end - start };
+}
+
+// A run reference is issued by the read service after checking workspace,
+// owner, session, request and task assignment. Reject stale or ambiguous roots.
+// Namespace only display ids. Keep source Trace ids and archives unchanged.
+export function linkedMemberSpans(leader: ObservationSpan, run: TeamRunEvidence, member: TraceDetail) {
+  const root = member.spans.find(span => span.spanId === member.rootSpanId);
+  const refs = run.executions.filter(ref => ref.traceId === member.traceId && ref.spanId === member.rootSpanId);
+  const ref = refs[0];
+  if (run.traceId !== leader.traceId || run.incomplete || run.conflicts || member.traceId === leader.traceId ||
+      member.indexing || member.nextSpanCursor || !root || root.parentSpanId || !isTeamAgent(root) ||
+      refs.length !== 1 || ref.kind !== 'team_member' || !ref.revision || ref.revision !== member.revision ||
+      root.attributes[jiuwenSubjectKind] !== 'team_member' || root.attributes[jiuwenSubjectId] !== ref.subject ||
+      !leader.attributes[jiuwenSubjectId] || root.attributes['openjiuwen.execution.subject.parent_id'] !== leader.attributes[jiuwenSubjectId] ||
+      run.executions.some(other => other !== ref && other.subject === ref.subject) ||
+      member.spans.some(span => span.traceId !== member.traceId || span.attributes[jiuwenSubjectKind] === 'team_leader') ||
+      new Set(member.spans.map(span => span.spanId)).size !== member.spans.length) return [];
+  const prefix = member.traceId + ':';
+  return member.spans.map(span => ({ ...span, spanId: prefix + span.spanId,
+    parentSpanId: span === root ? leader.spanId : span.parentSpanId ? prefix + span.parentSpanId : undefined }));
+}
+
+// Only the main view crosses Agent boundaries. Keep each Agent's own time range
+// even when its children start earlier or finish later than the caller.
+export function teamTraceView(index: TraceIndex, agentId: string, focus?: string, complete = true):
+  TraceIndex & Partial<ReturnType<typeof projectTeamEvents>> {
+  const main = teamAgentView(index, agentId, focus);
+  const leader = index.byId.get(agentId)?.span;
+  if (!leader || agentId !== index.rootId || leader.attributes[jiuwenSubjectKind] !== 'team_leader') return main;
+  const calls = main.items.map(item => item.span);
+  const owners = new Map([[agentId, agentId]]);
+  const visible = new Set(calls.map(span => span.spanId));
+  const ranges = new Map(main.agentTimelineRanges);
+  let first = main.first;
+  let last = first + main.duration;
+  for (const { id, parentId } of index.ordered) {
+    const parent = parentId && owners.get(parentId);
+    if (!parent) continue;
+    const { span, kind } = index.byId.get(id)!;
+    const parentSpan = index.byId.get(parent)!.span;
+    if (span.traceId !== parentSpan.traceId &&
+        (kind !== 'agent' || !id.startsWith(span.traceId + ':') || parent !== agentId)) continue;
+    if (kind !== 'agent') {
+      owners.set(id, parent);
+      continue;
+    }
+    const caller = parentSpan.attributes;
+    const declared = spanText(span.attributes['openjiuwen.execution.subject.parent_id']);
+    if (!traceChildAgent(index, id) || (declared && declared !== caller[jiuwenSubjectId]) ||
+        span.attributes[jiuwenSubjectKind] === 'team_leader' ||
+        ['agentteam.team.id', 'gen_ai.conversation.id'].some(key =>
+          leader.attributes[key] && span.attributes[key] && leader.attributes[key] !== span.attributes[key])) continue;
+    const branch = teamAgentView(index, id, focus);
+    owners.set(id, id);
+    // Keep explicit delegation edges. Fall back to the owner only for internal wrappers.
+    const direct = parentId && visible.has(parentId) ? index.byId.get(parentId) : undefined;
+    const anchor = direct && ['model', 'task', 'tool', 'skill'].includes(direct.kind) ? direct.span.spanId : parent;
+    for (const item of branch.items) {
+      visible.add(item.span.spanId);
+      calls.push(item.span.spanId === id ? { ...item.span, parentSpanId: anchor } : item.span);
+    }
+    const end = branch.first + branch.duration;
+    if (branch.first < first) first = branch.first;
+    if (end > last) last = end;
+    ranges.set(id, { start: branch.first, end });
+  }
+  const envelopes = index.items.filter(item => item.kind === 'span' && !item.span.parentSpanId &&
+    item.span.traceId === leader.traceId && item.span.name.startsWith('team.') && item.span.name === leader.name);
+  const envelope = envelopes.length === 1 ? envelopes[0] : undefined;
+  if (envelope) {
+    if (envelope.start < first) first = envelope.start;
+    if (envelope.end && envelope.end > last) last = envelope.end;
+  }
+  const tasks = projectTeamEvents(leader, envelope?.span, index.items.map(item => item.span), calls,
+    owners, traceSpanFailed, complete);
+  return { ...indexTraceSpans(calls, agentId), first, duration: last - first, agentTimelineRanges: ranges, ...tasks };
+}
+
+export function historyOnly(span?: ObservationSpan) {
+  return span?.attributes['evaluation.team.evidence'] === 'team.history.get' && !span.attributes['agent_insight.native.span_id'];
+}
+
+export function teamDispatchCount(spans: readonly ObservationSpan[]) {
+  const ids = new Set<string>();
+  for (const span of spans) {
+    if (traceSpanFailed(span)) continue;
+    if (traceSpanKind(span) === 'task') {
+      ids.add(spanText(span.attributes['agentteam.task.id']) ?? span.spanId);
+      continue;
+    }
+    if (span.attributes['gen_ai.tool.name'] !== 'create_task') continue;
+    const tasks = createdTasks(span);
+    if (!tasks) return null;
+    for (const task of tasks) ids.add(task.id);
+  }
+  return ids.size;
 }
