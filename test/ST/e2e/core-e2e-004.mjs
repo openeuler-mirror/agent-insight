@@ -372,16 +372,16 @@ export async function scenario004(ctx) {
 
   async function openTraceSkillReview() {
     await page.goto(origin + '/trace/' + baseline.id);
-    await page.getByRole('button', {name: '执行证据', exact: true}).click();
-    await page.getByRole('button', {name: '智能体调试', exact: true}).click();
+    await page.getByRole('button', {name: /^Skills\s*\d+$/}).click();
     await page.getByRole('region', {name: 'Skills 步骤核验', exact: true}).waitFor();
   }
 
   await stage('diagnosis', async () => {
-    await openTraceSkillReview();
+    await page.goto(origin + '/trace/' + baseline.id);
+    await page.locator('main header').getByRole('link', {name: '故障诊断', exact: true}).click();
+    await page.waitForURL(url => url.pathname === '/diagnosis' && url.searchParams.get('executionId') === baseline.executionId);
     const checkPath = base + '/diagnosis/executions/' + baseline.executionId + '/trace-diagnosis/skills-analysis';
     assert.equal((await request(checkPath)).row, null, 'Opening diagnosis must not auto-start optional verification');
-    await page.getByRole('link', {name: '打开故障诊断', exact: true}).click();
     const path = base + '/diagnosis/runs';
     const accepted = page.waitForResponse(response => new URL(response.url()).pathname === path && response.request().method() === 'POST');
     await page.getByRole('button', {name: '开启分析', exact: true}).click();
@@ -401,6 +401,7 @@ export async function scenario004(ctx) {
     await page.getByText('遗漏 Skill 要求的结构化摘要', {exact: true}).first().waitFor();
     await page.getByRole('link', {name: /前往 Skill 优化/}).waitFor();
     assert.equal(await page.getByRole('region', {name: 'Skills 步骤核验', exact: true}).count(), 0);
+    assert.equal((await request(checkPath)).row, null, 'Opening the report must not auto-start optional verification');
     diagnosis = {archivedRunId: id, archivedSkills: archived.skills, report: archived};
     await evidence('004-diagnosis', diagnosis);
     return {runId: id, originalTraceId: baseline.id, anchor: baseline.toolSpanId};
@@ -416,6 +417,7 @@ export async function scenario004(ctx) {
     assert.match(skill.digest, /^sha256:[0-9a-f]{64}$/);
     assert.ok(diagnosis.archivedSkills?.some(value => value.name === name && value.version === skill.version && value.digest === skill.digest));
     await openTraceSkillReview();
+    assert.equal((await request(path)).row, null, 'Opening Skills must not auto-start optional verification');
     const checkStarted = page.waitForResponse(response => new URL(response.url()).pathname === path && response.request().method() === 'POST');
     await page.getByRole('button', {name: '生成 Skills 分析', exact: true}).first().click();
     assert.equal((await checkStarted).status(), 202);

@@ -39,13 +39,19 @@ test('translates interpolated copy while retaining zero and empty parameters', (
   assert.equal(t('evaluation.datasetParity.emptyType', { type: t('evaluation.datasetWorkspace.reliability') }), 'No datasets of type Reliability yet.');
 });
 
-test('interpolates review counts in both diagnosis languages', () => {
+test('interpolates review counts and full trace tooltips in both diagnosis languages', () => {
   const zh = createTranslator('zh');
   const en = createTranslator('en');
   assert.equal(zh('diagnosis.skillsVerification.counts', { steps: 1, suggestions: 0 }), '1 个 Skill 步骤 · 0 条建议');
   assert.equal(zh('diagnosis.skillsVerification.progress', { count: 2 }), '核验过程（共 2 段）');
   assert.equal(en('diagnosis.skillsVerification.counts', { steps: 1, suggestions: 0 }), '1 Skill steps · 0 suggestions');
   assert.equal(en('diagnosis.skillsVerification.progress', { count: 2 }), 'Review progress (2 updates)');
+  const task = 'invoke_agent build';
+  const faults = 'SKILL规则冲突\n自定义故障模式（skill_script_logic_error）\n选择工具错误';
+  assert.equal(zh('diagnosis.traceList.taskTooltip', { task }), `任务内容\n${task}`);
+  assert.equal(en('diagnosis.traceList.taskTooltip', { task }), `Task\n${task}`);
+  assert.equal(zh('diagnosis.traceList.summaryTooltip', { faults }), `故障摘要\n${faults}`);
+  assert.equal(en('diagnosis.traceList.summaryTooltip', { faults }), `Summary\n${faults}`);
 });
 
 test('interpolates Harbor reliability labels in both languages', () => {

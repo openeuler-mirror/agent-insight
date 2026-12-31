@@ -64,9 +64,8 @@ import { createDeviceLifecycleMock } from '../../../../packages/core/foundation/
 import { createStoredDeviceLifecycle } from '../../../../packages/core/foundation/device-management/adapters/device-lifecycle-storage';
 import { createDebugWorkbenchController } from '../controllers/diagnosis/debug-workbench';
 import { createDebugWorkbenchMock } from '../../../../packages/core/diagnosis/adapters/debug-workbench-mock';
-import { createEvaluationConfigurationController } from '../controllers/evaluation/evaluation-configuration';
-import { createEvaluationConfigurationMock } from '../../../../packages/core/evaluation/adapters/evaluation-configuration-mock';
-import { createEvaluationConfiguration } from '../../../../packages/core/evaluation/application/evaluation-configuration';
+import { createPostgresConfigurationReparse } from '../../../../packages/core/evaluation/adapters/evaluation-configuration-reparse-postgresql';
+import { createConfigurationReparseWorker } from '../../../../packages/core/evaluation/application/evaluation-configuration-reparse';
 import { createEvaluationConfigurationPostgresql } from '../../../../packages/core/evaluation/adapters/evaluation-configuration-postgresql';
 import { createSpecializedEvaluationController } from '../controllers/evaluation/specialized-evaluation';
 import { createSpecializedEvaluationMock } from '../../../../packages/core/evaluation/adapters/specialized-evaluation-mock';
@@ -791,20 +790,9 @@ const nativeTrajectory = createNativeTrajectory({
 const trajectory = mockStandaloneTrajectory ? createTrajectoryEvaluationMock() : nativeTrajectory.standalone;
 const trajectoryController = createTrajectoryEvaluationController(trajectory, authorize, maxEvaluationBodyBytes);
 const trajectoryExperiment = mockExperimentTrajectory ? createTrajectoryExperimentMock() : nativeTrajectory.experiments;
-const nativeEvaluationConfiguration = createEvaluationConfiguration(createEvaluationConfigurationPostgresql(runner), reporter, {
-  canBackfillAll: context => projectAdmin(context.principalId),
-  completeText: async (context, prompt) => (await completeWorkspaceText(context, prompt))?.text,
-  leaseMs,
-  async readSkillActions(context, name, version) {
-    const selected = version ?? (await nativeSkillCatalog.getSkill(context, name)).activeVersion;
-    const parsed = await nativeSkillCatalog.getFlow(context, name, selected);
-    return parsed.parsed ? parsed.flow.steps.map(step => step.description || step.name) : [];
-  },
-});
+const storedEvaluationConfiguration = createEvaluationConfigurationPostgresql(runner);
 const evaluationConfiguration = process.env.EVALUATION_CONFIGURATION_MOCK === '1'
-  ? createEvaluationConfigurationMock({ reporter }) : nativeEvaluationConfiguration;
-const evaluationConfigurationController = createEvaluationConfigurationController(evaluationConfiguration, authorize, maxEvaluationBodyBytes,
-  createDocumentParser(undefined, 512 * 1024));
+  ? { async list() { return []; } } : storedEvaluationConfiguration;
 const externalScores = createExternalScoreImports(runner);
 const evaluationTaskRecords = createEvaluationTaskRecords(runner,
   kind => kind === diagnosisOptimizationKind ? 'skill-optimization' : 'evaluation-task');
@@ -1102,7 +1090,7 @@ const specializedController = specialized ? createSpecializedEvaluationControlle
 const modelBenchmarkGenerationController = !benchmarkMockEnabled ? createSkillBenchmarkGenerationController(
   createSkillBenchmarkGenerator(async (context, name, version) => nativeSkillCatalog.getVersion(context, name,
     version ?? (await nativeSkillCatalog.getSkill(context, name)).activeVersion, false), completeWorkspaceText,
-  createEvaluationConfigurationPostgresql(runner), builtinSkills.evaluation), authorize, maxEvaluationBodyBytes,
+  storedEvaluationConfiguration, builtinSkills.evaluation), authorize, maxEvaluationBodyBytes,
 ) : undefined;
 const recordedBatch = createRecordedBatch({ records: createRecordedBatchPostgresql(runner), readTrace: service.getTraceDetail,
   datasets, runtimes, artifacts, registry: evaluators, reporter, leaseMs, freezeTrace: service.freeze,
@@ -1406,7 +1394,6 @@ const server = createServer((req, res) => {
       if (await customEvaluatorController(req, res, url, requestId)) return;
       if (await qualityInsightController(req, res, url, requestId)) return;
       if (datasetGenerationController && await datasetGenerationController(req, res, url, requestId)) return;
-      if (await evaluationConfigurationController(req, res, url, requestId)) return;
       if (await traceBackflowController(req, res, url, requestId)) return;
       if (await externalScoreImportsController(req, res, url, requestId)) return;
       if (evaluationRequestsController && await evaluationRequestsController(req, res, url, requestId)) return;
@@ -1563,7 +1550,19 @@ scheduleWorker('trace-deletion', 'observation-deletion-worker', traceDeletion.wo
 scheduleWorker('experiment-retry', 'evaluation-worker', experimentRetries.workOnce);
 for (const worker of diagnosisServices.workers) scheduleWorker('diagnosis', worker.name, worker.run);
 if (datasetGeneration === nativeDatasetGeneration) scheduleWorker('dataset-generation', 'dataset-generation-worker', nativeDatasetGeneration.workOnce);
-if (evaluationConfiguration === nativeEvaluationConfiguration) scheduleWorker('configuration-parse', 'evaluation-config-worker', nativeEvaluationConfiguration.workOnce);
+// Drain accepted jobs on startup and recover expired leases during the normal fallback scan.
+if (evaluationConfiguration === storedEvaluationConfiguration) {
+  const reparse = createConfigurationReparseWorker(createPostgresConfigurationReparse(runner), reporter, {
+    completeText: async (context, prompt) => (await completeWorkspaceText(context, prompt))?.text,
+    leaseMs,
+    async readSkillActions(context, name, version) {
+      const selected = version ?? (await nativeSkillCatalog.getSkill(context, name)).activeVersion;
+      const parsed = await nativeSkillCatalog.getFlow(context, name, selected);
+      return parsed.parsed ? parsed.flow.steps.map(step => step.description || step.name) : [];
+    },
+  });
+  scheduleWorker('configuration-parse', 'evaluation-config-worker', reparse.workOnce);
+}
 if (evaluationBatch === recordedBatch) scheduleWorker('recorded-batch', 'evaluation-worker', recordedBatch.workOnce);
 const harborAdditionalWorker = nativeBenchmark && wakeableWorker('benchmark-additional-evaluation-worker', nativeBenchmark.workAdditional);
 if (nativeBenchmark && harborAdditionalWorker) {

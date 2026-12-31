@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { normalizeCodexCollectorTrace, reconcileCodexCollectorSpan } from '../adapters/codex-otlp';
 import { normalizeDifyOtlpAttributes } from '../adapters/dify-otlp';
 import { normalizeAcTrailOtlpAttributes } from '../adapters/actrail-otlp';
+import { normalizeLangfuseSpan } from '../adapters/langfuse-otlp';
 import { declaredOtlpFramework, normalizeCollectorOtlpAttributes } from '../adapters/collector-otlp-attributes';
 import { normalizeLegacyBenchmarkSpans } from '../adapters/harbor-benchmark-otlp';
 import { normalizeJiuwenRoot, normalizeJiuwenSkillLoad, normalizeReportedJiuwenSpan, withoutJiuwenHttpTraces } from '../adapters/jiuwen-otlp';
@@ -107,7 +108,7 @@ export function parseOtlp(input: unknown, allowEmpty = false): ObservationSpan[]
         const code = span.status == null ? undefined : object(span.status).code;
         if (code === 2 || code === 'STATUS_CODE_ERROR' || code === 'ERROR') values['otel.status_code'] = 'ERROR';
         return normalizeJiuwenRoot(
-          parseSpan({ ...span, parentSpanId: span.parentSpanId || undefined }, name, values), attributesFromResource);
+          normalizeLangfuseSpan(parseSpan({ ...span, parentSpanId: span.parentSpanId || undefined }, name, values)), attributesFromResource);
       });
     });
   });

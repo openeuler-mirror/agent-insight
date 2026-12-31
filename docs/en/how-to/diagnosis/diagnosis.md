@@ -7,7 +7,7 @@
 | Question | Start here |
 | --- | --- |
 | Where did the run fail? | Open a trace and select **Diagnose** |
-| Did the Agent follow the Skill instructions? | In Trace details, open **Execution evidence** → **Fault diagnosis** → **Skills step review** |
+| Did the Agent follow the Skill instructions? | In Trace details, open **Skills** → **Skills step review** |
 | Why was a score reduced? | Open the experiment case, inspect scoring evidence and use its diagnosis action when available |
 | Where is my report? | Filter **Fault diagnosis** by Agent, result, time and platform. Return to the source experiment for case reports |
 

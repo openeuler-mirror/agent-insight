@@ -123,6 +123,15 @@ export const latestSpanSql = `argMax(span_json,tuple(
       JSONExtractString(span_json,'attributes','traceStatus') != 'running'),
     tuple(toUInt64(0), true)), sequence_id))`;
 
+export const summarySpansSql = `SELECT toString(trace_id) AS trace_key, toString(span_id) AS span_key,
+             ${latestSpanSql} AS latest
+      FROM observation_spans
+      WHERE project_id = {project:String}
+        AND (toString(trace_id), receipt_id) IN (SELECT trace_id, receipt_id FROM published)
+        AND (toString(trace_id), toString(span_id)) NOT IN (SELECT trace_id, span_id FROM deletions)
+        AND toString(trace_id) NOT IN (SELECT trace_id FROM deletions WHERE span_id = '')
+      GROUP BY trace_key, span_key`;
+
 export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' | 'indexOfAssumeSorted' = 'indexOf') {
   // On 24.8 a lambda capturing an array copies it once per span. Number the unique
   // keys first, then look up all parents together. Unknown keys get ranks > N.
@@ -136,20 +145,14 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
     : "arrayReduceInRanges('any',arrayMap(i -> tuple(toInt64(i),toUInt64(i!=0)),indices),indices)";
   return `WITH
     committed AS (
-      SELECT toString(trace_id) AS trace_key, toString(span_id) AS span_key,
-             ${latestSpanSql} AS latest
-      FROM observation_spans
-      WHERE project_id = {project:String}
-        AND (toString(trace_id), receipt_id) IN (SELECT trace_id, receipt_id FROM published)
-        AND (toString(trace_id), toString(span_id)) NOT IN (SELECT trace_id, span_id FROM deletions)
-        AND toString(trace_id) NOT IN (SELECT trace_id FROM deletions WHERE span_id = '')
-      GROUP BY trace_key, span_key
+      ${summarySpansSql}
     ),
     spans AS (
-      SELECT trace_key, span_key, JSONExtractString(latest, 'parentSpanId') AS parent_key,
+      SELECT committed.trace_key AS trace_key, committed.span_key AS span_key, JSONExtractString(latest, 'parentSpanId') AS parent_key,
         toUInt64OrZero(JSONExtractString(latest, 'startTimeUnixNano')) AS start_ns,
         toUInt64OrNull(JSONExtractString(latest, 'endTimeUnixNano')) AS end_ns,
-        JSONExtractString(latest, 'name') AS span_name, JSONExtractRaw(latest, 'attributes') AS attributes,
+        JSONExtractString(latest, 'name') AS span_name,
+        if(empty(ifNull(normalized.attributes_json, '')), JSONExtractRaw(latest, 'attributes'), normalized.attributes_json) AS attributes,
         (JSONType(attributes,'executionId') = 'String' OR JSONExtractString(attributes, 'kind') = 'agent'
           OR JSONExtractString(attributes, 'gen_ai.operation.name') IN ('invoke_agent','create_agent','execute_agent'))
           AND NOT ${jiuwenProcessAgentStepSql('attributes', 'span_name', 'parent_key')}
@@ -159,7 +162,8 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
               OR (JSONExtractString(attributes, 'openjiuwen.execution.subject.id') != ''
                 AND JSONHas(attributes, 'deepagent.task.iteration')))
           ) AS is_agent
-      FROM committed
+      FROM committed LEFT ANY JOIN langfuse_summary_attributes AS normalized
+        ON committed.trace_key=normalized.trace_key AND committed.span_key=normalized.span_key
     ),
     grouped AS (
       SELECT trace_key,
@@ -280,6 +284,10 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
           coalesce(${sumKnown(legacyHarborModels, harborTokenUsage('s.6'))}, ${harborTokenUsage('attributes')}), NULL) AS harbor_tokens,
         coalesce(${number('inputTokens','gen_ai.usage.input_tokens')}, ${sumKnown(modelSpans,value('gen_ai.usage.input_tokens'))}) AS input_tokens,
         coalesce(${number('outputTokens','gen_ai.usage.output_tokens')}, ${sumKnown(modelSpans,value('gen_ai.usage.output_tokens'))}) AS output_tokens,
+        if(arrayExists(s -> notEmpty(${attribute('langfuse.observation.type','s.6')}),language_spans),
+          ${sumKnown(modelSpans,`coalesce(${value('gen_ai.usage.total_tokens')},
+            if(${value('gen_ai.usage.input_tokens')} IS NULL AND ${value('gen_ai.usage.output_tokens')} IS NULL,NULL,
+              coalesce(${value('gen_ai.usage.input_tokens')},0)+coalesce(${value('gen_ai.usage.output_tokens')},0)))`)},NULL) AS langfuse_tokens,
         coalesce(${number('cost','gen_ai.usage.cost')}, ${sumKnown(modelSpans,`coalesce(${value('cost')},${value('gen_ai.usage.cost')})`)}) AS total_cost,
         if(is_log_timing, if(log_timing.4 OR log_timing.2>0,
           toFloat64(log_timing.3 + if(log_timing.2>0, log_timing.2-log_timing.1, 0)) / 1000000, NULL),
@@ -331,7 +339,7 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
         coalesce(overlay.label,${attributePresent('label')}) AS label,
         coalesce(${text(...model)}, if(length(derived_models)=1, derived_models[1],NULL)) AS model_name,
         latency_ms, ${sumKnown(modelSpans,spanDuration('s'))} AS model_ms, ${sumKnown(toolSpans,spanDuration('s'))} AS tool_ms,
-        input_tokens, output_tokens, coalesce(harbor_tokens, ${number('tokens','gen_ai.usage.total_tokens')},
+        input_tokens, output_tokens, coalesce(harbor_tokens, langfuse_tokens, ${number('tokens','gen_ai.usage.total_tokens')},
           if(input_tokens IS NULL AND output_tokens IS NULL,NULL,coalesce(input_tokens,0)+coalesce(output_tokens,0))) AS tokens,
         total_cost, coalesce(if(derive_tool_counts,NULL,reported_tool_count), toFloat64(length(${toolSpans}))) AS tool_count,
         coalesce(if(derive_tool_counts,NULL,reported_tool_errors),arrayCount(s -> ${attribute('otel.status_code','s.6')}='ERROR'
@@ -352,6 +360,8 @@ export function executionFactsSql(includeSubagents: boolean, lookup: 'indexOf' |
           ${spanDuration('s')},${attribute('otel.status_code','s.6')}='ERROR' OR ${attribute('status','s.6')}='error'),${toolSpans}) AS tools,
         ${text('faultType')} AS fault_type, ${text('faultSeverity')} AS fault_severity,
         if(JSONType(attributes,'faultRecovered') = 'Bool', JSONExtractBool(attributes,'faultRecovered'), NULL) AS fault_recovered,
+        isNotNull(${attributePresent('query')}) AS langfuse_has_query,
+        isNotNull(${attributePresent('finalResult')}) AS langfuse_has_answer,
         root_key AS root_span_id
       FROM timing
       LEFT ANY JOIN overlays AS overlay ON timing.execution_key=overlay.execution_id

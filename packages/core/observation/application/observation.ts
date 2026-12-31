@@ -24,6 +24,7 @@ import { canonicalObservationJson, parseNormalizedSpans, parseOtlp, parseTraceIm
 import { decodeOtlpWire } from '../adapters/otlp-wire';
 import { jiuwenSkillForSnapshot, jiuwenSkillProjection, jiuwenTeamCompletion, normalizeJiuwenTrajectorySpan, presentJiuwenProcessRoot, projectJiuwenAgents, projectJiuwenRoot } from '../adapters/jiuwen-otlp';
 import { benchmarkConversationFramework, benchmarkPromptFromSpans, normalizeLegacyBenchmarkSpans } from '../adapters/harbor-benchmark-otlp';
+import { hasLangfuseRootUser, isLangfuseSpan, projectLangfuseTrace } from '../adapters/langfuse-otlp';
 import { observationError } from '../validation/observation-errors';
 import { traceRevision } from './trace-revision';
 import type { PrepareIndexedSummary, SummaryBasis } from '../interfaces/internal/trace-summary-projection';
@@ -93,15 +94,19 @@ function summarize(traceId: string, spans: readonly ObservationSpan[], revision:
     name: visible?.name ?? traceId, status, rootSpanId: visible?.spanId, ...(latencyMs !== undefined && { latencyMs }) };
 }
 
-function benchmarkUserSpan(spans: readonly ObservationSpan[], rootSpanId: string | undefined, indexedPrompt?: string | null) {
+function displayUserSpan(spans: readonly ObservationSpan[], rootSpanId: string | undefined, indexedPrompt?: string | null) {
   const root = spans.find(span => span.spanId === rootSpanId);
   const framework = root && benchmarkConversationFramework(root);
-  if (!root || !framework || spans.some(span => span.attributes.role === 'user' || span.attributes.trace_kind === 'user')) return;
-  const prompt = indexedPrompt === undefined ? benchmarkPromptFromSpans(root, spans, framework) : indexedPrompt;
-  if (!prompt) return;
+  if (!root) return;
+  const langfuse = isLangfuseSpan(root);
+  if (langfuse ? hasLangfuseRootUser(spans, root.spanId)
+    : spans.some(span => span.attributes.role === 'user' || span.attributes.trace_kind === 'user')) return;
+  const prompt = langfuse ? root.attributes.query :
+    framework ? indexedPrompt === undefined ? benchmarkPromptFromSpans(root, spans, framework) : indexedPrompt : undefined;
+  if (typeof prompt !== 'string' || !prompt.trim()) return;
   return {
     traceId: root.traceId,
-    spanId: createHash('sha256').update(`harbor-user:${root.traceId}:${root.spanId}`).digest('hex').slice(0, 16),
+    spanId: createHash('sha256').update(`${langfuse ? 'langfuse' : 'harbor'}-user:${root.traceId}:${root.spanId}`).digest('hex').slice(0, 16),
     parentSpanId: root.spanId,
     startTimeUnixNano: root.startTimeUnixNano,
     name: 'user',
@@ -256,7 +261,7 @@ export function createObservation(
     }
     const available = projectSession(projectJiuwenRoot(normalizeLegacyBenchmarkSpans(withoutDeletedSpans(indexed, mask)).map(normalizeJiuwenTrajectorySpan)));
     const rawSummary = summarize(traceId, available, traceRevision(receiptIds, [...mask]));
-    const { spans, rootSpanId, added } = presentTraceSpans(available, rawSummary.rootSpanId);
+    const { spans, rootSpanId, added } = presentTraceSpans(projectLangfuseTrace(available), rawSummary.rootSpanId);
     const summary = { ...rawSummary, rootSpanId, spanCount: rawSummary.spanCount + added };
     const indexing = batches.some(batch => batch.state !== 'indexed' && batch.state !== 'failed');
     const owners = new Set(batches.filter(batch => batch.state === 'indexed').map(batch => batch.principal_id));
@@ -304,9 +309,10 @@ export function createObservation(
     const nextSpanCursor = result.spans.length > page.limit && last
       ? Buffer.from(JSON.stringify([traceId, revision, last.startTimeUnixNano, last.spanId])).toString('base64url')
       : undefined;
-    const presented = presentTraceSpans(rows, rawSummary.rootSpanId, result.jiuwenStructure, result.logStructure, page.focus);
+    const presented = presentTraceSpans(projectLangfuseTrace(rows, result.langfuseSummary), rawSummary.rootSpanId, result.jiuwenStructure, result.logStructure, page.focus);
     const { rootSpanId, added } = presented;
-    const user = after ? undefined : benchmarkUserSpan(presented.spans, rootSpanId, result.benchmarkUserPrompt);
+    const user = after || result.langfuseSummary?.hasUserSpan ? undefined
+      : displayUserSpan(presented.spans, rootSpanId, result.benchmarkUserPrompt);
     const spans = presented.spans;
     const summary = { ...rawSummary, rootSpanId, spanCount: result.count + added };
     return { ...summary, trace: summary, spans, nextSpanCursor, summaryTokens: result.tokens,
@@ -382,7 +388,7 @@ export function createObservation(
       if (mask.has('')) return [];
       const spans = projectSession(projectJiuwenRoot(normalizeLegacyBenchmarkSpans(withoutDeletedSpans(byTrace.get(id) ?? [], mask)).map(normalizeJiuwenTrajectorySpan)));
       const trace = summarize(id, spans, traceRevision(groups.get(id)!, [...mask]));
-      return [{ trace, spans }];
+      return [{ trace, spans: projectLangfuseTrace(spans) }];
     }),
       nextCursor: groups.size > limit ? traceIds.at(-1) : undefined };
   }
@@ -558,7 +564,7 @@ export function createObservation(
     async getTraceDetail(context, traceId, executionSpanId) {
       const { detail, mask } = await loadDetail(context, traceId);
       if (executionSpanId !== undefined) return scopedDetail(detail, executionSpanId);
-      const user = benchmarkUserSpan(detail.spans, detail.rootSpanId);
+      const user = displayUserSpan(detail.spans, detail.rootSpanId);
       return user && !mask.has(user.spanId) ? { ...detail, displayUserSpan: user } : detail;
     },
     getTraceSpanPage,

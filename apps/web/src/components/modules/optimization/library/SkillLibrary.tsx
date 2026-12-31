@@ -558,7 +558,7 @@ function SkillVersionUsage({ version, result }: { version: number; result: Retur
   const { localeTag, t } = useI18n();
   const item = result?.data?.versions.find(row => row.version === version);
   return <section className="space-y-2 rounded-md border border-border p-4 text-sm">
-    <h2 className="font-medium">v{version}{' ' + t('skills.skillLibrary.usage')}</h2>
+    <h2 className="font-medium">{t('skills.skillLibrary.versionUsage', { version })}</h2>
     <InsightReadState state={result} loading={t('skills.skillLibrary.loadingVersionUsage')} />
     {result?.data && !item && <p className="text-foreground-muted">{t('skills.skillLibrary.thisVersionHasNoUsageStatistics')}</p>}
     {item && <>
@@ -775,8 +775,6 @@ function SkillCatalogDrawer({ projectId, selection, close, changed, removed }: {
               calls7d={usage?.data?.versions.find(item => item.version === selected)?.usage.calls7d}
               onViewContent={() => setTab('content')} onViewVersions={() => setTab('versions')} />
             <SkillFlowPanel key={'flow-' + selected} projectId={projectId} name={name} version={selected} onViewContent={() => setTab('content')} />
-            <SkillVersionUsage version={selected} result={usage} />
-            {skill.canManage && <SkillBenchmarkGeneration key={'benchmark-' + selected} projectId={projectId} name={name} version={selected} />}
           </>}
           {tab === 'versions' && <SkillCatalogVersionComparison projectId={projectId} skill={skill} selected={selected} select={setVersion}
             statistics={usage?.data?.versions}

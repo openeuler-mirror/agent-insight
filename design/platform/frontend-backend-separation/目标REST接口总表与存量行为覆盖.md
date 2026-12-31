@@ -8,6 +8,8 @@
 
 Goal Plus 的专用观测、快照上报和安装变体已停用。通用 Trace、OTLP 和协作接口继续提供服务，已有快照派生的关系可通过协作图查看。
 
+独立评测配置页和配置管理接口已下线。历史配置仍可供 Trace 重评和灰度任务读取，Skill 生成的基准样本继续按账号保存。
+
 > **Skill 接口现状**　旧工作台和旧版优化对话已停用。`/skill-workbench` 页面跳转到 `/skill-opt`。生成会话仅由 [Skill 生成](../../../apps/server/rest-interfaces/optimization/skill-workflows.openapi.json) 使用。正式版本的静态检查、触发评测集、实验和轨迹分析见 [Skill 评测](../../../apps/server/rest-interfaces/evaluation/workbench-evaluation.openapi.json)，优化点生成候选和复测见 [优化](../../../apps/server/rest-interfaces/optimization/optimization.openapi.json)，下载、确认和发布见 [候选管理](../../../apps/server/rest-interfaces/optimization/skill-candidates.openapi.json)。这些接口中保留的 `skill-workbench/skills` 路径仍在使用。页面迁移进度中的旧版操作和测试统计仅作历史记录。
 
 ## URL 规则
@@ -544,7 +546,7 @@ flowchart TD
 
 ## 页面迁移进度
 
-以归档中的 57 个旧页面路由为基线。`/skill-eval/_batch` 是 Next.js 私有目录，批量评测行为计入专项评测。推理基础设施、Token 与任务分析及 Agent 运行时管理已下线，保留 59 个页面路由。下表列出保留的新版能力。REST 服务接入状态见下方核对表。
+以归档中的 57 个旧页面路由为基线。`/skill-eval/_batch` 是 Next.js 私有目录，批量评测行为计入专项评测。推理基础设施、Token 与任务分析及 Agent 运行时管理已下线，当前保留 55 个页面路由。下表列出保留的新版能力。REST 服务接入状态见下方核对表。
 
 清理后在 Chrome 中用中英文打开全部保留页面。浏览器实测 Trace 导入导出、PDF 解析、批评测、设备实验、工作台 A/B 与静态评测、版本预览、独立账号登录和密码变更。隔离 PostgreSQL + ClickHouse 的 16 个系统测试套件共 50 项通过，含退役接口 404、OTLP 指标归档和跨实例读写。
 
@@ -664,7 +666,7 @@ flowchart TD
 | 模块 | 已接入的真实能力 | 仍待迁移或验证 |
 | --- | --- | --- |
 | 观测 | Trace 查询、导出、标签和看板。RAS 事件去重回查，OTLP 日志和指标归档，Langfuse JSON 或 gzip 接收。框架交互入库、OpenCode 会话结束、Claude 上下文补充，以及协作事件、会话绑定和证据跳转。任务文本、标签与用户反馈按调用者保存。Goal Plus 快照支持去重、版本回放保护和同一提交身份的 Trace 关联。已激活的上传 Skill 有真实下载清单。 | 推理采集源与历史查询、服务端 OpenCode 目录同步、采集模型代理。删除和最终结果重评需要处理相关数据及索引。 |
-| 评测 | 普通和可靠性评测集版本、普通实验按原评测集版本和 Trace 复测、实验评论和人工评分、评估器目录版本、手工评测配置、Trace 草稿与回流。已有 Trace 的批量任务走真实评估器。Benchmark 支持登记设备执行、产物回传、评分及报告。独立和实验式轨迹评测支持保存证据、按版本配对、使用真实模型评分和跨实例状态查询。工作台内嵌用例评测使用注册评估器，可运行固定 Skill 快照。Watch Mode 自动评分已入库的匹配 Trace。 | Benchmark 样本自动生成、官方 Benchmark 运行环境、数据集批量执行、工作台触发分析和 A/B 专项评测、质量报告、自定义轨迹评估器、Skill 关键动作提取及语义匹配。 |
+| 评测 | 普通和可靠性评测集版本、普通实验按原评测集版本和 Trace 复测、实验评论和人工评分、评估器目录版本、Trace 草稿与回流。已有 Trace 的批量任务走真实评估器。Benchmark 支持登记设备执行、产物回传、评分及报告。独立和实验式轨迹评测支持保存证据、按版本配对、使用真实模型评分和跨实例状态查询。工作台内嵌用例评测使用注册评估器，可运行固定 Skill 快照。Watch Mode 自动评分已入库的匹配 Trace。 | Benchmark 样本自动生成、官方 Benchmark 运行环境、数据集批量执行、工作台触发分析和 A/B 专项评测、质量报告、自定义轨迹评估器、Skill 关键动作提取及语义匹配。 |
 | 诊断 | 规则诊断检查已保存的 Trace，保存报告。普通实验用例可预览原评分并诊断所选 Trace。Agent 调试可以读 Span 和 RAS 证据。执行诊断对话读取已索引的证据和先前消息，模型回复入库后返回，换实例可续问或重放。 | 专用 RAG Chunk 分析和 Benchmark 用例诊断需对应适配。 |
 | 优化 | Skill 上传、版本、ZIP、流程图、外部验证和激活。Skill 生成支持真实模型、会话、附件和发布。按调用者读取已索引 Trace 的版本统计。工作台支持静态问题修复和复测。独立 Skill 优化保存会话、计划和 AI 草稿，采纳后在同一事务激活新版本并清空草稿。 | 通用候选的评测问题归并、同配置 Agent 行为复测、工作台通用候选同步和企业 Skill 同步。 |
 | 平台及设备 | 快速开始、模型配置、价格和用量。安装令牌、设备登记、能力回报和 RAS 配置投递及回执。独立部署可启用本地账号、密码会话、权限校验和项目成员读取。 | 组织账号与 IAM、任务模型代理、故障注入运行器、Agent 交互问答和授权，以及实际安装和 RAS 运行时重载验收。 |
@@ -703,7 +705,7 @@ Benchmark 每台设备同时运行一个用例。取消会阻止迟到的结果�
 | 模块 | 关闭 Mock 可用的操作 | 验收重点 |
 | --- | --- | --- |
 | 观测 | Goal Plus 快照、来源、目标及运行查询和重新关联。Skill 清单按调用者列出实际激活版本及固定版本下载地址。 | 双实例验证快照重复和旧版本回放、源身份冲突、关联的 Trace 及协作关系回读、未授权请求及版本切换。Goal Plus 的预检已有通用处理，复验后更正其契约状态。 |
-| 评测 | 从 Trace 生成、查询和删除派生评测集，导入外部 Skill 分数，读取已保存的静态评测记录。质量报告读取实际指标及已保存的轨迹评分。评测配置支持重新解析和路由补齐，普通实验可重跑用例或重算有固定输出的单项评分。 | 验证跨实例读回、有效的 0 分、质量明细与轨迹结果关联、模型超时、任务接管和迟到结果拦截。重算单项时读原实验固定的证据，保留其他结果及人工评分。 |
+| 评测 | 从 Trace 生成、查询和删除派生评测集，导入外部 Skill 分数，读取已保存的静态评测记录。质量报告读取实际指标及已保存的轨迹评分。普通实验可重跑用例或重算有固定输出的单项评分。 | 验证跨实例读回、有效的 0 分、质量明细与轨迹结果关联、模型超时、任务接管和迟到结果拦截。重算单项时读原实验固定的证据，保留其他结果及人工评分。 |
 | 诊断 | 创建和读取主 Agent 或子 Agent 的执行诊断会话。仅使用所属 Span，模型答复保存后通过 SSE 返回。 | 同一幂等键的重放、变更请求冲突、非法 Span 拒绝和跨实例读取历史。 |
 | 优化 | 独立 Skill 会话、静态检查优化点、计划、模型草稿和草稿采纳。 | 采纳在同一事务激活新版本、清除草稿并保留消息。并发采纳只产生一个版本。通用候选复测及实验问题聚合继续列在契约上。 |
 | 平台及设备 | 独立账号登录、首登改密、更新和停用账号、项目权限与成员读取。 | 验证普通成员隔离、跨实例会话撤销、并发改密和稳定分页。 |
@@ -739,7 +741,7 @@ Benchmark 每台设备同时运行一个用例。取消会阻止迟到的结果�
 | 实验与批量评测 | 普通实验可选择登记的 OpenCode 设备及其上报模型。批量评测支持固定评测集版本、执行所选用例、保存输出、自动打分和仅重评。 |
 | 轨迹评测 | 独立和实验式评测均可选用已发布的自定义 LLM 评估器，追加沿用同一版本。 |
 | 工作台 A/B | 选择固定的 Skill 版本、评测集用例或已有 Trace 的输入。分别运行和评分，沿用普通实验报告及单侧用例重跑。 |
-| 观测与评测配置 | Trace、指标和 Langfuse 接收 OTLP Protobuf。修改最终结果同时登记重评任务，原始 Trace 保留。评测配置可提取 PDF 文本。 |
+| 观测与重评 | Trace、指标和 Langfuse 接收 OTLP Protobuf。修改最终结果同时登记重评任务，原始 Trace 保留。 |
 | Benchmark | 子用例诊断读取已保存的真实评分和产物，报告支持静态 HTML 预览及原件下载。 |
 | 平台就绪 | 新增 `GET /ready` 检查两库及所需表，`GET /health` 用于进程存活检查。部署时由单个进程先执行迁移。 |
 
@@ -823,11 +825,6 @@ flowchart LR
 | 页面/平台 · 观测 | `GET /v1/projects/{projectId}/observation/observation-data` | `GET /api/observe/data` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/fault/page.tsx#L263) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/observe/data/route.ts#L233) | 建议的新地址 · 保留当前综合读取能力，先核对筛选、归属和各视图，再决定能否全部迁入 traces。 · [已有实现](../../../apps/server/rest-interfaces/observation/fault-history.openapi.json) |
 | 页面/平台 · 观测 | `GET /v1/projects/{projectId}/observation/traces` | 新增能力 | 契约稿 · TraceService_listTraces · 200 · [已有实现](../../../apps/server/rest-interfaces/observation/observation.openapi.json) |
 | 页面/平台 · 观测 | `POST /v1/projects/{projectId}/observation/traces/{traceId}/snapshots` | 新增能力 | 契约稿 · TraceService_freeze · 201 · [已有实现](../../../apps/server/rest-interfaces/observation/observation.openapi.json) |
-| 页面/平台 · 评测 | `GET /v1/projects/{projectId}/evaluation/config` | `GET /api/eval/config` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/eval/config/route.ts#L57) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/evaluation/evaluation-config.openapi.json) |
-| 页面/平台 · 评测 | `POST /v1/projects/{projectId}/evaluation/config` | `POST /api/eval/config` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/eval/config/route.ts#L69) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/evaluation/evaluation-config.openapi.json) |
-| 页面/平台 · 评测 | `POST /v1/projects/{projectId}/evaluation/config/backfill-routing` | `POST /api/eval/config/backfill-routing` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/eval/config/backfill-routing/route.ts#L54) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/evaluation/evaluation-config.openapi.json) |
-| 页面/平台 · 评测 | `POST /v1/projects/{projectId}/evaluation/config/create` | `POST /api/eval/config/create` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/eval/config/create/route.ts#L380) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/evaluation/evaluation-config.openapi.json) |
-| 页面/平台 · 评测 | `POST /v1/projects/{projectId}/evaluation/config/reparse` | `POST /api/eval/config/reparse` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/eval/config/reparse/route.ts#L289) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/evaluation/evaluation-config.openapi.json) |
 | 页面/平台 · 评测 | `POST /v1/projects/{projectId}/evaluation/result-imports` | `POST /api/eval/evaluation` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/eval/evaluation/route.ts#L32) | 导入外部给出的 Skill 分数 · [已有实现](../../../apps/server/rest-interfaces/evaluation/evaluation-requests.openapi.json) |
 | 页面/平台 · 评测 | `POST /v1/projects/{projectId}/evaluation/jobs` [契约](../../../apps/server/rest-interfaces/evaluation/evaluation-requests.openapi.json) | `POST /api/eval/rejudge` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/eval/rejudge/route.ts#L24) | 合并 · Trace 详情按 trace_rejudge 模式提交，按作业编号读取状态与结果 |
 | 页面/平台 · 平台基础服务 | `GET /v1/projects/{projectId}/platform/model-config` | `GET /api/eval/settings` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skill-eval/trigger/%5BskillName%5D/page.tsx#L252) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/eval/settings/route.ts#L23) | 迁移路径，保留业务行为 · [已有实现](../../../apps/server/rest-interfaces/foundation/model-config/model-config.openapi.json) |
@@ -876,7 +873,6 @@ flowchart LR
 | 页面/平台 · 评测 | `DELETE /v1/projects/{projectId}/evaluation/datasets/{datasetId}/generation` | `DELETE /api/agent-datasets/[id]/generation` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/TraceDatasetFlow.tsx#L87) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/agent-datasets/%5Bid%5D/generation/route.ts#L26) | 建议的新地址 · 评测集与生成任务；保留 Case、数据来源及共享资产的访问规则。 · [已接真实实现](../../../apps/server/rest-interfaces/evaluation/dataset-generation.openapi.json) |
 | 页面/平台 · 评测 | `GET /v1/projects/{projectId}/evaluation/datasets/{datasetId}/generation` | `GET /api/agent-datasets/[id]/generation` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/AgentDatasetCenter.tsx#L379) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/agent-datasets/%5Bid%5D/generation/route.ts#L21) | 建议的新地址 · 评测集与生成任务；保留 Case、数据来源及共享资产的访问规则。 · [已接真实实现](../../../apps/server/rest-interfaces/evaluation/dataset-generation.openapi.json) |
 | 页面/平台 · 评测 | `POST /v1/projects/{projectId}/evaluation/datasets/{datasetId}/generation/cancel` | `POST /api/agent-datasets/[id]/generation/cancel` [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/agent-datasets/%5Bid%5D/generation/cancel/route.ts#L21) | 建议的新地址 · 评测集与生成任务；保留 Case、数据来源及共享资产的访问规则。 · [已接真实实现](../../../apps/server/rest-interfaces/evaluation/dataset-generation.openapi.json) |
-| 页面/平台 · 评测 | `GET /v1/projects/{projectId}/evaluation/configs/{configId}/status` | `GET /api/eval/config/status` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/skills/page.tsx#L62) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/eval/config/status/route.ts#L24) | 建议的新地址 · 按配置读取解析进度、参考答案、路由锚点与关键动作。 · [已有实现](../../../apps/server/rest-interfaces/evaluation/evaluation-config.openapi.json)；旧 check_login、check_org 分支合并至 `GET /v1/auth/login-mode` |
 | 页面/平台 · 评测 | `GET /v1/projects/{projectId}/evaluation/evaluations/{evaluationId}` | `GET /api/evaluation/[id]` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/evaluation/%5Bid%5D/page.tsx#L42) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/evaluation/%5Bid%5D/route.ts#L26) | 建议的新地址 · 历史评估详情：关联 Skill、Execution、issues 及严重度统计；不能用任务状态替代。 · [已接工作台静态评测记录](../../../apps/server/rest-interfaces/evaluation/evaluation-record.openapi.json) |
 | 页面/平台 · 评测 | `GET /v1/projects/{projectId}/evaluation/experiments` | `GET /api/experiments` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/%28main%29/experiments/page.tsx#L141) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/experiments/route.ts#L108) | 契约稿 · ListExperiments · 200 · [已有实现](../../../apps/server/rest-interfaces/evaluation/evaluation.openapi.json) |
 | 页面/平台 · 评测 | `POST /v1/projects/{projectId}/evaluation/experiments` | `POST /api/experiments` [前端](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/components/eval/ExperimentWizard.tsx#L1713) · [handler](https://atomgit.com/openeuler/agent-insight/blob/eabde5b02f69797fe7e09b446b3f178374325d82/src/app/api/experiments/route.ts#L206) | 契约稿 · ExperimentService_create · 201；契约需补 · 创建草稿；补齐已有 Trace、生成 Trace、Benchmark 就绪状态及约束。 · [已有实现](../../../apps/server/rest-interfaces/evaluation/evaluation.openapi.json) |

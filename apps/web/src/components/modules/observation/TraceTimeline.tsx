@@ -5,8 +5,8 @@ import { AlertTriangle, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDow
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/shared/ui/button';
 import { useI18n } from '@/i18n/provider';
-import { defaultTraceBranches, historyOnly, indexTraceSpans, jiuwenSkillLabel, type jiuwenTraceViews, spanPayloadText,
-  teamAgentRows, teamDispatchCount, teamTraceView, traceChildAgent, traceDescendants, traceDisplayDurationMs, traceDurationMs as durationMs, traceOwningAgent,
+import { defaultTraceBranches, historyOnly, indexTraceSpans, jiuwenSkillLabel, type jiuwenTraceViews, projectLangfuseDisplayTree, spanPayloadText,
+  teamAgentRows, teamDispatchCount, teamTraceView, traceAgentStatistics, traceChildAgent, traceDescendants, traceDisplayDurationMs, traceDurationMs as durationMs, traceOwningAgent,
   traceSpanFailed, traceSpanIsUserMessage, traceSpanName, traceSpanPayload, traceTaskIteration, traceTimelinePercent, traceTimelineRange, traceUsage } from '@/lib/modules/observation/trace-detail';
 import { traceSpawnedChild } from '@/lib/modules/observation/trace-event-detail';
 import { traceAgentContextKind } from '@/lib/modules/observation/trace-agent-detail';
@@ -111,7 +111,7 @@ export interface TraceViewState {
   scrollTop: number;
 }
 
-export function TraceTimeline({ views: agentViews, viewKey, teamLinks, index: archivedIndex, fullIndex: archivedFull, jiuwenViews, projectId, initialSpanId, spanHref, evidence, traceLatencyMs, summaryTokens,
+export function TraceTimeline({ views: agentViews, viewKey, teamLinks, index: archivedIndex, fullIndex: archivedFull, jiuwenViews, projectId, initialSpanId, spanHref, skillVerification, traceLatencyMs, summaryTokens,
   revision, loadSpanPage, spanPageLoading, spanPageError, recoveryScopes = noRecoveryScopes, recoveryArchiveComplete = false, onAgentFocus }: {
   views?: Map<string, TraceViewState>;
   teamLinks?: TeamLinks;
@@ -121,10 +121,10 @@ export function TraceTimeline({ views: agentViews, viewKey, teamLinks, index: ar
   jiuwenViews?: ReturnType<typeof jiuwenTraceViews>;
   projectId: string;
   initialSpanId?: string;
+  skillVerification?: ReactNode;
   traceLatencyMs?: number | null;
   summaryTokens?: number;
   spanHref(id: string): string;
-  evidence?: ReactNode;
   revision?: string;
   loadSpanPage?: () => void;
   spanPageLoading?: boolean;
@@ -138,6 +138,7 @@ export function TraceTimeline({ views: agentViews, viewKey, teamLinks, index: ar
     projectTraceRecovery(archivedFull, recoveryScopes, marker => traceRasName(t, marker),
       { focusedSpanId: initialSpanId, archiveComplete: recoveryArchiveComplete }),
   [archivedFull, recoveryScopes, recoveryArchiveComplete, t, initialSpanId]);
+  const [showFrameworkNodes, setShowFrameworkNodes] = useState(false);
   const sourceIndex = useMemo(() => {
     if (archivedFull === fullIndex) return archivedIndex;
     if (archivedIndex === archivedFull) return fullIndex;
@@ -153,7 +154,11 @@ export function TraceTimeline({ views: agentViews, viewKey, teamLinks, index: ar
   const views = sourceIndex === archivedIndex ? jiuwenViews : undefined;
   const compact = !!views && !(showFull ?? ((initialSpanId && !views.business.byId.has(initialSpanId)) ||
     (selectedId && !views.business.byId.has(selectedId))));
-  const index = views ? (compact ? views.business : views.full) : sourceIndex;
+  const collapsedIndex = useMemo(() => views ? sourceIndex : projectLangfuseDisplayTree(sourceIndex, initialSpanId),
+    [views, sourceIndex, initialSpanId]);
+  const index = views ? (compact ? views.business : views.full) : (showFrameworkNodes ? sourceIndex : collapsedIndex);
+  const displayFullIndex = useMemo(() => views || showFrameworkNodes ? fullIndex : projectLangfuseDisplayTree(fullIndex, initialSpanId),
+    [views, fullIndex, initialSpanId, showFrameworkNodes]);
   const [agentTab, setAgentTab] = useState<TraceAgentTab>('overview');
   const [branchState, setBranchState] = useState<Record<string, boolean>>(saved?.branchState ?? {});
   const [allExpanded, setAllExpanded] = useState<boolean | undefined>(saved?.allExpanded);
@@ -180,7 +185,8 @@ export function TraceTimeline({ views: agentViews, viewKey, teamLinks, index: ar
         slowOnly, errorsOnly, matchIndex, limit, scrollTop: rememberedScroll.current });
     }
   }, [agentViews, viewKey, selectedId, branchState, allExpanded, query, showFilters, kinds, minDuration, minTokens, slowOnly, errorsOnly, matchIndex, limit]);
-  const selected = sourceIndex.byId.get(selectedId ?? '') ?? sourceIndex.byId.get(sourceIndex.rootId ?? '');
+  const selectionIndex = views ? sourceIndex : index;
+  const selected = selectionIndex.byId.get(selectedId ?? '') ?? selectionIndex.byId.get(selectionIndex.rootId ?? '');
   const focusedAgent = traceOwningAgent(index, selected?.span.spanId);
   useEffect(() => { onAgentFocus?.(focusedAgent); }, [focusedAgent, onAgentFocus]);
   const modelEvent = useMemo(() => selected?.kind === 'model'
@@ -215,7 +221,11 @@ export function TraceTimeline({ views: agentViews, viewKey, teamLinks, index: ar
   const parentIds = useMemo(() => new Set(spanRows.map(row => row.parentId)), [spanRows]);
   const deepTree = useMemo(() => spanRows.some(row => row.depth > 4), [spanRows]);
   const spanNameCell = deepTree ? 'min-w-[min(216px,55%)] flex-1' : 'min-w-[min(160px,50%)] flex-1';
-  const counts = useMemo(() => countKinds(spanRows.map(row => index.byId.get(row.id)!)), [index, spanRows]);
+  const statistics = useMemo(() => initialSpanId ? traceAgentStatistics(fullIndex, initialSpanId) : undefined, [fullIndex, initialSpanId]);
+  const countedRows = useMemo(() => statistics?.ownOnly
+    ? spanRows.filter(row => traceOwningAgent(index, row.id) === index.rootId).map(row => index.byId.get(row.id)!)
+    : spanRows.map(row => index.byId.get(row.id)!), [index, spanRows, statistics?.ownOnly]);
+  const counts = useMemo(() => countKinds(countedRows), [countedRows]);
   const unknownModels = !counts.model && historyOnly(index.byId.get(index.rootId ?? '')?.span);
   const dispatched = useMemo(() => viewKey ? teamDispatchCount(index.items.map(row => row.span)) : undefined, [viewKey, index]);
   const taskHint = dispatched === null ? t('traceAgent.unknownTasks') : t('traceAgent.directTasks');
@@ -225,12 +235,13 @@ export function TraceTimeline({ views: agentViews, viewKey, teamLinks, index: ar
     const skill = views && (row.kind === 'skill' || row.kind === 'tool') && jiuwenSkillLabel(row.span);
     if (skill) return [[row.span.spanId, skill] as const];
     if (row.kind !== 'model') return [];
-    const children = (sourceIndex.children.get(row.span.spanId) ?? []).map(id => sourceIndex.byId.get(id)!.span);
+    const children = (selectionIndex.children.get(row.span.spanId) ?? []).map(id => selectionIndex.byId.get(id)!.span);
     const summary = traceModelSummary(row.span, children, names =>
       t('traceTree.modelCallingTools', { tools: new Intl.ListFormat(localeTag).format(names) }));
     return summary ? [[row.span.spanId, summary] as const] : [];
-  })), [index, views, sourceIndex, t, localeTag]);
-  const totals = useMemo(() => traceUsage(index.items.map(row => row.span), index.byId.get(index.rootId ?? '')?.span), [index]);
+  })), [index, views, selectionIndex, t, localeTag]);
+  const totals = useMemo(() => traceUsage((statistics?.ownOnly ? statistics.rows : index.items).map(row => row.span),
+    index.byId.get(index.rootId ?? '')?.span), [index, statistics]);
   const totalTokens = summaryTokens ?? totals.total;
   const agentTokens = useMemo(() => viewKey ? teamRowTokens(index, totalTokens) : undefined, [viewKey, index, totalTokens]);
   const activeTerm = query.trim().toLowerCase();
@@ -373,6 +384,7 @@ export function TraceTimeline({ views: agentViews, viewKey, teamLinks, index: ar
 
   return <div className="flex min-h-0 shrink-0 flex-col gap-2.5 lg:flex-1">
     <div className="flex shrink-0 flex-wrap items-center gap-3 rounded-md border border-border bg-background-secondary px-3.5 py-2 text-xs">
+      {statistics?.ownOnly && <span className="text-foreground-muted">{t('traceDetail.ownAgentStatistics')}</span>}
       <StatChip label={t('traceDetail.count.agent')} value={counts.agent} />
       <Sep />
       {statKinds.filter(value => (value !== 'chain' && value !== 'ras') || counts[value] > 0).map(value => <StatChip key={value}
@@ -430,6 +442,11 @@ export function TraceTimeline({ views: agentViews, viewKey, teamLinks, index: ar
               <X className="size-3" />
             </button>}
           </div>
+          {collapsedIndex !== sourceIndex && <Button size="sm" variant={showFrameworkNodes ? 'default' : 'outline'}
+            className="h-7 shrink-0 px-2 text-xs" aria-pressed={showFrameworkNodes}
+            onClick={() => { preservePosition(); setShowFrameworkNodes(value => !value); }}>
+            {t('traceTree.showFrameworkNodes')}
+          </Button>}
           <Button size="sm" variant={slowOnly ? 'default' : 'outline'}
             className={cn('h-7 gap-1 px-2 text-xs', slowOnly && 'border-warning bg-warning text-warning-foreground hover:bg-warning/90')}
             aria-pressed={slowOnly} onClick={() => { preservePosition(); setSlowOnly(value => !value); }}>
@@ -549,9 +566,9 @@ export function TraceTimeline({ views: agentViews, viewKey, teamLinks, index: ar
       </section>
       <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-card-border bg-card">
         {selected && (selected.kind === 'agent' || selected.span.spanId === index.rootId
-          ? <TraceAgentDetails revision={revision} teamLinks={selected.span.spanId === fullIndex.rootId ? teamLinks : undefined} key={selected.span.spanId} row={selected} index={index} fullIndex={compact ? index : fullIndex} projectId={projectId}
+          ? <TraceAgentDetails revision={revision} teamLinks={selected.span.spanId === fullIndex.rootId ? teamLinks : undefined} key={selected.span.spanId} row={selected} index={index} fullIndex={compact ? index : displayFullIndex} projectId={projectId}
               latencyMs={selected.span.spanId === index.rootId ? traceLatencyMs : undefined}
-              onSelect={select} spanHref={spanHref} evidence={evidence} preferredTab={agentTab} onTabChange={setAgentTab} nodeMarkers={nodeMarkers} />
+              onSelect={select} spanHref={spanHref} skillVerification={skillVerification} preferredTab={agentTab} onTabChange={setAgentTab} nodeMarkers={nodeMarkers} />
           : <TraceSpanDetails key={selected.span.spanId} span={selected.span} duration={formatDurationMs(durationMs(selected), localeTag)}
               source={selectedAgent(index, selected.span.spanId)?.span} modelEvent={modelEvent} spawnedChild={spawnedChild} spanHref={spanHref}
               select={spawnedChild && index.byId.has(spawnedChild.span.spanId) ? select : undefined}

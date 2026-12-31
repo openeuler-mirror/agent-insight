@@ -1,12 +1,42 @@
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import type { ErrorReporter } from '../../foundation/common/errors/app-error';
 import { ApplicationError } from '../../foundation/common/errors/runtime';
-import type { EvaluationConfiguration, WeightedEvaluationPoint } from '../interfaces/evaluation-configuration-service';
-import { modelRequired, parseRoutingSignature, routingSignaturePrompt } from './evaluation-routing-backfill';
+import type { EvaluationConfiguration, WeightedEvaluationPoint } from '../interfaces/internal/evaluation-configuration';
 import { requestError } from '../validation/evaluation-request-input';
 import type {
   ConfigurationReparseRepository, ConfigurationParseOptions, ParseClaim,
 } from '../interfaces/internal/evaluation-configuration-reparse';
+
+const modelRequired = () => requestError('EVALUATION_CONFIG_MODEL_REQUIRED', 'unavailable',
+  'Configure an evaluation model to reparse this configuration.');
+const invalidModel = () => requestError('EVALUATION_CONFIG_ROUTING_MODEL_INVALID', 'upstream-failure',
+  'The evaluation model did not provide a routing intent and anchors.');
+
+function routingSignaturePrompt(query: string) {
+  return 'Extract a routing signature for Skill benchmark matching from this query: ' + JSON.stringify(query) +
+    '\nReturn only JSON with intent (a concise canonical intent) and anchors (4–8 short technical phrases). ' +
+    'Use the query language and keep terms and constraints that change routing. Exclude incidental scenario wording.';
+}
+
+function parseRoutingSignature(response: string) {
+  const raw = response.trim();
+  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(raw);
+  let value: unknown;
+  try { value = JSON.parse(fenced?.[1] ?? raw); } catch { throw invalidModel(); }
+  if (!value || typeof value !== 'object' || !('intent' in value) || typeof value.intent !== 'string' ||
+    !('anchors' in value) || !Array.isArray(value.anchors)) throw invalidModel();
+  const intent = value.intent.trim();
+  const unique = new Map<string, string>();
+  for (const item of value.anchors) {
+    if (typeof item !== 'string') continue;
+    const anchor = item.trim();
+    const normalized = anchor.toLowerCase().replace(/[\p{P}\s]+/gu, '');
+    if (normalized && !anchor.includes('\0') && anchor.length <= 256 && !unique.has(normalized)) unique.set(normalized, anchor);
+  }
+  const anchors = [...unique.values()].slice(0, 8);
+  if (!intent || intent.includes('\0') || intent.length > 1000 || !anchors.length) throw invalidModel();
+  return { intent, anchors };
+}
 
 const invalidOutcome = () => requestError('EVALUATION_CONFIG_OUTCOME_MODEL_INVALID', 'upstream-failure',
   'The evaluation model did not provide a valid standard answer and evaluation points.');
@@ -37,7 +67,8 @@ function parseOutcome(raw: string, knownAnswer: string): { standardAnswer: strin
   return { standardAnswer, rootCauses };
 }
 
-export function createConfigurationReparse(records: ConfigurationReparseRepository, reporter: ErrorReporter, options: ConfigurationParseOptions) {
+// Only consume reparses accepted before the configuration API was retired.
+export function createConfigurationReparseWorker(records: ConfigurationReparseRepository, reporter: ErrorReporter, options: ConfigurationParseOptions) {
   async function loadActions(context: WorkspaceContext, configuration: EvaluationConfiguration) {
     if (!options.readSkillActions) return [];
     const targets = [
@@ -89,7 +120,6 @@ export function createConfigurationReparse(records: ConfigurationReparseReposito
   }
 
   return {
-    enqueue: records.enqueue,
     async workOnce(context: WorkspaceContext) {
       const claim = await records.claim(context, options.leaseMs);
       if (!claim) return false;

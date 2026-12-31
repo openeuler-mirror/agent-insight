@@ -1,12 +1,10 @@
-import { notifyWork } from '../../foundation/storage/runtime/work-notifications';
 import { registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { randomUUID } from 'node:crypto';
 import type { WorkspaceContext } from '../../foundation/common/context/call-context';
 import { defineStatement as statement } from '../../foundation/storage/runtime/statements';
 import type { TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
 import type { ConfigurationReparseRepository, ParseClaim } from '../interfaces/internal/evaluation-configuration-reparse';
-import { requestError } from '../validation/evaluation-request-input';
-import type { EvaluationConfiguration } from '../interfaces/evaluation-configuration-service';
+import type { EvaluationConfiguration } from '../interfaces/internal/evaluation-configuration';
 
 type Owner = WorkspaceContext & { owner: string };
 type Target = Owner & { id: string };
@@ -27,18 +25,9 @@ const lease = (input: Lease) => [...job(input), input.token];
 
 const readConfiguration = statement<'read', Target, ConfigRow>('read', 'evaluation.reparse.configuration',
   'SELECT config_json,document_content FROM evaluation_configurations WHERE ' + target, config);
-const lockConfiguration = statement<'lock', Target, ConfigRow>('lock', 'evaluation.reparse.lock-configuration',
-  'SELECT config_json,document_content FROM evaluation_configurations WHERE ' + target, config);
 const writeConfiguration = statement<'write', Target & { json: string; previous: string }, never>('write', 'evaluation.reparse.update-configuration',
   'UPDATE evaluation_configurations SET config_json=$5 WHERE ' + target + ' AND config_json=$6',
   input => [...config(input), input.json, input.previous]);
-const previousJob = statement<'read', Operation, { configuration_id: string }>('read', 'evaluation.reparse.receipt',
-  'SELECT configuration_id FROM evaluation_configuration_parses WHERE ' + operation, job);
-const addJob = statement<'write', Operation & { id: string }, never>('write', 'evaluation.reparse.enqueue',
-  `INSERT INTO evaluation_configuration_parses
-    (project_id,workspace_id,owner_id,operation_key,configuration_id,request_id,status)
-    VALUES ($1,$2,$3,$4,$5,$6,'pending') ON CONFLICT DO NOTHING`,
-  input => [...job(input), input.id, input.requestId]);
 const claimJob = statement<'write', WorkspaceContext & { token: string; leaseMs: number }, ClaimedRow>(
   'write', 'evaluation.reparse.claim',
   `UPDATE evaluation_configuration_parses SET status='running',lease_token=$3,
@@ -56,33 +45,10 @@ const completeJob = statement<'write', Lease & { result: 'completed' | 'failed' 
   'UPDATE evaluation_configuration_parses SET status=$6,lease_token=NULL,lease_until=NULL WHERE ' + active,
   input => [...lease(input), input.result]);
 
-const keyMismatch = () => requestError('EVALUATION_CONFIG_OPERATION_CONFLICT', 'conflict',
-  'This idempotency key belongs to a different evaluation configuration request.');
-const alreadyParsing = () => requestError('EVALUATION_CONFIG_ALREADY_PARSING', 'conflict', 'This evaluation configuration is already being parsed.');
 class LostParseLease extends Error {}
 
 export function createPostgresConfigurationReparse(runner: TransactionRunner<WorkspaceContext>): ConfigurationReparseRepository {
   const storage = registerTransactions(runner, 'workspace', 'evaluation.configuration-reparse');
-  const enqueueOperation = storage.transaction('enqueue', async (db, context, id: string, key: string) => {
-    const input = { ...context, owner: context.principalId, id, key };
-    const [previous] = await db.query(previousJob, input);
-    if (previous) {
-      if (previous.configuration_id !== id) throw keyMismatch();
-      return;
-    }
-    const [stored] = await db.lockRows(lockConfiguration, input, 'exclusive');
-    if (!stored) throw requestError('EVALUATION_CONFIG_NOT_FOUND', 'not-found', 'Evaluation configuration not found.');
-    const { error: _error, ...configuration } = JSON.parse(stored.config_json) as EvaluationConfiguration;
-    if (!(await db.execute(addJob, input)).affectedRows) {
-      const [concurrent] = await db.query(previousJob, input);
-      if (!concurrent) throw alreadyParsing();
-      if (concurrent.configuration_id !== id) throw keyMismatch();
-      return;
-    }
-    const json = JSON.stringify({ ...configuration, parseStatus: 'parsing' });
-    await db.execute(writeConfiguration, { ...input, json, previous: stored.config_json });
-    await notifyWork(db, 'configuration-parse');
-  });
   const claimOperation = storage.transaction('claim', async (db, context, leaseMs: number) => {
     const token = randomUUID();
     const [row] = (await db.execute(claimJob, { ...context, token, leaseMs })).rows;
@@ -111,7 +77,6 @@ export function createPostgresConfigurationReparse(runner: TransactionRunner<Wor
     });
 
   return {
-    enqueue: enqueueOperation,
     claim: claimOperation,
     renew: renewOperation,
     async finish(context, claim, configuration) {

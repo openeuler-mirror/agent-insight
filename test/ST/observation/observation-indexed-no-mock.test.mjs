@@ -157,6 +157,7 @@ test('ClickHouse filters Jiuwen skill_tool calls by their owning Agent', { timeo
     CREATE TABLE overlays (execution_id String, query_text Nullable(String), label Nullable(String), final_result Nullable(String),
       state Nullable(String), score Nullable(Float64)) ENGINE=Memory;
     CREATE TABLE ras_faults (task_id String) ENGINE=Memory;
+    CREATE TABLE langfuse_summary_attributes (trace_key String, span_key String, attributes_json String) ENGINE=Memory;
     INSERT INTO published VALUES ${[traceId, teamId, partialId, subagentId, pendingId, loneId, countsId].map(id => "('" + id + "', 'batch')").join(',')};
     INSERT INTO observation_spans (trace_id, span_id, span_json) VALUES ${rows.join(',')};
     ${executionFactsSql(true)}
@@ -239,6 +240,7 @@ test('ClickHouse rejects ambiguous or pending Jiuwen Skill owners', { timeout: 6
     CREATE TABLE overlays (execution_id String, query_text Nullable(String), label Nullable(String), final_result Nullable(String),
       state Nullable(String), score Nullable(Float64)) ENGINE=Memory;
     CREATE TABLE ras_faults (task_id String) ENGINE=Memory;
+    CREATE TABLE langfuse_summary_attributes (trace_key String, span_key String, attributes_json String) ENGINE=Memory;
     INSERT INTO published VALUES ${cases.map(({ traceId }) => "('" + traceId + "', 'batch')").join(',')};
     INSERT INTO observation_spans (trace_id, span_id, span_json) VALUES ${rows.join(',')};
     ${executionFactsSql(true)}
@@ -538,7 +540,7 @@ test('real observation search, shared tags and measured fleet data work on Postg
 
   const langfuse = first.origin + base + '/langfuse/api/public/otel/v1/traces';
   const gzip = gzipSync(JSON.stringify(payload));
-  const uploadLangfuse = (secret, secure = true) => fetch(langfuse, { method: 'POST', body: gzip, headers: {
+  const uploadLangfuse = (secret, secure = true, body = gzip) => fetch(langfuse, { method: 'POST', body, headers: {
     'Content-Type': 'application/json', 'Content-Encoding': 'gzip', 'X-Langfuse-Public-Key': env.OBSERVATION_LANGFUSE_PUBLIC_KEY,
     'X-Langfuse-Secret-Key': secret, ...(secure ? { 'X-Forwarded-Proto': 'https' } : {}),
   } });
@@ -861,13 +863,20 @@ test('real observation search, shared tags and measured fleet data work on Postg
     assert.equal(response.status, 404, await response.text());
   }
 
-  const outcomeResponse = await fetch(first.origin + projectBase + '/evaluation/config', {
-    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json',
-      'Idempotency-Key': 'correction-outcome-config' },
-    body: JSON.stringify({ configs: [{ datasetType: 'outcome', query: 'Annotated release evidence',
-      standardAnswer: 'The expected output.' }] }),
-  });
-  assert.equal(outcomeResponse.status, 200, await outcomeResponse.clone().text());
+  const { createPostgresWireRunner } = loadTs('../../../packages/core/foundation/storage/adapters/transactional/postgresql/session.ts', import.meta.url);
+  const { createEvaluationConfigurationPostgresql } = loadTs('../../../packages/core/evaluation/adapters/evaluation-configuration-postgresql.ts', import.meta.url);
+  const runner = createPostgresWireRunner(env.POSTGRESQL_URL);
+  try {
+    const benchmarks = createEvaluationConfigurationPostgresql(runner);
+    const owner = { projectId: project, workspaceId: project, principalId: 'observation-api', requestId: randomUUID() };
+    const generated = await benchmarks.appendGeneratedBenchmark(owner, { id: 'release-review', name: 'release-review', version: 1 }, {
+      routing: [], outcome: { query: 'Annotated release evidence', standardAnswer: 'The expected output.', keyActions: [], rootCauses: [] },
+    });
+    assert.equal(generated.created.outcome.length, 1);
+    assert.deepEqual(await benchmarks.list({ ...owner, principalId: 'another-owner' }), []);
+  } finally {
+    await runner.close();
+  }
   const graded = await annotate(first, { finalResult: 'Corrected output to be graded' });
   assert.equal(graded[0], 200, JSON.stringify(graded[1]));
   const gradedId = graded[1].record.rejudgeJobId;
@@ -1504,12 +1513,150 @@ test('real observation search, shared tags and measured fleet data work on Postg
     UPDATE span_json=replaceAll(span_json,'legacy transport','POST /api/v1/chat/completions')
     WHERE trace_id='${oldHttp}' SETTINGS mutations_sync=1`);
 
+  // Check the same records through another API instance, both before and after rebuilding the summaries.
+  const question = 'current question';
+  const answer = 'final for end user';
+  const priorMessages = [{ role: 'user', content: 'old question' }, { role: 'assistant', content: 'old answer' }];
+  const messages = [{ role: 'user', content: [{ type: 'text', text: question }] }];
+  const emptyAssistant = { role: 'assistant', content: '', tool_calls: [{ id: 'lookup' }] };
+  const langfuseCases = [
+    { input: { request: { history: priorMessages } }, model: true, modelAnswer: true, continued: true },
+    { input: question, output: { messages: [...messages, emptyAssistant] }, model: true, modelAnswer: true },
+    { input: question, output: { messages: [...messages, { role: 'assistant', content: answer }, emptyAssistant] }, model: true },
+    { model: true, fallback: true, retry: true },
+    { model: true, fallback: true, operation: 'execute_agent' },
+    { input: question, output: answer, model: true, reportedUser: 'root' },
+    { input: question, output: answer, model: true, reportedUser: 'child' },
+    { input: { messages: priorMessages }, metadata: 'langfuse.observation.metadata.input', output: answer, model: true },
+    { input: { messages: [...priorMessages, ...messages] }, metadata: 'langfuse.observation.metadata.input',
+      metadataValue: 'stale question', output: answer, model: true },
+    ...['langfuse.observation.metadata.input', 'langfuse.trace.metadata.input'].map(modelMetadata =>
+      ({ modelMetadata, model: true, modelAnswer: true })),
+    { input: question, model: true, modelAnswer: true, roleless: true },
+    { input: question, output: answer, model: true, child: true },
+    { input: question, output: answer, model: true, breakdown: { input_cache_read: 10, output: 2 } },
+    { input: question, output: answer, model: true, breakdown: { input: 10, output_reasoning: 2 } },
+    { input: question, output: answer, model: true },
+    { input: { request: { history: priorMessages, messages } }, output: { final_output: answer }, model: true },
+    { input: { messages: [...priorMessages, ...messages] }, output: answer, model: true },
+    { input: undefined, model: true, fallback: true },
+    { input: undefined, model: true, fallback: true, bridge: 'plain' },
+    { input: undefined, model: true, fallback: true, bridge: 'chain' },
+    { input: undefined, model: true, fallback: true, bridge: 'plain', earlier: true },
+    { input: undefined, model: true, bridge: 'plain', delegated: true },
+    ...['langfuse.observation.metadata.input', 'langfuse.trace.metadata.input'].map(metadata =>
+      ({ input: { request: { history: priorMessages } }, metadata, output: answer, model: true })),
+    { input: { query: question }, output: { messages: [...priorMessages, ...messages] }, model: true, modelAnswer: true },
+    { input: { query: question }, output: { messages: [...priorMessages, ...messages, { role: 'assistant', content: answer }] }, model: true },
+    { input: undefined, model: false },
+    { input: { messages: [{ role: 'system', content: 'internal instructions' }] }, model: false },
+  ].map(item => ({ ...item, id: randomUUID().replaceAll('-', '') }));
+  const langfuseSpans = langfuseCases.flatMap(item => {
+    const { id, input, output, model, metadata, bridge, earlier, delegated, operation, breakdown } = item;
+    const spans = [span(rootSpanId, 'main', undefined, 5000, [attr('langfuse.observation.type', 'agent'),
+      ...(operation ? [attr('gen_ai.operation.name', operation)] : []),
+      ...(metadata ? [attr(metadata, item.metadataValue ?? question)] : []),
+      ...(input ? [attr('langfuse.observation.input', JSON.stringify(input))] : []),
+      ...(output ? [attr('langfuse.observation.output', JSON.stringify(output))] : [])])];
+    if (item.retry) spans.push(span('b2'.repeat(8), 'failed', rootSpanId, 1000, [
+      attr('langfuse.observation.type', 'generation'), attr('langfuse.observation.level', 'ERROR')]));
+    if (item.reportedUser) {
+      // The only reported user is outside the first page and may belong to another Agent.
+      const childUser = item.reportedUser === 'child';
+      if (childUser) spans.push(span('b4'.repeat(8), 'child', rootSpanId, 3500, [attr('langfuse.observation.type', 'agent')]));
+      for (let i = 0; i < 98; i++) spans.push(span('c' + String(i).padStart(15, '0'), 'step', rootSpanId, 1000, []));
+      spans.push(span('d1'.repeat(8), 'user', childUser ? 'b4'.repeat(8) : rootSpanId, 1000,
+        [attr('role', 'user'), attr('content', childUser ? 'child private subtask' : question)]));
+    }
+    if (item.child) spans.push(span('b4'.repeat(8), 'child', rootSpanId, 3500,
+      [attr('langfuse.observation.type', 'agent'), attr('langfuse.trace.metadata.input', question)]));
+    if (earlier) spans.push(span('b2'.repeat(8), 'first', rootSpanId, 1000, [
+      attr('langfuse.observation.type', 'generation'),
+      attr('langfuse.observation.input', JSON.stringify({ messages: [{ role: 'user', content: 'internal model prompt' }] })),
+      attr('langfuse.observation.output', JSON.stringify('first intermediate'))]));
+    if (bridge) spans.push(span('b3'.repeat(8), 'bridge', rootSpanId, 4000,
+      [bridge === 'chain' ? attr('langfuse.observation.type', 'chain') : attr('bridge.name', 'invoke')]));
+    if (delegated) spans.push(span('b4'.repeat(8), 'child', spans.at(-1).spanId, 3500, [attr('gen_ai.operation.name', 'invoke_agent')]));
+    const parent = bridge || item.child ? spans.at(-1).spanId : rootSpanId;
+    const modelMessages = item.continued ? [...priorMessages, ...messages] : [{ role: 'user', content: 'internal model prompt' }];
+    spans.push(span('b5'.repeat(8), 'nested', parent, 3000, model ? [attr('langfuse.observation.type', 'generation'),
+      ...(item.modelMetadata ? [attr(item.modelMetadata, question)] : []),
+      attr('langfuse.observation.input', JSON.stringify(item.modelMetadata ? 'internal model prompt' : { messages: modelMessages })),
+      attr('langfuse.observation.output', JSON.stringify(item.roleless ? { type: 'message', content: 'model final' }
+        : { role: 'assistant', content: 'model final' })),
+      ...(breakdown ? [] : [attr('gen_ai.usage.input_tokens', 10)]),
+      attr('langfuse.observation.usage_details', JSON.stringify(breakdown ?? { output: 2 }))]
+      : [attr('langfuse.observation.type', 'tool')]));
+    return spans.map(item => ({ ...item, traceId: id }));
+  });
+  const upload = await uploadLangfuse(env.OBSERVATION_LANGFUSE_SECRET_KEY, true, gzipSync(JSON.stringify({
+    resourceSpans: [{ resource: { attributes: [attr('service.name', 'langfuse')] }, scopeSpans: [{ spans: langfuseSpans }] }],
+  })));
+  assert.equal(upload.status, 200, await upload.text());
+  async function verifyLangfuse() {
+    for (const { id, input, model, fallback, modelAnswer, delegated, bridge, reportedUser, child, breakdown } of langfuseCases) {
+      const expectedQuery = fallback ? 'internal model prompt' : model && !delegated ? question : undefined;
+      const expectedAnswer = fallback || modelAnswer ? 'model final' : model && !delegated ? answer : undefined;
+      const [item] = (await read(second, '/observation-data?scope=main&traceId=' + id)).items;
+      assert.ok(item);
+      if (delegated) {
+        assert.equal(item.input, 'main');
+        assert.ok(!item.output);
+      } else if (model) assert.deepEqual([item.input, item.output, item.tokens], [expectedQuery, expectedAnswer, 12]);
+      for (const suffix of ['', '?spanLimit=100', '?spanLimit=1']) {
+        const detail = await read(second, '/traces/' + id + suffix);
+        const root = detail.spans.find(row => row.spanId === rootSpanId);
+        assert.equal(root.attributes['langfuse.observation.input'], JSON.stringify(input));
+        assert.equal(root.attributes.query, expectedQuery);
+        assert.equal(root.attributes.finalResult, expectedAnswer);
+        if (expectedQuery && reportedUser !== 'root') assert.equal(detail.displayUserSpan?.attributes.content, expectedQuery);
+        else assert.equal(detail.displayUserSpan, undefined);
+        if (reportedUser && suffix === '?spanLimit=100') {
+          const next = await read(second, '/traces/' + id + suffix + '&spanCursor=' + encodeURIComponent(detail.nextSpanCursor));
+          assert.equal(next.displayUserSpan, undefined);
+          const users = next.spans.filter(row => row.attributes.role === 'user');
+          assert.deepEqual(users.map(row => [row.parentSpanId, row.attributes.content]),
+            [reportedUser === 'child' ? ['b4'.repeat(8), 'child private subtask'] : [rootSpanId, question]]);
+        }
+        if (child && !suffix) {
+          assert.equal(detail.spans.find(row => row.name === 'child').attributes.query, undefined);
+          const [sub] = (await read(second, '/observation-data?scope=subagent&traceId=' + id)).items;
+          assert.ok(sub && sub.input !== question);
+        }
+        if (bridge === 'plain' && !suffix) assert.equal(detail.spans.find(row => row.name === 'bridge').attributes['bridge.name'], 'invoke');
+        if (model && !suffix) {
+          const usage = detail.spans.find(row => row.name === 'nested').attributes;
+          assert.deepEqual(['input', 'output', 'total'].map(key => usage['gen_ai.usage.' + key + '_tokens']), [breakdown ? 10 : '10', 2, 12]);
+        }
+      }
+    }
+  }
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if ((await read(second, '/observation-data?scope=main&traceId=' + langfuseCases[0].id)).items.length) break;
+    await delay(100);
+  }
+  await verifyLangfuse();
+  const langfuseIds = langfuseCases.map(({ id }) => `'${id}'`).join(',');
+  // Simulate archived OTLP records from before Langfuse fields were normalized on ingestion.
+  compose('exec', '-T', 'clickhouse', 'clickhouse-client', '--query', `ALTER TABLE observation_spans
+    UPDATE span_json=if(span_id='${rootSpanId}',
+      jsonMergePatch(span_json, '{"attributes":{"query":null,"finalResult":null}}'),
+      jsonMergePatch(span_json, '{"attributes":{"gen_ai.usage.total_tokens":null,"gen_ai.usage.output_tokens":null}}'))
+    WHERE trace_id IN (${langfuseIds}) AND (JSONHas(span_json,'attributes','query')
+      OR JSONHas(span_json,'attributes','gen_ai.usage.total_tokens'))
+    SETTINGS mutations_sync=1`);
+  compose('exec', '-T', 'clickhouse', 'clickhouse-client', '--query', `INSERT INTO observation_trace_summaries
+    SELECT * REPLACE('old question' AS input_text, toNullable(toFloat64(2)) AS tokens)
+    FROM observation_trace_summaries FINAL WHERE trace_key IN (${langfuseIds})`);
+  assert.equal((await read(second, '/observation-data?traceId=' + langfuseCases[0].id)).items[0].input, 'old question');
+
   // Reproduce summaries written before task input extraction while retaining the original spans.
   compose('exec', '-T', 'clickhouse', 'clickhouse-client', '--query', `INSERT INTO observation_trace_summaries
     SELECT * REPLACE(span_name AS input_text, toNullable(toFloat64(0)) AS tokens) FROM observation_trace_summaries FINAL
     WHERE project_id='default' AND trace_key IN (${expectedTaskTraces.map(id => `'${id}'`).join(',')}) AND NOT is_subagent`);
   assert.deepEqual((await read(second, taskSearch)).items, []);
   await promisify(execFile)('node', ['--import', 'tsx', 'apps/server/src/bootstrap/migrate-observation.ts'], { cwd: root, env, timeout: 40_000 });
+  await verifyLangfuse();
   assert.deepEqual((await read(second, taskSearch)).items.map(item => item.traceId).sort(), expectedTaskTraces);
   assert.equal((await read(second, experimentTask + webTrace.traceId)).items[0].input, traceTask);
   for (const item of nestedTraces) assert.equal((await read(second, experimentTask + item.traceId)).items[0].input, pasted);

@@ -542,47 +542,14 @@ test('experiment execution and scores are reproducible across two platform insta
       { key: evaluator.id, version: 'v2', source: 'custom', name: evaluator.name, description: '', required: ['output'] });
   });
 
-  await t.test('persists authored evaluation configuration and reports unavailable model analysis honestly', async () => {
+  await t.test('retired evaluation configuration routes are absent on both instances', async () => {
     const config = base + '/evaluation/config';
-    const criteria = [{ content: 'Compare the actual shipment status with the reference.', weight: 1 }];
-    await ok(a, config, 200, { method: 'POST', key: 'import-eval-config', body: { configs: [{
-      datasetType: 'outcome', standardAnswer: 'Shipped.', keyActions: criteria,
-    }] } });
-    const [manual] = (await ok(b, config, 200)).items;
-    assert.equal(manual.parseStatus, 'completed');
-    assert.equal(manual.extractedKeyActions[0].content, criteria[0].content);
-    const draft = { datasetType: 'routing', query: 'Which Skill handles order lookup?', skill: 'support-orders' };
-    const creation = { method: 'POST', key: 'create-eval-config', body: draft };
-    const saved = await ok(a, config + '/create', 202, creation);
-    assert.equal(saved.parseStatus, 'completed');
-    assert.deepEqual(await ok(b, config + '/create', 202, creation), saved);
-    assert.equal((await ok(b, config + '/create', 409, {
-      ...creation, body: { ...draft, query: 'Different query' },
-    })).code, 'EVALUATION_CONFIG_OPERATION_CONFLICT');
-    const automatic = await ok(a, config + '/create', 202, {
-      method: 'POST', key: 'create-with-doc', body: { datasetType: 'outcome', skill: 'support-orders', documentContent: 'Check the answer against our workflow.' },
-    });
-    assert.equal(automatic.parseStatus, 'failed');
-    assert.equal(automatic.error.code, 'EVALUATION_CONFIG_MODEL_REQUIRED');
-    assert.ok(automatic.error.error_id);
-    assert.deepEqual(await ok(b, base + '/evaluation/configs/' + automatic.id + '/status', 200), automatic);
-    await ok(a, config + '/reparse', 202, { method: 'POST', key: 'reparse-test', body: { id: automatic.id } });
-    const reparseErrorCode = runtime ? 'EVALUATION_CONFIG_OUTCOME_MODEL_INVALID' : 'EVALUATION_CONFIG_MODEL_REQUIRED';
-    const statusPath = base + '/evaluation/configs/' + automatic.id + '/status';
-    let reparseStatus;
-    for (let i = 0; i < 40; i++) {
-      reparseStatus = await ok(b, statusPath, 200);
-      if (reparseStatus.parseStatus === 'failed') break;
-      await delay(100);
-    }
-    assert.equal(reparseStatus?.parseStatus, 'failed');
-    assert.equal(reparseStatus.error.code, reparseErrorCode);
-    const backfill = await ok(a, config + '/backfill-routing', runtime ? 200 : 503, { method: 'POST', key: 'backfill-test', body: {} });
-    if (runtime) {
-      assert.equal(backfill.failed, 1);
-      assert.equal(backfill.results[0].error.code, 'EVALUATION_CONFIG_ROUTING_MODEL_INVALID');
-    } else {
-      assert.equal(backfill.code, 'EVALUATION_CONFIG_MODEL_REQUIRED');
+    for (const origin of [a, b]) {
+      await ok(origin, config, 404);
+      await ok(origin, config + 's/' + randomUUID() + '/status', 404);
+      for (const suffix of ['', '/create', '/reparse', '/backfill-routing']) {
+        await ok(origin, config + suffix, 404, { method: 'POST', key: 'retired-config', body: {} });
+      }
     }
   });
 

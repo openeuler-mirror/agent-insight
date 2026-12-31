@@ -4,7 +4,9 @@ import type { AnalyticalQueryClient } from '../../foundation/storage';
 import { registerAnalyticalOperations, registerTransactions } from '../../foundation/storage/runtime/operation-host';
 import { defineStatement as sql } from '../../foundation/storage/runtime/statements';
 import type { TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
-import { executionFactsSql } from './clickhouse-browser-facts';
+import { executionFactsSql, summarySpansSql } from './clickhouse-browser-facts';
+import { isLangfuseSpan, normalizeLangfuseSpan, projectLangfuseTrace } from './langfuse-otlp';
+import type { ObservationSpan } from '../interfaces/trace-service';
 import type { SummaryBasis, TraceSummaryMask, TraceSummaryProjection } from '../interfaces/internal/trace-summary-projection';
 import { groupedSummaryViews, readSummaryInputs, summaryVersions, traceSummaryProjectionPrefix } from './trace-summary-versions';
 
@@ -28,7 +30,17 @@ function summaryTables(view: readonly { trace_id: string; receipt_id: string }[]
     published: table('trace_id String, receipt_id String', view.map(({ trace_id, receipt_id }) => ({ trace_id, receipt_id }))),
     deletions: table('trace_id String, span_id String', masks),
     summary_versions: table('trace_id String, summary_revision String', versions),
+    langfuse_summary_attributes: table('trace_key String, span_key String, attributes_json String'),
   };
+}
+
+function langfuseSummaryAttributes(span: ObservationSpan) {
+  const attributes = { ...span.attributes };
+  for (const key of ['input', 'output', 'query', 'finalResult']) {
+    const value = attributes[key];
+    if (value != null && typeof value !== 'string') attributes[key] = JSON.stringify(value);
+  }
+  return [{ trace_key: span.traceId, span_key: span.spanId, attributes_json: JSON.stringify(attributes) }];
 }
 
 export function createTraceSummaryProjection(runner: TransactionRunner<WorkspaceContext>, client: AnalyticalQueryClient): TraceSummaryProjection {
@@ -50,12 +62,40 @@ export function createTraceSummaryProjection(runner: TransactionRunner<Workspace
     readSummaryInputs(session, { projectId: context.projectId, traceIds: ids, pendingReceipt }));
   const page = records.snapshot('backfill-page', (session, context, after: string) =>
     session.query(traceIdsPage, { projectId: context.projectId, after }));
+  async function projectionTables(context: WorkspaceContext, view: readonly { trace_id: string; receipt_id: string }[], masks: readonly TraceSummaryMask[]) {
+    const tables = summaryTables(view, masks);
+    // Apply visibility and deletion masks before finding mixed traces. Ordinary OTLP nodes
+    // connect model calls to their owning Agent but must never replace the stored attributes.
+    const raw = await client.execute(`SELECT trace_key, span_key, if(marked, latest, '') AS span,
+        JSONExtractString(latest,'parentSpanId') AS parent,
+        JSONExtractString(latest,'attributes','kind') AS kind,
+        JSONExtractString(latest,'attributes','gen_ai.operation.name') AS operation,
+        JSONType(latest,'attributes','executionId')='String' AS execution
+      FROM (SELECT *, JSONHas(latest,'attributes','langfuse.observation.type')
+        OR JSONHas(latest,'attributes','langfuse.internal.is_app_root') AS marked FROM (${summarySpansSql}))
+      QUALIFY max(marked) OVER (PARTITION BY trace_key) = 1
+      FORMAT JSONEachRow`, { project: context.projectId }, undefined, tables);
+    const byTrace = new Map<string, ObservationSpan[]>();
+    for (const line of raw.trim().split('\n').filter(Boolean)) {
+      const row = JSON.parse(line);
+      const span: ObservationSpan = row.span ? normalizeLangfuseSpan(JSON.parse(row.span)) : {
+        traceId: row.trace_key, spanId: row.span_key, parentSpanId: row.parent, name: '', startTimeUnixNano: '0',
+        attributes: { kind: row.execution ? 'agent' : row.kind, 'gen_ai.operation.name': row.operation },
+      };
+      const group = byTrace.get(span.traceId) ?? [];
+      group.push(span);
+      byTrace.set(span.traceId, group);
+    }
+    tables.langfuse_summary_attributes = table('trace_key String, span_key String, attributes_json String',
+      [...byTrace.values()].flatMap(spans => projectLangfuseTrace(spans).filter(isLangfuseSpan).flatMap(langfuseSummaryAttributes)));
+    return tables;
+  }
   const append = analytics.append('publish', async (context, input: Awaited<ReturnType<typeof read>>,
     masks: typeof input.masks) => {
     for (const view of groupedSummaryViews(input.receipts)) {
       if (!view.length) continue;
       const scope = { project: context.projectId };
-      const tables = summaryTables(view, masks);
+      const tables = await projectionTables(context, view, masks);
       const { facts, settings } = await summarySql();
       await client.execute(`INSERT INTO observation_trace_summaries
         ${facts}
@@ -74,7 +114,7 @@ export function createTraceSummaryProjection(runner: TransactionRunner<Workspace
     for (const view of groupedSummaryViews(input.receipts)) {
       if (!view.length) continue;
       const scope = { project: context.projectId };
-      const tables = summaryTables(view, input.masks);
+      const tables = await projectionTables(context, view, input.masks);
       // ReplacingMergeTree replaces existing keys but retains executions removed by a new projection.
       const { facts, settings } = await summarySql();
       const obsolete = await client.execute(`${facts}

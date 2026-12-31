@@ -57,7 +57,7 @@ async function launch(env, cleanups) {
   throw new Error('The platform did not become healthy\n' + output);
 }
 
-test('local accounts and evaluation configuration persist across platform instances', { timeout: 240_000 }, async t => {
+test('local accounts persist across platform instances', { timeout: 240_000 }, async t => {
   const stack = 'local-accounts-st-' + randomUUID().slice(0, 12);
   const compose = (...args) => execFileSync('docker', ['compose', '-p', stack, '-f',
     'deploy/compose/observation-acceptance.yaml', '--profile', 'postgresql', ...args], {
@@ -81,45 +81,14 @@ test('local accounts and evaluation configuration persist across platform instan
   cleanups.push(() => rm(artifactDirectory, { recursive: true, force: true }));
   const operatorToken = randomUUID();
   let modelCalls = 0;
-  let modelStarted;
-  let finishModel;
-  const modelStartedSignal = new Promise(resolve => { modelStarted = resolve; });
-  const modelGate = new Promise(resolve => { finishModel = resolve; });
-  let firstLossCall;
-  let releaseLossCall;
-  const firstLossSignal = new Promise(resolve => { firstLossCall = resolve; });
-  const lossGate = new Promise(resolve => { releaseLossCall = resolve; });
-  let lossCalls = 0;
-  const modelServer = createHttpServer(async (req, res) => {
-    const chunks = [];
-    for await (const chunk of req) chunks.push(chunk);
-    const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    const prompt = payload.messages[0].content;
+  const modelServer = createHttpServer((req, res) => {
+    req.resume();
     modelCalls++;
-    modelStarted();
-    await modelGate;
-    if (prompt.includes('reparse-timeout-query')) {
-      await new Promise(resolve => res.once('close', resolve));
-      return;
-    }
     res.setHeader('Content-Type', 'application/json');
-    let content = JSON.stringify({ intent: 'Find a delivery', anchors: ['order lookup', 'Order lookup', 'status'] });
-    if (prompt.includes('Extract the expected Skill workflow')) content = JSON.stringify({ steps: [
+    const content = JSON.stringify({ steps: [
       { id: 'check', name: 'Check Retry Queue.', type: 'action' },
       { id: 'replay', name: 'Replay Delivery.', type: 'action' },
     ] });
-    if (prompt.includes('broken-query')) content = 'invalid provider output';
-    if (prompt.includes('rootCauses')) content = JSON.stringify({
-      standardAnswer: 'Check the queue and retry the delivery.',
-      rootCauses: [{ content: 'A retry remains unscheduled', weight: 2 }],
-    });
-    if (prompt.includes('reparse-loss-query')) {
-      if (++lossCalls === 1) {
-        firstLossCall();
-        await lossGate;
-        content = JSON.stringify({ intent: 'Stale result', anchors: ['stale'] });
-      } else content = JSON.stringify({ intent: 'Recovered by a new owner', anchors: ['recovered'] });
-    }
     res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content } }] }));
   });
   await new Promise(resolve => modelServer.listen(0, '127.0.0.1', resolve));
@@ -262,58 +231,14 @@ test('local accounts and evaluation configuration persist across platform instan
   const nextPage = await request(0, membership + '/members?limit=1&cursor=' + encodeURIComponent(page.body.nextCursor), { cookie: admin });
   assert.deepEqual(nextPage.body, { items: [{ principalId: 'account:test.user', role: 'member' }] });
   assert.equal((await request(1, membership + '/members?cursor=%3F', { cookie: admin })).status, 400);
-  await t.test('native routing backfill persists each result and deduplicates repeated requests', async () => {
-    const path = '/v1/projects/' + projectId + '/evaluation';
-    const post = (index, route, cookie, key, body) => request(index, path + route, { method: 'POST', cookie, key, body });
-    assert.equal((await post(0, '/config/backfill-routing', user, 'denied-key', { allUsers: true })).status, 403);
+  await t.test('a Skill uploaded on one instance can be parsed on the other', async () => {
     const saved = await request(0, '/v1/projects/' + projectId + '/platform/model-config', {
       method: 'POST', cookie: admin, body: { action: 'saveModel', config: {
-        name: 'Routing acceptance model', provider: 'custom', model: 'routing-model', protocol: 'openai-compatible',
+        name: 'Skill flow model', provider: 'custom', model: 'skill-flow-model', protocol: 'openai-compatible',
         baseUrl: modelOrigin + '/v1', testTimeoutMs: 10_000,
       } },
     });
     assert.equal(saved.status, 200);
-    const [created, broken] = await Promise.all([
-      post(0, '/config/create', user, 'create-routing', { datasetType: 'routing', query: 'Where is my order?', skill: 'orders' }),
-      post(1, '/config/create', user, 'create-broken', { datasetType: 'routing', query: 'broken-query', skill: 'orders' }),
-    ]);
-    assert.equal(created.status, 202);
-    assert.equal(broken.status, 202);
-    const body = { allUsers: true, concurrency: 2 };
-    const pending = post(0, '/config/backfill-routing', admin, 'all-users-key', body);
-    try {
-      await Promise.race([modelStartedSignal, pending.then(result => { throw new Error(JSON.stringify(result.body)); })]);
-      const inProgress = await post(1, '/config/backfill-routing', admin, 'all-users-key', body);
-      assert.equal(inProgress.status, 409);
-      assert.equal(inProgress.body.code, 'EVALUATION_CONFIG_BACKFILL_IN_PROGRESS');
-      assert.equal(inProgress.body.retryable, true);
-    } finally {
-      finishModel();
-    }
-    const backfill = await pending;
-    assert.equal(backfill.status, 200, JSON.stringify(backfill.body));
-    assert.equal(backfill.body.updated, 1, JSON.stringify({ ...backfill.body, modelCalls }));
-    assert.equal(backfill.body.failed, 1);
-    assert.ok(backfill.body.results.find(item => item.status === 'failed').error.error_id);
-    assert.deepEqual(backfill.body.results.find(item => item.status === 'updated').anchors, ['order lookup', 'status']);
-    const persisted = await request(1, path + '/configs/' + created.body.id + '/status', { cookie: user });
-    assert.equal(persisted.body.routingIntent, 'Find a delivery');
-    assert.deepEqual((await post(1, '/config/backfill-routing', admin, 'all-users-key', body)).body, backfill.body);
-    assert.equal((await post(1, '/config/backfill-routing', admin, 'all-users-key', { ...body, limit: 1 })).status, 409);
-    assert.equal(modelCalls, 2);
-  });
-  await t.test('configuration reparse resumes a lost worker and reports malformed model answers', async () => {
-    const path = '/v1/projects/' + projectId + '/evaluation';
-    const post = (index, route, key, body) => request(index, path + route, { method: 'POST', cookie: admin, key, body });
-    async function untilFinished(id, timeoutMs = 17_000, intervalMs = 100) {
-      const deadline = Date.now() + timeoutMs;
-      do {
-        const progress = await request(1, path + '/configs/' + id + '/status', { cookie: admin });
-        if (progress.body.parseStatus !== 'parsing') return progress.body;
-        await delay(intervalMs);
-      } while (Date.now() < deadline);
-      throw new Error('Configuration parsing did not reach its terminal status.');
-    }
     const skillPath = '/v1/projects/' + projectId + '/optimization/skills';
     const content = '---\nname: orders\ndescription: Evaluate order recovery\n---\n\n1. Check Retry Queue.\n2. Replay Delivery.';
     const packageForm = new FormData();
@@ -324,50 +249,6 @@ test('local accounts and evaluation configuration persist across platform instan
     const flow = await request(1, skillPath + '/orders/versions/' + uploaded.body.version + '/parse-flow',
       { method: 'POST', cookie: admin, body: {} });
     assert.equal(flow.status, 200, JSON.stringify(flow.body));
-    const [recoverable, malformed, outcome] = await Promise.all([
-      post(0, '/config/create', 'create-recoverable', { datasetType: 'routing', query: 'reparse-loss-query', skill: 'orders' }),
-      post(1, '/config/create', 'create-malformed', { datasetType: 'routing', query: 'broken-query', skill: 'orders' }),
-      post(1, '/config/create', 'create-outcome', {
-        datasetType: 'outcome', skill: 'orders', documentContent: 'A delayed delivery requires checking the queue and retrying.',
-      }),
-    ]);
-    const id = recoverable.body.id;
-    const accepted = await post(0, '/config/reparse', 'reparse-recoverable', { id });
-    assert.equal(accepted.status, 202, JSON.stringify(accepted.body));
-    try {
-      await Promise.race([firstLossSignal, delay(6000, undefined, { ref: false }).then(() => { throw new Error('Initial model execution did not start.'); })]);
-      assert.equal((await request(1, path + '/configs/' + id + '/status', { cookie: admin })).body.parseStatus, 'parsing');
-      await pool.query("UPDATE evaluation_configuration_parses SET lease_until=clock_timestamp()-interval '1 second' WHERE operation_key=$1", ['reparse-recoverable']);
-      const recovered = await untilFinished(id);
-      assert.equal(recovered.parseStatus, 'completed');
-      assert.equal(recovered.routingIntent, 'Recovered by a new owner');
-      assert.equal(lossCalls, 2);
-    } finally {
-      releaseLossCall();
-    }
-    assert.equal((await post(1, '/config/reparse', 'reparse-recoverable', { id })).status, 202);
-    assert.equal((await post(1, '/config/reparse', 'reparse-recoverable', { id: malformed.body.id })).status, 409);
-    assert.equal((await post(1, '/config/reparse', 'reparse-malformed', { id: malformed.body.id })).status, 202);
-    const failed = await untilFinished(malformed.body.id);
-    assert.equal(failed.parseStatus, 'failed');
-    assert.equal(failed.error.code, 'EVALUATION_CONFIG_ROUTING_MODEL_INVALID');
-    assert.ok(failed.error.error_id && failed.error.request_id);
-    assert.equal((await post(0, '/config/reparse', 'reparse-outcome', { id: outcome.body.id })).status, 202);
-    const parsedOutcome = await untilFinished(outcome.body.id);
-    assert.equal(parsedOutcome.parseStatus, 'completed');
-    assert.equal(parsedOutcome.standardAnswer, 'Check the queue and retry the delivery.');
-    assert.equal(parsedOutcome.rootCauses[0].content, 'A retry remains unscheduled');
-    assert.deepEqual(parsedOutcome.extractedKeyActions.map(action => action.content), ['Check Retry Queue.', 'Replay Delivery.']);
-    assert.equal((await untilFinished(id)).routingIntent, 'Recovered by a new owner');
-    const slow = await post(0, '/config/create', 'create-timeout', {
-      datasetType: 'routing', query: 'reparse-timeout-query', skill: 'orders',
-    });
-    assert.equal((await post(1, '/config/reparse', 'reparse-timeout', { id: slow.body.id })).status, 202);
-    // Model generation has a 120 s deadline independent of the connection probe timeout.
-    const timedOut = await untilFinished(slow.body.id, 145_000, 1000);
-    assert.equal(timedOut.parseStatus, 'failed');
-    assert.equal(timedOut.error.code, 'MODEL_COMPLETION_TIMEOUT');
-    assert.ok(timedOut.error.error_id && timedOut.error.request_id);
   });
   await t.test('retired task proxy routes are absent on both instances', async () => {
     const path = '/v1/projects/' + projectId + '/platform/task-proxy/captured-task/';
@@ -514,9 +395,11 @@ test('local accounts and evaluation configuration persist across platform instan
   const longIdentity = await request(0, identity(projectId), { cookie: longCookie });
   assert.ok(longIdentity.body.principalId.length <= 128);
   assert.deepEqual((await check(0, longCookie, 'project:read')).body, { allowed: true });
-  const longOwnConfig = await request(1, '/v1/projects/' + projectId + '/evaluation/config/create',
-    { method: 'POST', cookie: longCookie, key: 'long-name-key', body: { datasetType: 'routing', query: 'Find deployment', skill: 'lookup' } });
-  assert.equal(longOwnConfig.status, 202);
+  const dataset = await request(1, '/v1/projects/' + projectId + '/evaluation/datasets', {
+    method: 'POST', cookie: longCookie, key: 'long-name-key',
+    body: { name: 'Lookup', cases: [{ id: 'lookup', input: 'Find deployment', expectedOutput: 'Deployment found' }] },
+  });
+  assert.equal(dataset.status, 201, JSON.stringify(dataset.body));
   const rows = await pool.query('SELECT encoded_digest FROM platform_local_sessions');
   assert.ok(rows.rowCount > 0);
   assert.ok(rows.rows.every(row => row.encoded_digest.length === 43 && row.encoded_digest !== token));

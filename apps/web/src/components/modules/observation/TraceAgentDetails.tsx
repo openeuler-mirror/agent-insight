@@ -13,8 +13,8 @@ import type { ReliabilityMarker } from '@/lib/api/modules/observation/execution-
 import { createSkillLibraryClient } from '@/lib/api/modules/optimization/skill-library';
 import { useTheme } from '@/lib/shared/client/theme-context';
 import { traceAgentProfile, traceAgentTimelineTree, type ObservedSkill, type TraceAgentContext, type TraceAgentTimelineNode } from '@/lib/modules/observation/trace-agent-detail';
-import { historyOnly, indexTraceSpans, isTeamAgent, teamAgentRows, teamAgentView, teamDispatchCount, spanNumber, spanText, traceDescendants, traceDurationMs as durationMs, traceSpanFailed, traceSpanName,
-  traceSpanPayload, traceTimelineRange, traceUsage, type TraceKind } from '@/lib/modules/observation/trace-detail';
+import { historyOnly, indexTraceSpans, isTeamAgent, teamAgentRows, teamAgentView, teamDispatchCount, traceAgentStatistics, spanNumber, spanText, traceDescendants, traceDurationMs as durationMs, traceSpanFailed, traceSpanName,
+  traceTimelineRange, traceUsage, type TraceKind } from '@/lib/modules/observation/trace-detail';
 import { traceEventDetail, traceSpawnedChild } from '@/lib/modules/observation/trace-event-detail';
 import { traceModelEvent } from '@/lib/modules/observation/trace-model-event';
 import { copyTraceText } from '@/lib/shared/client/trace-copy';
@@ -22,7 +22,7 @@ import { formatDurationMs } from '@/lib/shared/trace-duration';
 import { cn } from '@/lib/shared/utils';
 import { TraceEventBody, TraceSpanBadge } from './TraceSpanDetails';
 import { TraceLlmEventBody } from './TraceLlmEventBody';
-import { TracePayload, TraceSectionTitle, tracePayloadDialogClass } from './TracePayload';
+import { TraceSectionTitle, tracePayloadDialogClass } from './TracePayload';
 import { SPAN_KIND_CLASSES } from './TraceLegacyRows';
 import { SmartViewer } from './SmartViewer';
 import { TraceRasBadge, TraceRasDetails } from './TraceRasDetails';
@@ -35,7 +35,7 @@ const typeLabel = {
 type SpanIndex = ReturnType<typeof indexTraceSpans>;
 type SpanRow = SpanIndex['items'][number];
 type NodeMarkers = ReadonlyMap<string, readonly ReliabilityMarker[]>;
-export type TraceAgentTab = 'overview' | 'timeline' | 'skills' | 'prompt' | 'hooks' | 'evidence';
+export type TraceAgentTab = 'overview' | 'timeline' | 'skills' | 'prompt' | 'hooks';
 
 function countKinds(rows: readonly SpanRow[]) {
   const counts = { agent: 0, task: 0, model: 0, tool: 0, skill: 0, message: 0, ras: 0, span: 0 };
@@ -43,7 +43,7 @@ function countKinds(rows: readonly SpanRow[]) {
   return counts;
 }
 
-export function TraceAgentDetails({ revision, teamLinks, row, index, fullIndex, projectId, onSelect, spanHref, evidence, preferredTab, onTabChange, nodeMarkers, latencyMs }: {
+export function TraceAgentDetails({ revision, teamLinks, row, index, fullIndex, projectId, onSelect, spanHref, skillVerification, preferredTab, onTabChange, nodeMarkers, latencyMs }: {
   revision?: string;
   row: SpanRow;
   index: SpanIndex;
@@ -52,7 +52,7 @@ export function TraceAgentDetails({ revision, teamLinks, row, index, fullIndex, 
   teamLinks?: TeamLinks;
   onSelect(id: string): void;
   spanHref(id: string): string;
-  evidence?: ReactNode;
+  skillVerification?: ReactNode;
   preferredTab: TraceAgentTab;
   onTabChange(tab: TraceAgentTab): void;
   nodeMarkers: NodeMarkers;
@@ -64,11 +64,12 @@ export function TraceAgentDetails({ revision, teamLinks, row, index, fullIndex, 
     : traceDescendants(index, row.span.spanId), [index, row.span.spanId, team]);
   const separate = useRelatedTeamAgents(projectId, teamLinks ? undefined : row.span, revision);
   const linked = teamLinks ?? separate;
-  const counts = countKinds(descendants);
+  const statistics = useMemo(() => traceAgentStatistics(fullIndex, row.span.spanId), [fullIndex, row.span.spanId]);
+  const measured = statistics.ownOnly ? statistics.rows : descendants;
+  const counts = countKinds(measured);
   const taskCount = team ? teamDispatchCount(descendants.map(item => item.span)) : counts.task;
   const displayed = { ...counts, task: taskCount, model: !counts.model && historyOnly(row.span) ? null : counts.model };
-  const ownUsage = traceUsage(descendants.map(item => item.span), row.span);
-  const payload = traceSpanPayload(row.span);
+  const ownUsage = traceUsage(measured.map(item => item.span), row.span);
   const profile = useMemo(() => traceAgentProfile(fullIndex, row.span.spanId), [fullIndex, row.span.spanId]);
   const { parent, depth } = profile;
   const childAgents = team && index.rootId === fullIndex.rootId
@@ -79,10 +80,9 @@ export function TraceAgentDetails({ revision, teamLinks, row, index, fullIndex, 
   const tabs: { id: TraceAgentTab; label: string; count?: number }[] = [
     { id: 'overview', label: t('traceDetail.overview') },
     { id: 'timeline', label: t('observation.trace-timeline.chronological'), count: events.length },
-    { id: 'skills', label: 'Skills', count: skills.length },
+    { id: 'skills', label: t('traceAgent.skillsTab'), count: skills.length },
     ...(prompts.length ? [{ id: 'prompt' as const, label: t('traceAgent.systemPrompt'), count: prompts.length }] : []),
     ...(hooks.length ? [{ id: 'hooks' as const, label: t('traceDetail.hookContext'), count: hooks.length }] : []),
-    ...(evidence ? [{ id: 'evidence' as const, label: t('traceDetail.evidence') }] : []),
   ];
   const tab = tabs.some(item => item.id === preferredTab) ? preferredTab : 'overview';
   const duration = latencyMs === undefined ? durationMs(traceTimelineRange(index, row)) : latencyMs ?? undefined;
@@ -159,7 +159,7 @@ export function TraceAgentDetails({ revision, teamLinks, row, index, fullIndex, 
           </div>
         </section>
         <section>
-          <TraceSectionTitle>{t('traceDetail.calls')}</TraceSectionTitle>
+          <TraceSectionTitle>{statistics.ownOnly ? t('traceDetail.ownAgentStatistics') : t('traceDetail.calls')}</TraceSectionTitle>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.5rem' }}>
             {(['task', 'tool', 'skill', 'model'] as const).map(kind => <div key={kind}
               title={team && kind === 'task' ? t(taskCount === null ? 'traceAgent.unknownTasks' : 'traceAgent.directTasks') : undefined} style={{
@@ -193,14 +193,12 @@ export function TraceAgentDetails({ revision, teamLinks, row, index, fullIndex, 
       </div>}
       {tab === 'timeline' && <AgentTimeline events={events} childrenByEvent={childrenByEvent} spanHref={spanHref} index={team ? index : fullIndex}
         onSelect={onSelect} nodeMarkers={nodeMarkers} />}
-      {tab === 'skills' && <SkillsTab key={JSON.stringify(skills)} projectId={projectId} skills={skills} />}
+      {tab === 'skills' && <>
+        <SkillsTab key={JSON.stringify(skills)} projectId={projectId} skills={skills} />
+        {skillVerification}
+      </>}
       {tab === 'prompt' && <ContextBlock entries={prompts} />}
       {tab === 'hooks' && <ContextBlock entries={hooks} hook />}
-      {tab === 'evidence' && <div className="space-y-3">
-        {payload.input != null && <TracePayload title="Input" value={payload.input} />}
-        {payload.output != null && <TracePayload title="Output" value={payload.output} />}
-        {evidence}
-      </div>}
     </div>
   </section>;
 }
@@ -257,7 +255,7 @@ function AgentRelationCard({ row, index, href, label, durationBasisMs, locate }:
   const { localeTag } = useI18n();
   const branch = useMemo(() => isTeamAgent(row.span) ? teamAgentView(index, row.span.spanId) : index, [index, row.span]);
   const duration = durationMs(traceTimelineRange(branch, row));
-  const tokens = traceUsage(traceDescendants(branch, row.span.spanId).map(item => item.span), row.span).total;
+  const tokens = traceUsage(traceAgentStatistics(branch, row.span.spanId).rows.map(item => item.span), row.span).total;
   const slow = (duration ?? 0) > slowMs;
   const share = duration !== undefined && durationBasisMs && durationBasisMs > 0 ? Math.min(100, duration / durationBasisMs * 100) : undefined;
   const name = traceSpanName(row.span);

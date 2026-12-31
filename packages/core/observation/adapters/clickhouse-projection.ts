@@ -13,6 +13,7 @@ import { benchmarkConversationFramework, benchmarkModelSpanSql, needsBenchmarkTr
 import { harborModelPromptSql, latestSpanSql } from './clickhouse-browser-facts';
 
 import { traceSummaryRevision } from './trace-summary-versions';
+import { hasLangfuseRootUser, isLangfuseSpan, normalizeLangfuseSpan } from './langfuse-otlp';
 
 const traceId = /^[0-9a-f]{32}$/;
 const receiptId = /^[0-9a-f-]{36}$/;
@@ -21,7 +22,8 @@ const integerNs = /^\d{1,20}$/;
 const summaryRevision = /^[0-9a-f]{64}$/;
 
 function parseSpans(response: string): ObservationSpan[] {
-  return response.trim().split('\n').filter(Boolean).map(line => JSON.parse(JSON.parse(line).span) as ObservationSpan);
+  return response.trim().split('\n').filter(Boolean).map(line =>
+    normalizeLangfuseSpan(JSON.parse(JSON.parse(line).span) as ObservationSpan));
 }
 
 function parseStructure(response: string): JiuwenStructure {
@@ -152,7 +154,7 @@ export function createObservationProjection(client: AnalyticalQueryClient, proje
             AND receipt_id IN ({receipts:Array(String)}) AND NOT has({masked:Array(String)},toString(span_id))`;
           const resume = input.after ? 'WHERE (start_ns,span_key)>({start:UInt64},{after:String})' : '';
           const metaSql = `SELECT root_span_id AS root, span_count AS count, timestamp_ms, span_name AS name, agent_name, tokens, trace_status AS status,
-            framework, source_kind, latency_ms, input_text, output_text FROM
+            framework, source_kind, latency_ms, input_text, output_text, langfuse_has_query, langfuse_has_answer FROM
             observation_trace_summaries FINAL WHERE project_id={project:String} AND trace_key={trace:String}
               AND summary_revision={revision:String} AND NOT is_subagent LIMIT 1 FORMAT JSONEachRow`;
           const [rows, meta] = await Promise.all([
@@ -165,6 +167,7 @@ export function createObservationProjection(client: AnalyticalQueryClient, proje
           const spans = parseSpans(rows);
           const summary = meta.trim() ? JSON.parse(meta.trim()) as {
             root: string; count: string | number; timestamp_ms: string | number; name: string; agent_name: string | null; tokens: number | null; status: TraceStatus;
+            langfuse_has_query: number; langfuse_has_answer: number;
             framework: string | null; source_kind: string | null; latency_ms: number | null; input_text: string | null; output_text: string | null;
           } : undefined;
           const seen = new Map(spans.slice(0, input.limit).map(span => [span.spanId, span]));
@@ -285,7 +288,27 @@ export function createObservationProjection(client: AnalyticalQueryClient, proje
               QUALIFY name IN (${eventNames}) OR start_ns=min(start_ns) OVER () OR start_ns=max(start_ns) OVER ()
               FORMAT JSONEachRow`, {...scope, logFramework: String(logFramework)}));
           }
-          return { spans, anchors, sessionTurns, jiuwenStructure, logStructure, benchmarkUserPrompt, count: Number(summary?.count ?? spans.length), root: summary?.root,
+          let langfuseSummary;
+          if (summary && benchmarkRoot && isLangfuseSpan(benchmarkRoot)) {
+            // Read only visible parent links and ownership markers, never off-page message bodies.
+            let hasUserSpan = false;
+            if (summary.langfuse_has_query && spans.length > input.limit) {
+              const links = await client.execute(`SELECT toString(span_id) AS spanId,
+                  JSONExtractString(span,'parentSpanId') AS parentSpanId,
+                  map('kind',if(JSONType(fields,'executionId')='String','agent',JSONExtractString(fields,'kind')),
+                    'gen_ai.operation.name',JSONExtractString(fields,'gen_ai.operation.name'),
+                    'langfuse.observation.type',JSONExtractString(fields,'langfuse.observation.type'),
+                    'role',JSONExtractString(fields,'role'),'trace_kind',JSONExtractString(fields,'trace_kind')) AS attributes
+                FROM (SELECT span_id,${latestSpanSql} AS span, JSONExtractRaw(span,'attributes') AS fields
+                  ${visible} GROUP BY span_id)
+                QUALIFY countIf(attributes['role']='user' OR attributes['trace_kind']='user') OVER () > 0
+                FORMAT JSONEachRow`, scope);
+              if (links.trim()) hasUserSpan = hasLangfuseRootUser(links.trim().split('\n').map(line => JSON.parse(line)), summary.root);
+            }
+            langfuseSummary = { input: summary.langfuse_has_query ? summary.input_text : null,
+              output: summary.langfuse_has_answer ? summary.output_text : null, hasUserSpan };
+          }
+          return { spans, anchors, sessionTurns, jiuwenStructure, logStructure, benchmarkUserPrompt, langfuseSummary, count: Number(summary?.count ?? spans.length), root: summary?.root,
             agentName: summary?.agent_name, tokens: summary?.tokens ?? undefined, status: summary?.status, name: summary?.name,
             latencyMs: summary?.latency_ms ?? (summary && logTimingPolicy(summary.framework, summary.source_kind) ? null : undefined),
             timestamp: summary ? new Date(Number(summary.timestamp_ms)).toISOString() : undefined };

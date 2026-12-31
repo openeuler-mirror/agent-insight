@@ -92,7 +92,7 @@ export function createGrayscaleTasks({ records, tasks, datasets, configs, readTr
       cases = data.cases.map(item => ({ id: item.id, input: item.input, expected: item.expectedOutput }));
     } else {
       cases = [];
-      const { items: references } = await configs.list(context);
+      const references = await configs.list(context);
       for (const entry of draft.source.traces) {
         const trace = await readTrace(context, entry.traceId);
         if (trace.revision !== entry.revision || trace.indexing) throw conflict();

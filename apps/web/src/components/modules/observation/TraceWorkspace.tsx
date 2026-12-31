@@ -3,9 +3,9 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Database, RefreshCw, Upload } from 'lucide-react';
+import { TraceSkillsVerification } from '@/components/modules/diagnosis/SkillsVerification';
 import { TraceRejudgePanel } from '@/components/modules/evaluation/TraceRejudgePanel';
 import { TraceBackflowNotice, TraceDatasetBackflow } from '@/components/modules/evaluation/TraceDatasetBackflow';
-import { ExecutionEvidence } from './ExecutionEvidence';
 import { TraceListTagCell } from './TraceListTagCell';
 import { TraceFrameworkTag } from './TraceSystemTag';
 import { TraceInferenceButton, TraceInferenceOrigin } from './TraceInferenceAnalysis';
@@ -24,7 +24,7 @@ import { useI18n } from '@/i18n/provider';
 import { createExecutionEvidence, type ExecutionReliability } from '@/lib/api/modules/observation/execution-evidence';
 import { createTraceOperations, type ExecutionTag } from '@/lib/api/modules/observation/trace-operations';
 import { createVersionManagementApi, type TraceTag } from '@/lib/api/modules/observation/version-management';
-import { indexTraceSpans, jiuwenTraceViews, spanNumber, spanText, isTeamAgent, teamAgentRows, teamTraceView, traceOwningAgent, traceChildAgent, traceDescendants, traceUsage } from '@/lib/modules/observation/trace-detail';
+import { indexTraceSpans, jiuwenTraceViews, spanNumber, spanText, isTeamAgent, teamAgentRows, teamTraceView, traceOwningAgent, traceAgentStatistics, traceChildAgent, traceDescendants, traceUsage } from '@/lib/modules/observation/trace-detail';
 import { isTraceInferenceAvailable } from '@/lib/modules/observation/trace-inference';
 import { formatDurationMs } from '@/lib/shared/trace-duration';
 import type { TraceRecoveryScope } from '@/lib/modules/observation/trace-reliability';
@@ -43,7 +43,6 @@ function isHistoryTeam(detail?: TraceDetail) {
 
 function useTraceReliability(projectId: string, executionId?: string, revision?: string, refreshedAt?: number) {
   const [results, setResults] = useState<Record<string, ExecutionReliability>>({});
-  const [failed, setFailed] = useState<{ executionId: string; error: unknown }>();
   useEffect(() => {
     if (!executionId || !revision) return;
     const active = new AbortController();
@@ -51,11 +50,9 @@ function useTraceReliability(projectId: string, executionId?: string, revision?:
       value => {
         if (active.signal.aborted || value.executionId !== executionId) return;
         setResults(previous => ({ ...previous, [executionId]: value }));
-        setFailed(previous => previous?.executionId === executionId ? undefined : previous);
       },
-      error => {
+      () => {
         if (active.signal.aborted) return;
-        setFailed({ executionId, error });
         setResults(previous => {
           if (!previous[executionId]) return previous;
           const updated = { ...previous };
@@ -66,7 +63,7 @@ function useTraceReliability(projectId: string, executionId?: string, revision?:
     );
     return () => active.abort();
   }, [projectId, executionId, revision, refreshedAt]);
-  return { results, error: failed?.executionId === executionId ? failed?.error : undefined };
+  return results;
 }
 
 export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, returnHref, workflowTaskId, inferenceOrigin }: {
@@ -276,7 +273,10 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
   const paneIndex = useMemo<ReturnType<typeof teamTraceView>>(() => team && agentId ? teamTraceView(index, agentId, initialSpanId, archiveComplete)
     : childAgent ? indexTraceSpans(scopedSpans, childAgent.spanId) : index, [team, agentId, initialSpanId, childAgent, scopedSpans, index, archiveComplete]);
   const branchSpans = useMemo(() => paneIndex.items.map(item => item.span), [paneIndex]);
-  const usage = useMemo(() => traceUsage(branchSpans, childAgent ?? traceRoot), [branchSpans, childAgent, traceRoot]);
+  const usage = useMemo(() => {
+    const stats = childAgent && traceAgentStatistics(index, childAgent.spanId);
+    return traceUsage(stats && stats.ownOnly ? stats.rows.map(row => row.span) : branchSpans, childAgent ?? traceRoot);
+  }, [branchSpans, index, childAgent, traceRoot]);
   const totalTokens = team || childAgent ? usage.total : detail?.summaryTokens ?? usage.total;
   const viewKey = team ? JSON.stringify([projectId, initialTraceId, revision, agentId]) : undefined;
   const unresolved = team ? paneIndex.items.filter(item => item.kind === 'skill' && item.span.attributes['agent_insight.skill.owner_unresolved']).length : 0;
@@ -287,20 +287,17 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
   const focusedTraceId = focused?.span.traceId ?? initialTraceId;
   const focusedExecutionId = focused?.kind !== 'agent' ? undefined : focusedTraceId === initialTraceId
     ? initialTraceId + ':' + focusedAgentId : focused.span.parentSpanId === index.rootId ? focusedTraceId : focusedAgentId;
-  const primaryEvidence = useTraceReliability(projectId, executionId, revision, lastRefreshed);
-  const childEvidence = useTraceReliability(projectId, focusedExecutionId, revision, lastRefreshed);
-  const reliability = primaryEvidence.results[executionId];
-  const reliabilityError = focusedExecutionId ? childEvidence.error : primaryEvidence.error;
-  const evidenceExecutionId = focusedExecutionId ?? executionId;
+  const reliability = useTraceReliability(projectId, executionId, revision, lastRefreshed)[executionId];
+  const childReliability = useTraceReliability(projectId, focusedExecutionId, revision, lastRefreshed);
   const recoveryScopes = useMemo(() => {
     const scopes: TraceRecoveryScope[] = [];
     if (paneIndex.rootId && reliability?.markers?.length) scopes.push({ spanId: paneIndex.rootId, markers: reliability.markers });
-    for (const [id, result] of Object.entries(childEvidence.results)) {
+    for (const [id, result] of Object.entries(childReliability)) {
       const spanId = id.slice(initialTraceId.length + 1);
       if (id !== executionId && paneIndex.byId.has(spanId) && result.markers?.length) scopes.push({ spanId, markers: result.markers });
     }
     return scopes;
-  }, [childEvidence.results, initialTraceId, executionId, paneIndex, reliability]);
+  }, [childReliability, initialTraceId, executionId, paneIndex, reliability]);
   useEffect(() => {
     if (!revision) return;
     const active = bindingRead.current = new AbortController();
@@ -475,19 +472,10 @@ export function TraceWorkspace({ projectId, initialTraceId, initialSpanId, retur
           recoveryScopes={recoveryScopes} recoveryArchiveComplete={archiveComplete} onAgentFocus={setFocusedAgentId}
           spanHref={spanHref} revision={detail.revision} loadSpanPage={detail.nextSpanCursor ? loadMoreSpans : undefined}
           spanPageLoading={spanPageLoading} spanPageError={spanPageError === undefined ? undefined : errorMessage(spanPageError)}
-          evidence={<div className="space-y-3">
-            {reliabilityError !== undefined && <p role="alert" className="break-words text-xs text-error">{errorMessage(reliabilityError)}</p>}
+          skillVerification={<>
             {unresolved > 0 && <p className="text-xs text-foreground-muted">{translate('traceAgent.pendingSkills', { count: unresolved })}</p>}
-            <ExecutionEvidence key={evidenceExecutionId} projectId={projectId} traceId={focusedTraceId} executionId={evidenceExecutionId} />
-            <div className="flex flex-wrap gap-1.5">
-              <Button variant="outline" size="sm" id="trace-rejudge" onClick={() => setAction('evaluation')}>
-                {translate('evaluation.traceRejudgePanel.reEvaluateResult')}
-              </Button>
-              <Button variant="outline" size="sm" asChild>
-                <Link href={'/diagnosis?' + new URLSearchParams({ executionId })}>{translate('observation.trace-workspace.start-diagnosis')}</Link>
-              </Button>
-            </div>
-          </div>} />
+            <TraceSkillsVerification projectId={projectId} executionId={focusedExecutionId ?? executionId} />
+          </>} />
         </SmartViewerConfigProvider> : <p role={detailLoading ? 'status' : undefined} className="rounded-md border border-border bg-card p-5 text-sm text-foreground-muted">
           {translate(detailLoading || !detailError && !detail ? 'observation.trace-workspace.loading-details' : 'tracePage.noTrace')}
         </p>}

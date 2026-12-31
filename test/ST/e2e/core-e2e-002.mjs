@@ -137,10 +137,11 @@ export async function scenario002(ctx) {
       latencyMs: finished.latencyMs, betweenTurnsMs: Number(idle) };
   });
 
+  const traceRow = page.getByRole('row', { name: `查看 Trace ${trace.executionId} 详情`, exact: true });
   await stage('trace-ui', async () => {
     await page.goto(origin + '/trace?' + new URLSearchParams({ query: marker }));
-    const traceLink = page.locator(`a[href^="/trace/${trace.traceId}"]`).first();
-    await traceLink.click();
+    await traceRow.getByRole('link', { name: `诊断 Trace ${trace.executionId}`, exact: true }).waitFor();
+    await traceRow.click();
     await page.waitForURL(url => url.pathname === '/trace/' + trace.traceId);
     await page.getByRole('treeitem').first().waitFor();
     await page.reload();
@@ -153,7 +154,7 @@ export async function scenario002(ctx) {
     const entry = page.locator('a[href^="/trace?"]').filter({ hasText: /链路追踪|Trace/i }).first();
     await entry.click();
     await page.waitForURL(url => url.pathname === '/trace' && url.searchParams.has('agentName'));
-    await page.locator(`a[href^="/trace/${trace.traceId}"]`).first().waitFor();
+    await traceRow.waitFor();
     return { traceId: trace.traceId, foundThroughAgentOverview: true };
   });
 }

@@ -268,6 +268,24 @@ test('does not ascribe a deduplicated OpenCode system prompt when several prior 
   assert.deepEqual(ambiguous.currentInput.map(item => item.content), ['A user question']);
 });
 
+test('Langfuse request history includes previous assistant tool calls and groups new tool results', () => {
+  const root = span(agent, 0, { kind: 'agent' }, '');
+  const system = { role: 'system', content: 'System' };
+  const user = { role: 'user', content: 'Current question' };
+  const assistant = { role: 'assistant', content: '', tool_calls: [{ id: 'call-1', name: 'search', args: { query: 'query' } }] };
+  const first = span(firstCall, 100, { kind: 'llm', 'langfuse.observation.type': 'generation',
+    'gen_ai.input.messages': [system, { role: 'user', content: 'Earlier question' }, user],
+    'gen_ai.output.messages': assistant });
+  const second = span(secondCall, 200, { kind: 'llm', 'langfuse.observation.type': 'generation',
+    'gen_ai.input.messages': [system, { role: 'user', content: 'Earlier question' }, user, assistant,
+      { role: 'assistant', content: '' }, { role: 'tool', tool_call_id: 'call-1', content: 'result' }] });
+  assert.deepEqual(traceModelEvent(first, [root, first]).history.map(item => item.role), ['system', 'user']);
+  const event = traceModelEvent(second, [root, first, second]);
+  assert.deepEqual(event.history.map(item => item.role), ['system', 'user', 'user', 'assistant']);
+  assert.deepEqual(event.currentInput.map(item => item.role), ['tool']);
+  assert.equal(event.currentInput[0].toolCallId, 'call-1');
+});
+
 test('preset judges show their actual stage and separate timed-only history from captured messages', () => {
   const root = span(agent, 0, { 'agent.framework': 'evaluator', 'agent.name': 'preset-result-answer', output: '80' }, '');
   const old = span(firstCall, 1, { kind: 'llm', 'gen_ai.operation.name': 'chat' });
