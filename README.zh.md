@@ -23,12 +23,6 @@
 
 ---
 
-## 免责声明
-
-本产品仅作为流程编排工具，不包含 AI 模型能力；用户在连接 AI 模型用于特定业务场景时，需自行承担欧盟 AI 法案等相关合规义务。
-
----
-
 ## 📖 简介
 
 随着 Agent 规模化落地，可靠性直接关系到业务连续性和用户体验。执行过程难以追溯，又缺少对可靠性的量化评估和持续监测，质量退化往往难以及时发现。故障发生后，开发者还需要定位原因、修复缺陷，并通过回归评测验证修复效果。
@@ -36,19 +30,6 @@
 **Agent Insight** 是开源 Agent 可靠性平台，致力于构建「观测 → 评测 → 诊断 → 优化」的可靠性保障闭环。平台让原本难以追溯的 Agent 可观测、可度量、可治理，帮助生产级 Agent 做到「行为看得清、质量评得全、故障诊得准、服务跑得稳」，并通过持续验证不断改进。
 
 <p align="center"><img src="docs/images/reliability-loop.png" alt="可靠性闭环" /></p>
-
----
-
-## 交给你的 AI 助手安装
-
-把下面的提示词复制给能在本机执行命令的编程助手（如 Claude Code、Codex 或 OpenCode）。
-
-```text
-请在本机安装 Agent Insight 并接入我使用的 Agent，直接执行命令。
-1. 阅读 https://raw.gitcode.com/openeuler/agent-insight/raw/master/README.zh.md 的「快速开始」和「支持平台」。检查已有部署、依赖和本机支持的 Agent（包括你自己），复用已有服务，保留原配置和数据。
-2. 如需新装，将官方仓库的 master 检出到空目录。按同一版本的 docs/zh/how-to/platform/deploy.md 选择一种满足条件的部署方式。需要我登录时暂停，登录后按 docs/zh/how-to/platform/client-install.md 在对应 Agent 的运行环境执行「客户端安装」页生成的命令。不要在回复中展示密码、密钥或含凭据的命令。
-3. 验证看板可访问，用无敏感信息的小任务检查「链路追踪」。告诉我访问地址、已验证的接入项和未完成的步骤，失败时按上述指南排查。
-```
 
 ---
 
@@ -95,11 +76,15 @@ Agent Insight 采用前后端分离架构。Web 前端提供控制台，并将�
 
 ## 🚀 快速开始
 
-### 1. 安装服务端
+你可以[手工部署](#手工部署)，也可以[通过 AI 助手安装部署](#通过-ai-助手安装部署)。两种方式都包括服务端安装、Agent 接入和链路验证。
+
+### 手工部署
+
+#### 1. 安装并启动服务端
 
 在本分支仓库根目录选择一种方式。已有镜像或需要离线安装，请看[部署指南](docs/zh/how-to/platform/deploy.md)。
 
-#### 方式一：镜像部署
+**镜像部署**
 
 准备 Docker、Compose v2、Buildx 和 Python 3。以下示例在 x86-64 主机构建配套的 API、Web 和评分镜像。API 通过部署用的 Docker 套接字按需启动评分容器，拥有该 Docker 的管理权限。ARM64 主机请将所有 `amd64` 换成 `arm64`。未配置外部 ClickHouse 时，启动脚本会启用配套容器。
 
@@ -111,7 +96,7 @@ EVALUATION_HARBOR_VERIFIER_IMAGE="agent-insight-verifier:$(python3 -IB deploy/im
 bash scripts/start-image.sh
 ```
 
-#### 方式二：源码部署
+**源码部署**
 
 准备 Node.js ≥ 22.13、npm、Bash、Python ≥ 3.11、pip 和可访问的 ClickHouse。默认连接 `http://127.0.0.1:8123`。源码脚本不会安装 ClickHouse。
 
@@ -123,12 +108,6 @@ bash scripts/start-image.sh
 bash scripts/start-source.sh
 ```
 
-**访问看板**
-
-首次启动自动准备部署目录的 `.env`。打开 `http://服务器IP:4311`，默认管理员为 `admin`，初始密码见 `PLATFORM_LOCAL_ACCOUNT_PASSWORD`。请妥善保管环境文件。远程设备接入时，要用该设备可访问的地址打开页面。
-
-<p align="center"><img src="docs/images/login.png" alt="账号密码登录" width="680" /></p>
-
 **停止服务**
 
 源码部署在运行脚本的终端按 Ctrl+C。镜像部署沿用启动时的目录和环境文件，按[停止容器示例](docs/zh/how-to/platform/backup-and-restore.md#执行备份)执行 Compose 的 `stop`。保留数据库和文件卷。
@@ -137,17 +116,34 @@ bash scripts/start-source.sh
 > - **服务端**运行普通实验、给已有 Trace 评分、为 Skill 实验评分或执行 Benchmark 追加评估器时，需要安装并启动 Docker，确保 API 能访问 Docker 并已[准备评分镜像](docs/zh/how-to/platform/deploy.md#准备评分镜像)。源码部署同样适用。
 > - **执行设备**运行 [Harbor Benchmark](docs/zh/how-to/platform/harbor-benchmark.md) 时也需要 Docker。仅采集 Trace 或执行普通实验的本机作答时，设备无需安装 Docker。
 
-### 2. Agent 平台接入
+#### 2. 访问看板并接入 Agent
+
+首次启动自动准备部署目录的 `.env`。打开 `http://服务器IP:4311`，默认管理员为 `admin`，初始密码见 `PLATFORM_LOCAL_ACCOUNT_PASSWORD`。请妥善保管环境文件。远程设备接入时，要用该设备可访问的地址打开页面。
+
+<p align="center"><img src="docs/images/login.png" alt="账号密码登录" width="680" /></p>
 
 1. 使用采集数据所属的账号登录，打开 **配置 → 客户端安装**，选择 **OpenCode**。下图已遮挡安装凭据。
 2. 点击 **复制安装命令**，在实际运行 OpenCode 的用户和环境下执行。Linux 和 macOS 默认同时安装常驻客户端，需要 Node.js ≥ 20.3。重新打开 Agent，使用已经配置好的模型。
 
 ![选择 OpenCode 并复制安装命令](docs/images/install.png)
 
-3. 在终端运行 `opencode run '请计算 37 × 3 - 8，只返回整数'`。在 **运行观测 → 链路追踪** 搜索任务内容，点击对应记录，核对返回值 `103`。下图展示了[订单实战](docs/zh/tutorial/order-workflow.md)中进一步使用 Skill 的例子。
+#### 3. 运行任务并查看链路追踪
+
+在终端运行 `opencode run '请计算 37 × 3 - 8，只返回整数'`。在 **运行观测 → 链路追踪** 搜索任务内容，点击对应记录，核对返回值 `103`。下图展示了[订单实战](docs/zh/tutorial/order-workflow.md)中进一步使用 Skill 的例子。
 
 ![按任务内容搜索订单 Trace](docs/images/trace.png)
 ![订单 Trace 的模型、Skill 与工具调用树](docs/images/trace-detail.png)
+
+### 通过 AI 助手安装部署
+
+把下面的提示词复制给能在本机执行命令的编程助手（如 Claude Code、Codex 或 OpenCode）。
+
+```text
+请在本机安装 Agent Insight 并接入我使用的 Agent，直接执行命令。
+1. 阅读 https://raw.gitcode.com/openeuler/agent-insight/raw/master/README.zh.md 的「快速开始」和「支持平台」。检查已有部署、依赖和本机支持的 Agent（包括你自己），复用已有服务，保留原配置和数据。
+2. 如需新装，将官方仓库的 master 检出到空目录。按同一版本的 docs/zh/how-to/platform/deploy.md 选择一种满足条件的部署方式。需要我登录时暂停，登录后按 docs/zh/how-to/platform/client-install.md 在对应 Agent 的运行环境执行「客户端安装」页生成的命令。不要在回复中展示密码、密钥或含凭据的命令。
+3. 验证看板可访问，用无敏感信息的小任务检查「链路追踪」。告诉我访问地址、已验证的接入项和未完成的步骤，失败时按上述指南排查。
+```
 
 ---
 
@@ -232,3 +228,9 @@ Agent Insight 目前处于**活跃开发和维护**阶段。`master` 是主要�
 ## 📝 开源许可证
 
 本项目采用 [Apache-2.0](LICENSE) 开源协议。历史 MIT 声明保留于 [LICENSE-MIT-Historical](LICENSE-MIT-Historical)，独立组件按各自许可证分发；第三方信息见 [Third_Party_Open_Source_Software_Notice.txt](Third_Party_Open_Source_Software_Notice.txt)。
+
+---
+
+## 免责声明
+
+本产品仅作为流程编排工具，不包含 AI 模型能力；用户在连接 AI 模型用于特定业务场景时，需自行承担欧盟 AI 法案等相关合规义务。

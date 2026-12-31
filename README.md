@@ -21,10 +21,6 @@
   <a href="README.md">English</a>
 </p>
 
-## Disclaimer
-
-This product serves solely as a workflow orchestration tool and does not embed any AI model capabilities. When users integrate AI models for specific business scenarios, they shall bear full responsibility for compliance obligations under the EU AI Act and other relevant regulatory frameworks.
-
 ## Overview
 
 As agents are deployed at scale, their reliability directly affects business continuity and user experience. When execution is hard to trace and teams lack quantitative reliability metrics and continuous monitoring, declines in quality can go unnoticed. When failures occur, developers need to identify the cause, fix the defect, and run regression tests to verify the fix.
@@ -32,17 +28,6 @@ As agents are deployed at scale, their reliability directly affects business con
 **Agent Insight** is an open-source agent reliability platform that brings observation → evaluation → diagnosis → optimization into a continuous workflow. It helps teams observe, measure, and govern agent behavior in production. Teams can see how agents execute tasks, evaluate quality across multiple dimensions, diagnose failures accurately, and keep services running reliably. Ongoing validation helps teams verify and build on each improvement.
 
 <p align="center"><img src="docs/images/reliability-loop.en.png" alt="Reliability Loop" /></p>
-
-## Install with your AI assistant
-
-Copy this prompt into a coding assistant that can run local commands, such as Claude Code, Codex, or OpenCode.
-
-```text
-Install Agent Insight locally and connect the agents I use. Run the commands yourself.
-1. Read Quick Start and Supported Platforms in https://raw.gitcode.com/openeuler/agent-insight/raw/master/README.md. Check existing deployments, prerequisites and supported agents on this machine, including yourself. Reuse any existing service and preserve its configuration and data.
-2. For a new installation, check out master from the official repository into an empty directory. Follow docs/en/how-to/platform/deploy.md from that revision and choose one deployment method that meets the prerequisites. Pause when I need to sign in. Then follow docs/en/how-to/platform/client-install.md and run the commands from Client Installation in each agent's environment. Keep passwords, keys and commands containing credentials out of your reply.
-3. Verify dashboard access and check a small, non-sensitive task in the trace viewer. Tell me the dashboard URL, which integrations you verified and which steps remain. Use the same guides to troubleshoot failures.
-```
 
 ## Features
 
@@ -81,7 +66,11 @@ Check [Client Installation](docs/en/how-to/platform/client-install.md) for packa
 
 ## Quick Start
 
-### 1. Install and start the server
+You can [deploy manually](#manual-deployment) or [install with your AI assistant](#install-with-your-ai-assistant). Both options cover server setup, Agent integration, and trace verification.
+
+### Manual deployment
+
+#### 1. Install and start the server
 
 From this branch’s repository root, choose one method. See [deployment](docs/en/how-to/platform/deploy.md) for prebuilt images and offline installation.
 
@@ -111,7 +100,7 @@ bash scripts/start-source.sh
 > - **Server** — Ordinary experiments, grading recorded traces or Skill experiments, and additional Benchmark evaluators require a running Docker daemon. Give the API access to Docker and [prepare the verifier image](docs/en/how-to/platform/deploy.md#prepare-the-verifier-image). This also applies to source deployments.
 > - **Execution device** — Running a [Harbor Benchmark](docs/en/how-to/platform/harbor-benchmark.md) also requires Docker on the device. Collecting traces or generating answers locally for ordinary experiments does not.
 
-### 2. Open the dashboard and connect an Agent
+#### 2. Open the dashboard and connect an Agent
 
 Open `http://SERVER-IP:4311` at an address the Agent can reach. On first launch the scripts prepare `.env` in the deployment directory. The default administrator is `admin`. Find the initial password in `PLATFORM_LOCAL_ACCOUNT_PASSWORD` and keep this file private.
 
@@ -121,12 +110,23 @@ Sign in as the user who should own the traces. Under **Configuration → Client 
 
 ![OpenCode installer](docs/images/install.en.png)
 
-### 3. Run a task and inspect its execution
+#### 3. Run a task and inspect its execution
 
 Restart the Agent with its configured model. Run `opencode run 'Calculate 37 * 3 - 8. Return only the integer.'` Open **Runtime Observability → Trace Analysis**, search by task text, and check for `103`. The [order walkthrough](docs/en/tutorial/order-workflow.md) adds a Skill to the same calculation.
 
 ![Find the order traces](docs/images/trace.en.png)
 ![Inspect the Skill and tool calls](docs/images/trace-detail.en.png)
+
+### Install with your AI assistant
+
+Copy this prompt into a coding assistant that can run local commands, such as Claude Code, Codex, or OpenCode.
+
+```text
+Install Agent Insight locally and connect the agents I use. Run the commands yourself.
+1. Read Quick Start and Supported Platforms in https://raw.gitcode.com/openeuler/agent-insight/raw/master/README.md. Check existing deployments, prerequisites and supported agents on this machine, including yourself. Reuse any existing service and preserve its configuration and data.
+2. For a new installation, check out master from the official repository into an empty directory. Follow docs/en/how-to/platform/deploy.md from that revision and choose one deployment method that meets the prerequisites. Pause when I need to sign in. Then follow docs/en/how-to/platform/client-install.md and run the commands from Client Installation in each agent's environment. Keep passwords, keys and commands containing credentials out of your reply.
+3. Verify dashboard access and check a small, non-sensitive task in the trace viewer. Tell me the dashboard URL, which integrations you verified and which steps remain. Use the same guides to troubleshoot failures.
+```
 
 ## Guided Workflow: Generate, Evaluate, and Optimize
 
@@ -203,3 +203,7 @@ Choose the CLA and contribution guide for the community receiving your PR: **sig
 Agent Insight is licensed under [Apache-2.0](LICENSE). The original MIT copyright and permission notice is retained in [LICENSE-MIT-Historical](LICENSE-MIT-Historical) for historical code.
 
 Independently licensed components retain their own terms. See [Third_Party_Open_Source_Software_Notice.txt](Third_Party_Open_Source_Software_Notice.txt) and the [license materials](licenses/INDEX.txt) for dependency versions, notices, license texts, and source references.
+
+## Disclaimer
+
+This product serves solely as a workflow orchestration tool and does not embed any AI model capabilities. When users integrate AI models for specific business scenarios, they shall bear full responsibility for compliance obligations under the EU AI Act and other relevant regulatory frameworks.
