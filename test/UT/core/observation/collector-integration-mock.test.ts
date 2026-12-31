@@ -239,6 +239,23 @@ test('Langfuse root questions and answers precede model calls and never come fro
     assert.equal(result.attributes.finalResult, 'final');
     assert.equal(result.attributes['langfuse.observation.input'], JSON.stringify(input));
   }
+  const current = [...history, ...messages];
+  for (const key of ['langfuse.observation.metadata.input', 'langfuse.trace.metadata.input']) {
+    for (const [input, expected] of [
+      [{ request: { history } }, 'metadata question'],
+      [{ request: { history, messages } }, 'current question'],
+      [{ request: { history, messages: [user([{ type: 'image_url', url: 'image' }])] } }, undefined],
+    ] as const) {
+      const raw = { 'langfuse.observation.type': 'agent', 'langfuse.observation.input': JSON.stringify(input), [key]: 'metadata question' };
+      const root = normalizeLangfuseSpan({ ...span('root', undefined, 'agent'), attributes: raw });
+      assert.equal(projectLangfuseTrace([root, chain, model])[0].attributes.query, expected);
+    }
+  }
+  const unanswered = span('root', undefined, 'agent', { query: 'current question' }, { messages: current });
+  assert.equal(projectLangfuseTrace([unanswered, child, delegated])[0].attributes.finalResult, undefined);
+  assert.equal(projectLangfuseTrace([unanswered, chain, model])[0].attributes.finalResult, 'intermediate');
+  const answered = span('root', undefined, 'agent', { query: 'current question' }, { messages: [...current, assistant('current answer')] });
+  assert.equal(projectLangfuseTrace([answered, chain, model])[0].attributes.finalResult, 'current answer');
   const missing = span('root', undefined, 'agent');
   const [fallback] = projectLangfuseTrace([missing, chain, model, child, delegated]);
   assert.equal(fallback.attributes.query, 'internal prompt');

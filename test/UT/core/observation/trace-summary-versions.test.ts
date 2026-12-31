@@ -84,7 +84,7 @@ test('backfill checks obsolete executions only for Jiuwen subagents and possible
         return candidates.filter(id => id > args.after).slice(0, 64).map(trace_key => JSON.stringify({ trace_key })).join('\n');
       }
       const traces = (tables!.published.rows as { trace_id: string }[]).map(row => row.trace_id);
-      if (sql.startsWith('SELECT latest AS span')) {
+      if (sql.includes('if(marked, latest')) {
         if (!traces.includes(ids[0])) return '';
         return JSON.stringify({ span: JSON.stringify({ traceId: ids[0], spanId: '1'.repeat(16), name: 'Model', attributes: {
           'langfuse.observation.type': 'generation', 'langfuse.observation.model.name': 'fixture-model',

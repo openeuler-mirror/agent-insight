@@ -5,7 +5,7 @@ import { registerAnalyticalOperations, registerTransactions } from '../../founda
 import { defineStatement as sql } from '../../foundation/storage/runtime/statements';
 import type { TransactionRunner } from '../../foundation/storage/interfaces/transactional/session';
 import { executionFactsSql, summarySpansSql } from './clickhouse-browser-facts';
-import { normalizeLangfuseSpan, projectLangfuseTrace } from './langfuse-otlp';
+import { isLangfuseSpan, normalizeLangfuseSpan, projectLangfuseTrace } from './langfuse-otlp';
 import type { ObservationSpan } from '../interfaces/trace-service';
 import type { SummaryBasis, TraceSummaryMask, TraceSummaryProjection } from '../interfaces/internal/trace-summary-projection';
 import { groupedSummaryViews, readSummaryInputs, summaryVersions, traceSummaryProjectionPrefix } from './trace-summary-versions';
@@ -64,18 +64,30 @@ export function createTraceSummaryProjection(runner: TransactionRunner<Workspace
     session.query(traceIdsPage, { projectId: context.projectId, after }));
   async function projectionTables(context: WorkspaceContext, view: readonly { trace_id: string; receipt_id: string }[], masks: readonly TraceSummaryMask[]) {
     const tables = summaryTables(view, masks);
-    const raw = await client.execute(`SELECT latest AS span FROM (${summarySpansSql})
-      WHERE JSONHas(latest,'attributes','langfuse.observation.type') OR JSONHas(latest,'attributes','langfuse.internal.is_app_root')
+    // Apply visibility and deletion masks before finding mixed traces. Ordinary OTLP nodes
+    // connect model calls to their owning Agent but must never replace the stored attributes.
+    const raw = await client.execute(`SELECT trace_key, span_key, if(marked, latest, '') AS span,
+        JSONExtractString(latest,'parentSpanId') AS parent,
+        JSONExtractString(latest,'attributes','kind') AS kind,
+        JSONExtractString(latest,'attributes','gen_ai.operation.name') AS operation,
+        JSONType(latest,'attributes','executionId')='String' AS execution
+      FROM (SELECT *, JSONHas(latest,'attributes','langfuse.observation.type')
+        OR JSONHas(latest,'attributes','langfuse.internal.is_app_root') AS marked FROM (${summarySpansSql}))
+      QUALIFY max(marked) OVER (PARTITION BY trace_key) = 1
       FORMAT JSONEachRow`, { project: context.projectId }, undefined, tables);
     const byTrace = new Map<string, ObservationSpan[]>();
     for (const line of raw.trim().split('\n').filter(Boolean)) {
-      const span = normalizeLangfuseSpan(JSON.parse(JSON.parse(line).span));
+      const row = JSON.parse(line);
+      const span: ObservationSpan = row.span ? normalizeLangfuseSpan(JSON.parse(row.span)) : {
+        traceId: row.trace_key, spanId: row.span_key, parentSpanId: row.parent, name: '', startTimeUnixNano: '0',
+        attributes: { kind: row.execution ? 'agent' : row.kind, 'gen_ai.operation.name': row.operation },
+      };
       const group = byTrace.get(span.traceId) ?? [];
       group.push(span);
       byTrace.set(span.traceId, group);
     }
     tables.langfuse_summary_attributes = table('trace_key String, span_key String, attributes_json String',
-      [...byTrace.values()].flatMap(spans => projectLangfuseTrace(spans).flatMap(langfuseSummaryAttributes)));
+      [...byTrace.values()].flatMap(spans => projectLangfuseTrace(spans).filter(isLangfuseSpan).flatMap(langfuseSummaryAttributes)));
     return tables;
   }
   const append = analytics.append('publish', async (context, input: Awaited<ReturnType<typeof read>>,

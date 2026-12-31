@@ -1523,38 +1523,60 @@ test('real observation search, shared tags and measured fleet data work on Postg
     { input: { request: { history: priorMessages, messages } }, output: { final_output: answer }, model: true },
     { input: { messages: [...priorMessages, ...messages] }, output: answer, model: true },
     { input: undefined, model: true, fallback: true },
+    { input: undefined, model: true, fallback: true, bridge: 'plain' },
+    { input: undefined, model: true, fallback: true, bridge: 'chain' },
+    { input: undefined, model: true, fallback: true, bridge: 'plain', earlier: true },
+    { input: undefined, model: true, bridge: 'plain', delegated: true },
+    ...['langfuse.observation.metadata.input', 'langfuse.trace.metadata.input'].map(metadata =>
+      ({ input: { request: { history: priorMessages } }, metadata, output: answer, model: true })),
+    { input: { query: question }, output: { messages: [...priorMessages, ...messages] }, model: true, modelAnswer: true },
+    { input: { query: question }, output: { messages: [...priorMessages, ...messages, { role: 'assistant', content: answer }] }, model: true },
     { input: undefined, model: false },
     { input: { messages: [{ role: 'system', content: 'internal instructions' }] }, model: false },
   ].map(item => ({ ...item, id: randomUUID().replaceAll('-', '') }));
-  const langfuseSpans = langfuseCases.flatMap(({ id, input, output, model }) => [
-    { ...span(rootSpanId, 'main', undefined, 5000, [attr('langfuse.observation.type', 'agent'),
+  const langfuseSpans = langfuseCases.flatMap(({ id, input, output, model, metadata, bridge, earlier, delegated }) => {
+    const spans = [span(rootSpanId, 'main', undefined, 5000, [attr('langfuse.observation.type', 'agent'),
+      ...(metadata ? [attr(metadata, question)] : []),
       ...(input ? [attr('langfuse.observation.input', JSON.stringify(input))] : []),
-      ...(output ? [attr('langfuse.observation.output', JSON.stringify(output))] : [])]), traceId: id },
-    { ...span('b2'.repeat(8), 'nested', rootSpanId, 3000, model ? [attr('langfuse.observation.type', 'generation'),
+      ...(output ? [attr('langfuse.observation.output', JSON.stringify(output))] : [])])];
+    if (earlier) spans.push(span('b2'.repeat(8), 'first', rootSpanId, 1000, [
+      attr('langfuse.observation.type', 'generation'),
       attr('langfuse.observation.input', JSON.stringify({ messages: [{ role: 'user', content: 'internal model prompt' }] })),
-      attr('langfuse.observation.output', JSON.stringify({ role: 'assistant', content: 'intermediate' })),
+      attr('langfuse.observation.output', JSON.stringify('first intermediate'))]));
+    if (bridge) spans.push(span('b3'.repeat(8), 'bridge', rootSpanId, 4000,
+      [bridge === 'chain' ? attr('langfuse.observation.type', 'chain') : attr('bridge.name', 'invoke')]));
+    if (delegated) spans.push(span('b4'.repeat(8), 'child', spans.at(-1).spanId, 3500, [attr('gen_ai.operation.name', 'invoke_agent')]));
+    const parent = bridge ? spans.at(-1).spanId : rootSpanId;
+    spans.push(span('b5'.repeat(8), 'nested', parent, 3000, model ? [attr('langfuse.observation.type', 'generation'),
+      attr('langfuse.observation.input', JSON.stringify({ messages: [{ role: 'user', content: 'internal model prompt' }] })),
+      attr('langfuse.observation.output', JSON.stringify({ role: 'assistant', content: 'model final' })),
       attr('gen_ai.usage.input_tokens', 10), attr('langfuse.observation.usage_details', '{"output":2}')]
-      : [attr('langfuse.observation.type', 'tool')]), traceId: id },
-  ]);
+      : [attr('langfuse.observation.type', 'tool')]));
+    return spans.map(item => ({ ...item, traceId: id }));
+  });
   const upload = await uploadLangfuse(env.OBSERVATION_LANGFUSE_SECRET_KEY, true, gzipSync(JSON.stringify({
     resourceSpans: [{ resource: { attributes: [attr('service.name', 'langfuse')] }, scopeSpans: [{ spans: langfuseSpans }] }],
   })));
   assert.equal(upload.status, 200, await upload.text());
   async function verifyLangfuse() {
-    for (const { id, input, model, fallback } of langfuseCases) {
-      const expectedQuery = fallback ? 'internal model prompt' : model ? question : undefined;
-      const expectedAnswer = fallback ? 'intermediate' : model ? answer : undefined;
+    for (const { id, input, model, fallback, modelAnswer, delegated, bridge } of langfuseCases) {
+      const expectedQuery = fallback ? 'internal model prompt' : model && !delegated ? question : undefined;
+      const expectedAnswer = fallback || modelAnswer ? 'model final' : model && !delegated ? answer : undefined;
       const [item] = (await read(second, '/observation-data?scope=main&traceId=' + id)).items;
       assert.ok(item);
-      if (model) assert.deepEqual([item.input, item.output, item.tokens], [expectedQuery, expectedAnswer, 12]);
+      if (delegated) {
+        assert.equal(item.input, 'main');
+        assert.ok(!item.output);
+      } else if (model) assert.deepEqual([item.input, item.output, item.tokens], [expectedQuery, expectedAnswer, 12]);
       for (const suffix of ['', '?spanLimit=100', '?spanLimit=1']) {
         const detail = await read(second, '/traces/' + id + suffix);
         const root = detail.spans.find(row => row.spanId === rootSpanId);
         assert.equal(root.attributes['langfuse.observation.input'], JSON.stringify(input));
         assert.equal(root.attributes.query, expectedQuery);
         assert.equal(root.attributes.finalResult, expectedAnswer);
-        if (model) assert.equal(detail.displayUserSpan.attributes.content, expectedQuery);
+        if (expectedQuery) assert.equal(detail.displayUserSpan.attributes.content, expectedQuery);
         else assert.equal(detail.displayUserSpan, undefined);
+        if (bridge === 'plain' && !suffix) assert.equal(detail.spans.find(row => row.name === 'bridge').attributes['bridge.name'], 'invoke');
         if (model && !suffix) {
           const usage = detail.spans.find(row => row.name === 'nested').attributes;
           assert.deepEqual(['input', 'output', 'total'].map(key => usage['gen_ai.usage.' + key + '_tokens']), ['10', 2, 12]);
