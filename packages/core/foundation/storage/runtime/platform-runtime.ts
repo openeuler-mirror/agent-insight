@@ -4,6 +4,8 @@ import { resolve } from 'node:path';
 import type { WorkspaceContext } from '../../common/context/call-context';
 import { createClickHouseHttp, createClickHouseReadiness } from '../adapters/analytical/clickhouse/http';
 import { migrateClickHouse, requireClickHouseSchema } from '../adapters/analytical/clickhouse/maintenance';
+import { createS3ArtifactStore } from '../adapters/artifacts/s3';
+import type { S3Configuration } from '../adapters/artifacts/s3/config';
 import { createFilesystemArtifactStore } from '../adapters/artifacts/filesystem';
 import { createMemoryCache } from '../adapters/cache/memory';
 import { openGaussStatement } from '../adapters/transactional/opengauss/statements';
@@ -51,6 +53,8 @@ function plans(adapter: TransactionalDatabase['adapter']) {
     analytical: readSchemaPlan(resolve(schemaDirectory, 'analytical/clickhouse/upgrades')),
   };
 }
+
+type ArtifactConfig = { artifactDirectory?: string; artifactS3?: S3Configuration };
 
 type TransactionConfig = { database: TransactionalDatabase; schema: readonly SchemaMigration[] };
 
@@ -102,7 +106,16 @@ const providers = {
       };
     },
   },
-  artifacts: { filesystem(directory: string) { return { store: createFilesystemArtifactStore(directory) }; } },
+  artifacts: {
+    filesystem({ artifactDirectory }: ArtifactConfig) {
+      if (!artifactDirectory) throw new Error('PLATFORM_ARTIFACT_DIRECTORY is required');
+      return { store: createFilesystemArtifactStore(artifactDirectory) };
+    },
+    s3({ artifactS3 }: ArtifactConfig) {
+      if (!artifactS3) throw new Error('S3 artifact configuration is required');
+      return createS3ArtifactStore(artifactS3);
+    },
+  },
   cache: { memory(options: { maxEntries: number; maxBytes: number }) { return { store: createMemoryCache(options) }; } },
 };
 
@@ -115,8 +128,7 @@ type BuiltinFactories = {
 type RuntimeConfigs = { [K in keyof BuiltinFactories]: Parameters<BuiltinFactories[K]>[0] };
 type RuntimeStores = { [K in keyof BuiltinFactories]: ReturnType<BuiltinFactories[K]>['store'] };
 
-export function createPlatformStorage(config: DatabaseConfig & {
-  artifactDirectory: string;
+export function createPlatformStorage(config: DatabaseConfig & ArtifactConfig & {
   adapters?: AdapterNames;
 }) {
   const database = transactionDatabase(config, config.adapters?.transactional);
@@ -126,7 +138,9 @@ export function createPlatformStorage(config: DatabaseConfig & {
     analytical: { adapter: config.adapters?.analytical ?? 'clickhouse', config: {
       origin: config.clickhouseUrl, database: config.clickhouseDatabase, credentials: config.clickhouseCredentials, schema: schema.analytical,
     } },
-    artifacts: { adapter: config.adapters?.artifacts ?? 'filesystem', config: config.artifactDirectory },
+    artifacts: { adapter: config.adapters?.artifacts ?? 'filesystem', config: {
+      artifactDirectory: config.artifactDirectory, artifactS3: config.artifactS3,
+    } },
     cache: { adapter: config.adapters?.cache ?? 'memory', config: { maxEntries: 512, maxBytes: 2 * 1024 * 1024 } },
   });
 }

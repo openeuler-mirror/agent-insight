@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { promisify } from 'node:util';
 import { test } from 'node:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSqliteRunner } from '../../../../packages/core/foundation/storage/adapters/transactional/sqlite/session';
@@ -494,6 +497,117 @@ with patch.object(m,'runtime',return_value=([],{},Path('/absent'))), patch.objec
   assert.match(probe.stdout, /迁移总耗时 /);
 });
 
+test('Witty target confirmation binds the S3 endpoint and bucket but excludes credentials', async t => {
+  const directory = await mkdtemp(join(await realpath(tmpdir()), 'witty-target-'));
+  const path = join(directory, 'target.sqlite3');
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await migrateSqlite(path, readSchemaPlan('packages/core/foundation/storage/schema/transactional/sqlite/upgrades'));
+  const server = createServer((req, res) => {
+    req.resume();
+    res.end(JSON.stringify({ db: 'default', server: 'analytics', tableId: 'table' }));
+  }).listen(0, '127.0.0.1');
+  t.after(() => { server.close(); });
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const env = { PATH: process.env.PATH, WITTY_DIRECT: '1', SQLITE_PATH: path,
+    WITTY_DEPLOYMENT: JSON.stringify({ sharedMounts: [directory] }), PLATFORM_DATA_DIRECTORY: directory,
+    CLICKHOUSE_URL: 'http://127.0.0.1:' + address.port, STORAGE_ARTIFACT_ADAPTER: 's3',
+    OBS_URL: 'https://objects.example', OBS_BUCKET: 'private-bucket', OBS_ACCESS_KEY: 'test-key', OBS_SECRET_KEY: 'test-secret' };
+  async function inspect(overrides: NodeJS.ProcessEnv = {}) {
+    const { stdout } = await promisify(execFile)(process.execPath,
+      ['--import', 'tsx', 'tools/data-migration/import-records.ts', '--show-target', '--check-import'],
+      { env: { ...env, ...overrides } });
+    assert.doesNotMatch(stdout, /test-key|test-secret|rotated-secret/);
+    return JSON.parse(stdout);
+  }
+  const target = await inspect();
+  assert.deepEqual(target.artifacts, { bucket: 'private-bucket', host: 'objects.example', port: 443, useSSL: true });
+  assert.equal((await inspect({ OBS_SECRET_KEY: 'rotated-secret' })).confirmation, target.confirmation);
+  assert.notEqual((await inspect({ OBS_BUCKET: 'another-bucket' })).confirmation, target.confirmation);
+  assert.notEqual((await inspect({ OBS_URL: 'https://objects.example:9000' })).confirmation, target.confirmation);
+});
+
+test('direct Witty preparation rejects missing S3 configuration before touching either database', () => {
+  const probe = spawnSync(process.execPath, ['--import', 'tsx', 'tools/data-migration/import-records.ts', '--prepare-direct'], {
+    encoding: 'utf8', env: { PATH: process.env.PATH, WITTY_DIRECT: '1', STORAGE_ARTIFACT_ADAPTER: 's3' },
+  });
+  assert.equal(probe.status, 1);
+  assert.match(probe.stderr, /OBS_URL is required/);
+});
+
+test('Witty workers use the selected artifact backend without passing credentials in Docker arguments', () => {
+  const probe = spawnSync('python3', ['-B', '-c', `
+import json, os, sys, tempfile
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+sys.path.insert(0, 'tools/data-migration')
+import online_witty as online
+import direct_witty as direct
+
+storage = dict(STORAGE_ARTIFACT_ADAPTER='s3', OBS_URL='https://objects.example', OBS_BUCKET='artifacts',
+    OBS_REGION='test', OBS_ACCESS_KEY='test-key', OBS_SECRET_KEY='private=secret', OBS_SECURE='true', OBS_TLS_VERIFY='true')
+
+def worker(plan):
+    command, env, _ = plan
+    assert not any('private=secret' in arg or 'test-key' in arg for arg in command)
+    keys = {command[i+1] for i, value in enumerate(command) if value == '-e'}
+    return {k: env[k] for k in keys if k in ('STORAGE_ARTIFACT_ADAPTER', 'PLATFORM_DATA_DIRECTORY') or k.startswith('OBS_')}
+
+def running(config):
+    info = dict(Id='id', Name='/api', Image='image', State=dict(Running=True, Health=dict(Status='healthy')),
+        Mounts=[dict(Source='/mnt/test', Destination='/data', Type='bind', RW=True)],
+        Config=dict(User='1000', Labels={'com.docker.compose.service':'api'},
+            Env=[k+'='+v for k,v in config.items()] + ['OBS_OTHER=not-an-artifact-setting']))
+    with patch.object(online.subprocess, 'check_output', return_value=json.dumps([info])):
+        return worker(online.runtime('api'))
+
+with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, dict(storage, OBS_OTHER='host-only')):
+    args = SimpleNamespace(target_data_dir=Path(directory), source=Path('source.db'), artifact_dir=None,
+        network='none', worker_image='witty-test')
+    def offline():
+        settings = direct.database_settings('sqlite://'+directory+'/target.db', 'http://localhost:8123/default')
+        return worker(direct.connection(args, settings))
+    api = dict(storage, OBS_BUCKET='api-bucket', OBS_SECRET_KEY='api=private=secret')
+    expected = dict(api, PLATFORM_DATA_DIRECTORY='/data')
+    assert running(dict(api, PLATFORM_DATA_DIRECTORY='./data')) == expected
+    assert running(dict(api, PLATFORM_DATA_DIRECTORY='/host/path')) == expected
+    assert running(api) == expected
+    assert offline() == storage
+    local = dict(STORAGE_ARTIFACT_ADAPTER='filesystem')
+    assert running(dict(storage, **local)) == local
+    with patch.dict(os.environ, local):
+        assert offline() == local
+`], { encoding: 'utf8', env: { PATH: process.env.PATH } });
+  assert.equal(probe.status, 0, probe.stderr);
+});
+
+test('an interrupted online S3 import reuses accounts recorded on the shared data volume', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'witty-s3-retry-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'target.sqlite3');
+  await migrateSqlite(path, readSchemaPlan('packages/core/foundation/storage/schema/transactional/sqlite/upgrades'));
+  const env = { PATH: process.env.PATH, SQLITE_PATH: path, CLICKHOUSE_URL: 'http://127.0.0.1:1',
+    PLATFORM_LOCAL_ACCOUNT_ADMIN: 'operator', PLATFORM_LOCAL_ACCOUNT_PASSWORD: 'test-operator-password',
+    PLATFORM_DATA_DIRECTORY: directory, STORAGE_ARTIFACT_ADAPTER: 's3', OBS_URL: 'https://objects.example',
+    OBS_BUCKET: 'artifacts', OBS_ACCESS_KEY: 'test-key', OBS_SECRET_KEY: 'test-secret' };
+  const accounts = { kind: 'accounts', online: true, source: 'snapshot', users: [{ username: 'reader' }] };
+  function worker(...records: object[]) {
+    return spawnSync(process.execPath, ['--import', 'tsx', 'tools/data-migration/import-records.ts'], {
+      env, encoding: 'utf8', input: records.map(record => JSON.stringify(record)).join('\n') + '\n',
+    });
+  }
+  const interrupted = worker(accounts);
+  assert.equal(interrupted.status, 1);
+  assert.match(interrupted.stderr, /Incomplete input stream/);
+  const ledger = JSON.parse(await readFile(join(directory, '.witty-online-accounts.json'), 'utf8'));
+  assert.ok(Object.hasOwn(ledger.accounts, 'reader'));
+  const retry = worker(accounts, { kind: 'end' });
+  assert.equal(retry.status, 2, retry.stderr + retry.stdout);
+  assert.deepEqual(JSON.parse(retry.stdout.split('\n')[0]), { account: 'reader', state: 'reused' });
+});
+
 test('direct migration uses only the supplied database targets and passes secrets outside the Docker arguments', () => {
   const probe = spawnSync('python3', ['-B', '-c', `
 import sys, tempfile
@@ -557,6 +671,6 @@ with tempfile.TemporaryDirectory() as tmp:
     try: m.connection(args, m.database_settings('sqlite://' + str(args.source), ch))
     except ValueError: pass
     else: raise AssertionError('same SQLite source and destination accepted')
-`], { encoding: 'utf8' });
+`], { encoding: 'utf8', env: { PATH: process.env.PATH } });
   assert.equal(probe.status, 0, probe.stderr);
 });

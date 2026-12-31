@@ -1,4 +1,5 @@
 import { isIPv6 } from 'node:net';
+import { s3Configuration } from '../../../../packages/core/foundation/storage/adapters/artifacts/s3/config';
 
 export { loggingConfig } from '../../../../packages/core/foundation/common/logging/config';
 
@@ -66,6 +67,16 @@ export function databaseConfig(env: NodeJS.ProcessEnv = process.env) {
     : { adapter: 'sqlite' as const, filename: env.SQLITE_PATH || 'data/platform.sqlite3' };
   return { transactional, clickhouseUrl, clickhouseDatabase,
     clickhouseCredentials: user ? { user, password: password ?? '' } : undefined };
+}
+
+export function artifactConfig(env: NodeJS.ProcessEnv = process.env, defaultDirectory?: string) {
+  if (env.STORAGE_ARTIFACT_ADAPTER === 's3') return { artifactS3: s3Configuration(env) };
+  if (env.STORAGE_ARTIFACT_ADAPTER && env.STORAGE_ARTIFACT_ADAPTER !== 'filesystem') {
+    throw new Error('Invalid STORAGE_ARTIFACT_ADAPTER');
+  }
+  const artifactDirectory = env.PLATFORM_ARTIFACT_DIRECTORY || defaultDirectory;
+  if (!artifactDirectory) throw new Error('PLATFORM_ARTIFACT_DIRECTORY is required');
+  return { artifactDirectory };
 }
 
 export function storageAdapters() {

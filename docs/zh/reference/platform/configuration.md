@@ -71,6 +71,20 @@ API 与数据库迁移进程优先使用完整的 `MARIADB_URL`，保留原有�
 
 首次使用空库，InnoDB 须支持 3072 字节索引键。迁移账号需要表、索引和触发器的创建、升级及读写权限。升级至 066 前授予目标库 `CREATE ROUTINE` 和 `EXECUTE` 权限。启用二进制日志时使用 ROW 或 MIXED 格式。默认校验证书及主机名，自签 CA 可通过 `sslrootcert` 指向 API 和迁移进程都能读取的证书。仅在本机隔离测试中使用 `sslmode=disable`。
 
+## 制品存储
+
+| 变量 | 取值和用途 |
+| --- | --- |
+| `STORAGE_ARTIFACT_ADAPTER` | 留空或 `filesystem` 使用 `PLATFORM_ARTIFACT_DIRECTORY`。设为 `s3` 使用 S3 兼容桶 |
+| `OBS_URL` | S3 必填。服务地址，如 `https://storage.example.com:9000` 或 `storage.example.com:9000`，不含路径、凭据和查询参数 |
+| `OBS_BUCKET` | S3 必填。部署专用桶，所有实例使用同一个桶 |
+| `OBS_ACCESS_KEY`、`OBS_SECRET_KEY` | S3 必填。通过密钥管理服务注入 |
+| `OBS_REGION` | 签名和建桶区域，默认 `default`。按服务提供方要求填写 |
+| `OBS_SECURE` | 仅在地址省略协议时生效。`true`、`1`、`yes` 使用 HTTPS，其余使用 HTTP |
+| `OBS_TLS_VERIFY` | 默认开启证书校验。`false`、`0`、`no`、`off` 只会关闭制品客户端的校验，限隔离测试使用 |
+
+常规 MinIO 地址采用路径寻址。华为云 OBS 区域域名可带桶名前缀。前缀必须与 `OBS_BUCKET` 一致，否则配置校验失败。客户端会去重后按虚拟主机方式寻址。使用 HTTPS 时建议使用无点桶名。对象键由工作空间摘要和制品 ID 组成，与文件系统的相对路径一致。连接超时为 5 秒，空闲超时为 60 秒，客户端关闭自动重试。参见[部署步骤](../../how-to/platform/deploy.md#选择制品存储)。
+
 ## 文件、镜像和日志
 
 | 配置 | 默认值与作用 |

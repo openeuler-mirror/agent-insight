@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path';
 import { access, constants, readFile, rename, writeFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
-import { databaseConfig, loggingConfig, required, storageAdapters } from '../../apps/server/src/bootstrap/config';
+import { artifactConfig, databaseConfig, loggingConfig, required, storageAdapters } from '../../apps/server/src/bootstrap/config';
 import { createLogger } from '../../packages/core/foundation/common/logging/runtime';
 import { createErrorReporter } from '../../packages/core/foundation/common/errors/runtime';
 import { DEFAULT_PROJECT_ID as projectId } from '../../packages/core/foundation/common/context/deployment-project';
@@ -66,10 +66,13 @@ async function main() {
     for (const key of ['STORAGE_TRANSACTIONAL_ADAPTER','STORAGE_ANALYTICAL_ADAPTER','STORAGE_ARTIFACT_ADAPTER','STORAGE_CACHE_ADAPTER'])
       if (!process.env[key]) delete process.env[key];
   }
+  const artifacts = artifactConfig();
+  const dataDirectory = artifacts.artifactDirectory ? dirname(artifacts.artifactDirectory)
+    : process.env.PLATFORM_DATA_DIRECTORY || '/data';
   if (direct && process.argv.includes('--prepare-direct')) {
     let current: ReturnType<typeof createPlatformStorage> | undefined;
     try {
-      current = createPlatformStorage({ ...databaseConfig(), artifactDirectory: required('PLATFORM_ARTIFACT_DIRECTORY'), adapters: storageAdapters() });
+      current = createPlatformStorage({ ...databaseConfig(), ...artifacts, adapters: storageAdapters() });
       await current.transactional.check();
       await current.analytical.check();
       return;
@@ -81,22 +84,20 @@ async function main() {
   }
   if (process.env.WITTY_DEPLOYMENT) {
     let target;
-    try { target = await inspectMigrationTarget(); }
+    try { target = await inspectMigrationTarget(artifacts.artifactS3); }
     catch { throw Error('Target check failed. Check the database endpoints, schema and read permissions.'); }
     if (process.argv.includes('--show-target')) {
       if (direct && process.argv.includes('--check-import')) {
-        const artifacts = required('PLATFORM_ARTIFACT_DIRECTORY');
-        try { await access(dirname(artifacts), constants.W_OK | constants.X_OK); }
+        try { await access(dataDirectory, constants.W_OK | constants.X_OK); }
         catch { throw Error('迁移容器无法写入平台数据目录，请检查 --target-data-dir 的属主和写权限。'); }
         output(target);
       } else output(target);
       return;
     }
     if (target.confirmation !== process.env.WITTY_EXPECT_TARGET)
-      throw Error('Migration target changed. Run --show-target and check both databases again.');
+      throw Error('Migration target changed. Run --show-target and check both databases and artifact storage again.');
   }
-  const artifactDirectory = required('PLATFORM_ARTIFACT_DIRECTORY');
-  const storage = createPlatformStorage({ ...databaseConfig(), artifactDirectory, adapters: storageAdapters() });
+  const storage = createPlatformStorage({ ...databaseConfig(), ...artifacts, adapters: storageAdapters() });
   const runner = storage.transactional.runner;
   const principals = new Map<string, string>();
   const contextFor = (name: string) => ownerContext(name, principals.get(name));
@@ -266,7 +267,7 @@ async function main() {
         if (!direct && item.systemDatasetOwner && (!item.online || item.systemDatasetOwner !== administrator))
           throw Error('System Benchmark questions must be assigned to the configured administrator');
         systemDatasetOwner = direct ? (administrator && (!item.systemDatasetOwner || item.systemDatasetOwner === administrator) ? administrator : undefined) : item.systemDatasetOwner || undefined;
-        const marker = join(dirname(artifactDirectory), '.witty-source.json');
+        const marker = join(dataDirectory, '.witty-source.json');
         const config = databaseConfig();
         const identity = JSON.stringify({ source: item.source, projectId, administrator,
           target: createHash('sha256').update(JSON.stringify([config.transactional, config.clickhouseUrl, config.clickhouseDatabase])).digest('hex') });
@@ -313,7 +314,7 @@ async function main() {
         const login = await accounts.login(administrator, password);
         const existing = (await accounts.listAccounts(login.session)).accounts;
         if (online) {
-          const ledgerPath = join(dirname(artifactDirectory), '.witty-online-accounts.json');
+          const ledgerPath = join(dataDirectory, '.witty-online-accounts.json');
           let ledger: { identity: string; accounts: Record<string, string> } = { identity, accounts: {} };
           try {
             ledger = JSON.parse(await readFile(ledgerPath, 'utf8'));

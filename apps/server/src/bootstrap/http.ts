@@ -265,7 +265,7 @@ import { deviceBenchmarkKind } from '../../../../packages/core/foundation/device
 import { teamDeviceEvaluationVersion, matchesTeamAsset, harborDeviceEvaluationVersion, deviceEvaluationKind, evaluationCapabilities } from '../../../../packages/core/foundation/device-protocol/evaluation-execution';
 import { bearerOf, createProjectAccess, json } from '../http/shared/project-request';
 import { createObservedIpResolver } from '../http/modules/observation/observation-observed-ip';
-import { databaseConfig, loggingConfig, positiveInt, required, storageAdapters } from './config';
+import { artifactConfig, databaseConfig, loggingConfig, positiveInt, required, storageAdapters } from './config';
 import { createEvaluatorJudge } from '../../../../packages/core/evaluation/application/evaluator-judge';
 import { createPlatformStorage } from '../../../../packages/core/foundation/storage/runtime/platform-runtime';
 import { registerTransactions } from '../../../../packages/core/foundation/storage/runtime/operation-host';
@@ -293,7 +293,7 @@ const runtimeOptions = {
   maximumTimeoutMs: ordinaryExecutionLimits.maxTimeoutSeconds * 1000,
 };
 const reporter = createErrorReporter(logger);
-const storage = createPlatformStorage({ ...config, artifactDirectory: required('PLATFORM_ARTIFACT_DIRECTORY'), adapters: storageAdapters() });
+const storage = createPlatformStorage({ ...config, ...artifactConfig(), adapters: storageAdapters() });
 const { transactional: { runner }, analytical: { client: projector }, artifacts } = storage;
 const bootstrapAccess = createBootstrapAccess({ projectId, token, principalId: 'observation-api' });
 const accountEnabled = process.env.PLATFORM_ACCOUNT_MOCK === '1';

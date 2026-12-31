@@ -8,7 +8,7 @@ import re
 import subprocess
 from urllib.parse import parse_qs, quote, unquote, urlsplit, urlunsplit
 
-from online_witty import migrate
+from online_witty import artifact_settings, migrate
 
 
 def endpoint_url(service, address, login):
@@ -81,7 +81,7 @@ def database_settings(transactional, analytical):
             raise ValueError('Provide a PostgreSQL, openGauss, MariaDB or SQLite target URL with its database name')
         settings[keys[tx.scheme]] = transactional if tx.scheme != 'opengauss' else tx._replace(scheme='postgresql').geturl()
     for key in ('POSTGRESQL_URL', 'OPENGAUSS_URL', 'MARIADB_URL', 'STORAGE_TRANSACTIONAL_ADAPTER',
-                'STORAGE_ANALYTICAL_ADAPTER', 'STORAGE_ARTIFACT_ADAPTER', 'STORAGE_CACHE_ADAPTER'):
+                'STORAGE_ANALYTICAL_ADAPTER', 'STORAGE_CACHE_ADAPTER'):
         settings.setdefault(key, '')
     return settings
 
@@ -100,6 +100,7 @@ def image_name(repo):
 
 
 def connection(args, settings):
+    settings = {**settings, **artifact_settings(os.environ)}
     tools = Path(__file__).resolve().parent
     data = args.target_data_dir.resolve()
     if not data.exists():

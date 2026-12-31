@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { databaseConfig, required, storageAdapters } from '../apps/server/src/bootstrap/config';
+import { artifactConfig, databaseConfig, required, storageAdapters } from '../apps/server/src/bootstrap/config';
 import { createDatasetVersionAliases } from '../packages/core/evaluation/adapters/dataset-version-aliases';
 import { createDatasetTransactions } from '../packages/core/evaluation/adapters/dataset-transactions';
 import { createPlatformStorage } from '../packages/core/foundation/storage/runtime/platform-runtime';
@@ -11,7 +11,7 @@ async function main() {
   const rows = JSON.parse(await readFile(file, 'utf8'));
   if (!Array.isArray(rows) || !rows.length) throw new Error('Expected a non-empty list of dataset version mappings.');
   const projectId = required('PROJECT_ID');
-  const storage = createPlatformStorage({ ...databaseConfig(), artifactDirectory: required('PLATFORM_ARTIFACT_DIRECTORY'), adapters: storageAdapters() });
+  const storage = createPlatformStorage({ ...databaseConfig(), ...artifactConfig(), adapters: storageAdapters() });
   try {
     const store = createDatasetTransactions(storage.transactional.runner, projectId);
     const aliases = createDatasetVersionAliases(storage.transactional.runner);
