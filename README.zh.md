@@ -70,7 +70,7 @@ Agent Insight 采用前后端分离架构。Web 前端提供控制台，并将�
 
 支持采集的框架范围大于可下发任务的范围。操作系统和安装包以[客户端安装页](docs/zh/how-to/platform/client-install.md)为准，实验能否执行请查看目标设备上报的能力。
 
-[各框架接入检查表](docs/zh/how-to/observability/collectors.md)
+[各框架接入检查表](docs/zh/how-to/observability/collectors.md) · [各 Agent 平台功能支持矩阵](docs/zh/how-to/agent-platform-support-matrix.md)
 
 ---
 
