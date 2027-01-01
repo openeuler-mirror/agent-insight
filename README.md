@@ -173,6 +173,7 @@ Follow the [order discount walkthrough](docs/en/tutorial/order-workflow.md) or u
 | [How-to guides](docs/en/how-to/README.md)                                | Operations, setup and workflows                    |
 | [Reference](docs/en/reference/README.md)                                 | Configuration, REST, OTLP and device communication |
 | [Explanation](docs/en/README.md)                                         | Execution identity, data flow and development      |
+| [Development guides](docs/en/develop-guide/README.md)                    | Integrating new Agent platforms; developing database adapters, evaluators and RAS components |
 | [Designs](design/README.md)                                              | Module design and decisions                        |
 
 ## Project Lifecycle

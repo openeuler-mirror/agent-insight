@@ -2,7 +2,7 @@
 
 [Documentation](../README.md) · [简体中文](../zh/README.md)
 
-[First trace](tutorial/README.md) · [Order walkthrough](tutorial/order-workflow.md) · [How-to guides](how-to/README.md) · [Reference](reference/README.md)
+[First trace](tutorial/README.md) · [Order walkthrough](tutorial/order-workflow.md) · [How-to guides](how-to/README.md) · [Reference](reference/README.md) · [Development guides](develop-guide/README.md)
 
 ## Architecture and data flow
 
@@ -39,4 +39,4 @@ Session S1 · Trace T1
 
 ## Development
 
-Start with [collectors](how-to/observability/develop-collector.md), [evaluators](how-to/evaluation/develop-evaluator.md), [analyzers](how-to/diagnosis/develop-analyzer.md) and [module boundaries](how-to/platform/refactor-module-boundaries.md). Run `npm run check:types` and `npm test`. The five [core scenarios](../../test/ST/e2e/core-e2e.test.mjs) cover onboarding, observation, Skill generation and evaluation, diagnosis and optimization, and fault recovery. Review the [harness](../../test/support/core-e2e/harness.mjs) for prerequisites.
+Start with [collectors](how-to/observability/develop-collector.md), [evaluators](how-to/evaluation/develop-evaluator.md), [analyzers](how-to/diagnosis/develop-analyzer.md) and [module boundaries](how-to/platform/refactor-module-boundaries.md). To add a new Agent platform, database adapter or RAS component, see the [development guides](develop-guide/README.md). Run `npm run check:types` and `npm test`. The five [core scenarios](../../test/ST/e2e/core-e2e.test.mjs) cover onboarding, observation, Skill generation and evaluation, diagnosis and optimization, and fault recovery. Review the [harness](../../test/support/core-e2e/harness.mjs) for prerequisites.

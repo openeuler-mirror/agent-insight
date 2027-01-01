@@ -2,7 +2,7 @@
 
 [文档中心](../README.md) · [English](../en/README.md)
 
-[第一次使用](tutorial/README.md) · [订单实战](tutorial/order-workflow.md) · [操作指南](how-to/README.md) · [参考](reference/README.md) · [开发者导航](explanation/platform/developer-index.md)
+[第一次使用](tutorial/README.md) · [订单实战](tutorial/order-workflow.md) · [操作指南](how-to/README.md) · [参考](reference/README.md) · [开发者导航](explanation/platform/developer-index.md) · [二次开发指南](develop-guide/README.md)
 
 ## 架构与数据流
 
@@ -39,4 +39,4 @@
 
 ## 扩展与测试
 
-开发扩展先看[采集器与构建](how-to/observability/develop-collector.md)、[内置评估器](how-to/evaluation/develop-evaluator.md)和[诊断分析器](how-to/diagnosis/develop-analyzer.md)。接口归属参考[模块边界](how-to/platform/refactor-module-boundaries.md)。运行 `npm run check:types` 和 `npm test`。核心 E2E 的 001–005 分别覆盖接入、观测、生成与评测、诊断优化、故障恢复，执行条件见[测试入口](../../test/ST/e2e/core-e2e.test.mjs)和[环境准备代码](../../test/support/core-e2e/harness.mjs)。
+开发扩展先看[采集器与构建](how-to/observability/develop-collector.md)、[内置评估器](how-to/evaluation/develop-evaluator.md)和[诊断分析器](how-to/diagnosis/develop-analyzer.md)。接口归属参考[模块边界](how-to/platform/refactor-module-boundaries.md)。要接入新的 Agent 平台、数据库适配器或 RAS 组件，见[二次开发指南](develop-guide/README.md)。运行 `npm run check:types` 和 `npm test`。核心 E2E 的 001–005 分别覆盖接入、观测、生成与评测、诊断优化、故障恢复，执行条件见[测试入口](../../test/ST/e2e/core-e2e.test.mjs)和[环境准备代码](../../test/support/core-e2e/harness.mjs)。
