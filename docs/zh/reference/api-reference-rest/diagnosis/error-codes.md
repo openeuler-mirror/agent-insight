@@ -1,0 +1,116 @@
+# 诊断 API 错误码
+
+错误码由模块登记，每个错误码对应固定的 HTTP 状态码，状态码与分类的对应关系见 [REST API 通用约定](../conventions.md#状态码与错误分类)。
+`retryable` 由各错误码的定义决定，以响应为准。
+
+## 诊断任务、候选执行与诊断对话（`DIAGNOSIS_`）
+
+| 错误码 | 状态码 | 说明 |
+| --- | --- | --- |
+| `DIAGNOSIS_INVALID_IDEMPOTENCY_KEY` | 400 | 缺少或无效的幂等键 |
+| `DIAGNOSIS_INVALID_INPUT` | 400 | 参数或请求体字段无效 |
+| `DIAGNOSIS_INVALID_JSON` | 400 | 请求体不是合法 JSON |
+| `DIAGNOSIS_OPTIONS_INVALID` | 400 | 选项不符合分析器的 `optionsSchema` |
+| `DIAGNOSIS_PROTOCOL_INVALID` | 400 | 协议版本或输入结构无效 |
+| `DIAGNOSIS_TRACE_EVIDENCE_REQUIRED` | 400 | 需要提供 Trace 证据 |
+| `DIAGNOSIS_EVIDENCE_FORBIDDEN` | 403 | 无权访问引用的证据 |
+| `DIAGNOSIS_RUNTIME_SESSION_FORBIDDEN` | 403 | 无权使用对话运行时 |
+| `DIAGNOSIS_ARTIFACT_NOT_FOUND` | 404 | 任务没有发布该制品 |
+| `DIAGNOSIS_EXECUTION_NOT_FOUND` | 404 | 执行不存在或不可见 |
+| `DIAGNOSIS_RUN_DELETED` | 404 | 任务已删除 |
+| `DIAGNOSIS_RUN_NOT_FOUND` | 404 | 任务不存在或不可见 |
+| `DIAGNOSIS_SESSION_NOT_FOUND` | 404 | 会话不存在或不属于当前调用者 |
+| `DIAGNOSIS_SPAN_NOT_FOUND` | 404 | Span 不存在或不可见 |
+| `DIAGNOSIS_ANALYZER_AMBIGUOUS` | 409 | 无法唯一确定分析器 |
+| `DIAGNOSIS_ANALYZER_CHANGED` | 409 | 分析器版本与登记的版本不一致 |
+| `DIAGNOSIS_ARTIFACT_NOT_READY` | 409 | 制品尚未开放读取 |
+| `DIAGNOSIS_IDEMPOTENCY_CONFLICT` | 409 | 同一幂等键已用于不同的参数 |
+| `DIAGNOSIS_LEASE_LOST` | 409 | 执行租约丢失，任务未正常完成 |
+| `DIAGNOSIS_MODEL_BINDING_INVALID` | 409 | 分析器与模型的绑定无效 |
+| `DIAGNOSIS_RESUME_UNAVAILABLE` | 409 | 任务不支持续接 |
+| `DIAGNOSIS_RUN_ACTIVE` | 409 | 任务尚未结束 |
+| `DIAGNOSIS_SESSION_LIMIT` | 409 | 会话数量达到上限 |
+| `DIAGNOSIS_SOURCE_RECORD_RETAINED` | 409 | 任务与实验记录关联，按来源保留 |
+| `DIAGNOSIS_TRACE_INDEXING` | 409 | Trace 仍在建立索引 |
+| `DIAGNOSIS_TURN_RUNNING` | 409 | 同一会话的上一轮回复仍在生成 |
+| `DIAGNOSIS_EVIDENCE_TOO_LARGE` | 413 | 证据超过大小上限 |
+| `DIAGNOSIS_REQUEST_TOO_LARGE` | 413 | 请求体超过大小上限 |
+| `DIAGNOSIS_UNSUPPORTED_MEDIA` | 415 | 请求体不是未压缩的 JSON |
+| `DIAGNOSIS_ARTIFACTS_UNREADABLE` | 422 | 评分引用的产物无法读取 |
+| `DIAGNOSIS_EVIDENCE_INVALID` | 422 | 证据引用无效 |
+| `DIAGNOSIS_EVIDENCE_REQUIRED` | 422 | 缺少必需的证据 |
+| `DIAGNOSIS_MOCK_CAPACITY` | 429 | 联调模式的模拟容量已满 |
+| `DIAGNOSIS_ANALYZER_UNAVAILABLE` | 501 | 分析器未登记 |
+| `DIAGNOSIS_EVIDENCE_KIND_UNAVAILABLE` | 501 | 不支持该证据类型 |
+| `DIAGNOSIS_MODEL_OUTPUT_INVALID` | 502 | 模型返回的结果无效 |
+| `DIAGNOSIS_ARTIFACT_INVALID` | 503 | 制品内容无法读取 |
+| `DIAGNOSIS_EVIDENCE_UNAVAILABLE` | 503 | 证据暂时无法读取 |
+| `DIAGNOSIS_INDEX_CATCHING_UP` | 503 | 观测索引正在同步 |
+| `DIAGNOSIS_INDEX_UNAVAILABLE` | 503 | 观测索引不可用 |
+| `DIAGNOSIS_MODEL_REQUIRED` | 503 | 分析器需要模型，但项目未配置 |
+
+## 用例诊断（`CASE_DIAGNOSIS_`）
+
+| 错误码 | 状态码 | 说明 |
+| --- | --- | --- |
+| `CASE_DIAGNOSIS_INVALID` | 400 | 请求体无效 |
+| `CASE_DIAGNOSIS_CASE_NOT_FOUND` | 404 | 用例不存在或不可见 |
+| `CASE_DIAGNOSIS_RESULT_NOT_FOUND` | 404 | 评分不存在或不可见 |
+| `CASE_DIAGNOSIS_ARTIFACT_CHANGED` | 409 | 评分引用的产物发生变化 |
+| `CASE_DIAGNOSIS_DATASET_CHANGED` | 409 | 用例所属的数据集发生变化 |
+| `CASE_DIAGNOSIS_INPUT_CHANGED` | 409 | 预览后证据发生变化 |
+| `CASE_DIAGNOSIS_INPUT_TOO_LARGE` | 413 | 诊断输入超过大小上限 |
+
+## Agent 调试（`TRACE_DIAGNOSIS_`）
+
+| 错误码 | 状态码 | 说明 |
+| --- | --- | --- |
+| `TRACE_DIAGNOSIS_ANCHOR_INVALID` | 400 | 锚点无效 |
+| `TRACE_DIAGNOSIS_INVALID_IDEMPOTENCY_KEY` | 400 | 缺少或无效的幂等键 |
+| `TRACE_DIAGNOSIS_INVALID_INPUT` | 400 | 请求体字段无效 |
+| `TRACE_DIAGNOSIS_INVALID_JSON` | 400 | 请求体不是合法 JSON |
+| `TRACE_DIAGNOSIS_ARTIFACT_NOT_FOUND` | 404 | 制品不存在 |
+| `TRACE_DIAGNOSIS_DIAGNOSIS_NOT_FOUND` | 404 | 诊断记录不存在 |
+| `TRACE_DIAGNOSIS_EXECUTION_NOT_FOUND` | 404 | 执行不存在或不可见 |
+| `TRACE_DIAGNOSIS_REPORT_NOT_FOUND` | 404 | 调试报告不存在 |
+| `TRACE_DIAGNOSIS_RUN_NOT_FOUND` | 404 | 调试任务不存在 |
+| `TRACE_DIAGNOSIS_ALIGNMENT_SKILL_CHANGED` | 409 | 对比过程中 Skill 发生变化 |
+| `TRACE_DIAGNOSIS_ANALYZER_CHANGED` | 409 | 分析器版本与登记的版本不一致 |
+| `TRACE_DIAGNOSIS_ARTIFACT_NOT_READY` | 409 | 制品尚未开放读取 |
+| `TRACE_DIAGNOSIS_IDEMPOTENCY_CONFLICT` | 409 | 同一幂等键已用于不同的参数 |
+| `TRACE_DIAGNOSIS_LEASE_EXPIRED` | 409 | 执行租约已过期 |
+| `TRACE_DIAGNOSIS_LEASE_LOST` | 409 | 执行租约丢失 |
+| `TRACE_DIAGNOSIS_MODEL_CHANGED` | 409 | 执行使用的模型与记录不一致 |
+| `TRACE_DIAGNOSIS_REPORT_VERSION_CONFLICT` | 409 | 报告版本与当前报告不一致 |
+| `TRACE_DIAGNOSIS_RUN_ACTIVE` | 409 | 已有任务正在运行 |
+| `TRACE_DIAGNOSIS_SKILL_CONTENT_MISMATCH` | 409 | 执行记录的 Skill 内容与当前 Skill 不一致 |
+| `TRACE_DIAGNOSIS_TASK_ACTIVE` | 409 | 已有任务正在运行 |
+| `TRACE_DIAGNOSIS_TRACE_INDEXING` | 409 | Trace 仍在建立索引 |
+| `TRACE_DIAGNOSIS_ARTIFACT_TOO_LARGE` | 413 | 制品超过大小上限 |
+| `TRACE_DIAGNOSIS_INPUT_TOO_LARGE` | 413 | 输入超过大小上限 |
+| `TRACE_DIAGNOSIS_REQUEST_TOO_LARGE` | 413 | 请求体超过大小上限 |
+| `TRACE_DIAGNOSIS_SKILL_TOO_LARGE` | 413 | Skill 内容超过大小上限 |
+| `TRACE_DIAGNOSIS_UNSUPPORTED_MEDIA` | 415 | 请求体不是未压缩的 JSON |
+| `TRACE_DIAGNOSIS_INPUT_INVALID` | 422 | 输入内容不满足契约 |
+| `TRACE_DIAGNOSIS_RECORDED_SKILL_REQUIRED` | 422 | 执行没有记录 Skill 版本 |
+| `TRACE_DIAGNOSIS_SKILL_STEPS_REQUIRED` | 422 | Skill 没有可核验的步骤 |
+| `TRACE_DIAGNOSIS_TRACE_REQUIRED` | 422 | 执行没有可诊断的 Trace |
+| `TRACE_DIAGNOSIS_ALIGNMENT_RESULT_INVALID` | 502 | 模型返回的对齐结果无效 |
+| `TRACE_DIAGNOSIS_MODEL_RESULT_INVALID` | 502 | 模型返回的结果无效 |
+| `TRACE_DIAGNOSIS_OUTPUT_INVALID` | 502 | 模型输出无效 |
+| `TRACE_DIAGNOSIS_ARTIFACT_INVALID` | 503 | 制品内容无法读取 |
+| `TRACE_DIAGNOSIS_MODEL_REQUIRED` | 503 | 诊断需要模型，但项目未配置 |
+
+## 调试工作台（`DEBUG_WORKBENCH_`）
+
+| 错误码 | 状态码 | 说明 |
+| --- | --- | --- |
+| `DEBUG_WORKBENCH_INVALID` | 400 | 请求体无效 |
+| `DEBUG_WORKBENCH_NOT_FOUND` | 404 | 任务、记录或 Skill 不存在或不可见 |
+| `DEBUG_WORKBENCH_CONFLICT` | 409 | 同一幂等键已用于不同的参数 |
+| `DEBUG_WORKBENCH_RESULT_UNAVAILABLE` | 409 | 评测结果暂时不可用 |
+| `DEBUG_WORKBENCH_PROMPT_TOO_LARGE` | 413 | 调试请求超过大小上限 |
+| `DEBUG_WORKBENCH_SKILL_TOO_LARGE` | 413 | Skill 内容超过大小上限 |
+| `DEBUG_WORKBENCH_REVIEW_INVALID` | 502 | 模型返回的诊断结果无效 |
+| `DEBUG_WORKBENCH_RUNTIME_RESULT_INVALID` | 502 | Agent 运行时返回的结果无效 |
+| `DEBUG_WORKBENCH_RUNTIME_REQUIRED` | 503 | 项目未配置 Agent 运行时 |
